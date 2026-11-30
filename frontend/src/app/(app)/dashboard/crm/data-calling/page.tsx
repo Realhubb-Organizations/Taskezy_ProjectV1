@@ -150,6 +150,15 @@ function analyticsLeadMatchesMetric(l: Lead, metric: AnalyticsChartMetric): bool
   }
 }
 
+// What the call came to, e.g. "Connected · Qualified" — shown in the lead
+// lists instead of the lead status, which Data Calling never changes (it
+// reads "New Lead" on almost every lead here).
+function callResultLabel(l: Pick<Lead, "callStatus" | "callSubStatus">): string {
+  if (!l.callStatus) return "—";
+  const sub = callSubStatusOf(l);
+  return sub ? `${l.callStatus} · ${sub}` : l.callStatus;
+}
+
 // A deleted Data Calling lead, for the analytics only (it isn't on the list
 // and can't be opened) — counted as it was when deleted.
 const CALL_STATUSES_KNOWN = ["Connected", "Called", "Not Reachable", "Wrong Number"] as const;
@@ -1302,7 +1311,7 @@ function DataCallingPageContent() {
                   <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
                     <th className="px-4 py-3 whitespace-nowrap">Name</th>
                     <th className="px-4 py-3 whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Call Result</th>
                     <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
                   </tr>
                 </thead>
@@ -1335,7 +1344,7 @@ function DataCallingPageContent() {
                           {l.deletedFromDataCalling && <span className="ml-1.5 text-[10px] font-medium text-slate-400">Deleted</span>}
                         </td>
                         <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{!l.phone ? "—" : isAdmin ? l.phone : maskPhone(l.phone)}</td>
-                        <td className="px-4 py-2.5">{l.status}</td>
+                        <td className="px-4 py-2.5">{callResultLabel(l)}</td>
                         <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</td>
                       </tr>
                     )))
@@ -1569,7 +1578,7 @@ function DataCallingPageContent() {
                   <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
                     <th className="px-4 py-3 whitespace-nowrap">Name</th>
                     <th className="px-4 py-3 whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Call Result</th>
                     <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
                   </tr>
                 </thead>
@@ -1598,7 +1607,7 @@ function DataCallingPageContent() {
                       >
                         <td className="px-4 py-2.5 font-semibold text-slate-900 [overflow-wrap:anywhere]">{l.name}</td>
                         <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{isAdmin ? l.phone : maskPhone(l.phone)}</td>
-                        <td className="px-4 py-2.5">{l.status}</td>
+                        <td className="px-4 py-2.5">{callResultLabel(l)}</td>
                         <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</td>
                       </tr>
                     )))
