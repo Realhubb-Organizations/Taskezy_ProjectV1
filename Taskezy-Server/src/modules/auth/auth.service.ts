@@ -300,6 +300,40 @@ export async function refresh(refreshToken: string): Promise<AuthResult> {
       const { accessToken, refreshToken: newRefreshToken } = await issueTokenPair(user, prior.family_id);
       return { accessToken, refreshToken: newRefreshToken, user: stripPasswordHash(user) };
     }
+    // Lost-save case: the app got a new token, but Android killed it (it
+    // does this during phone calls) before the WebView wrote the new cookie
+    // to disk, so it came back with the one before. Tell-tale: nothing in
+    // the family was used after this token — its successor is still active
+    // and unused (a family already revoked as stolen has none, so stays dead).
+    // If anything was used after it (outside the race window above), that's
+    // a real replay and falls through to the family revocation below.
+    if (prior) {
+      const { rows: lostSave } = await query<{ ok: boolean }>(
+        `SELECT
+           (SELECT expires_at FROM refresh_tokens WHERE token_hash = $2) > now()
+           AND EXISTS (
+             SELECT 1 FROM refresh_tokens t
+             WHERE t.family_id = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM refresh_tokens t
+             WHERE t.family_id = $1
+               AND t.revoked_at > (SELECT revoked_at FROM refresh_tokens WHERE token_hash = $2)
+               AND t.revoked_at < now() - $3 * interval '1 millisecond'
+           ) AS ok`,
+        [prior.family_id, tokenHash, REUSE_GRACE_MS]
+      );
+      if (lostSave[0]?.ok) {
+        const user = await userForRefresh(prior.user_id);
+        await query(
+          `UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL`,
+          [prior.family_id]
+        );
+        const { accessToken, refreshToken: newRefreshToken } = await issueTokenPair(user, prior.family_id);
+        logger.info({ familyId: prior.family_id }, "Refresh with previous token after an unsaved rotation — session kept");
+        return { accessToken, refreshToken: newRefreshToken, user: stripPasswordHash(user) };
+      }
+    }
     if (prior) {
       await query(
         `UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL`,
