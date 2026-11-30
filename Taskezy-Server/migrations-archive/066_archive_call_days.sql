@@ -12,3 +12,8 @@
 -- Safe to re-run.
 
 ALTER TABLE lead_deletion_archive ADD COLUMN IF NOT EXISTS call_days_snapshot JSONB;
+
+-- Deletes now UPDATE the archive row (snapshotCallDays); 020 only granted
+-- SELECT, INSERT, so without this every lead delete fails with "permission
+-- denied for table lead_deletion_archive".
+GRANT UPDATE ON lead_deletion_archive TO taskezy_app;
