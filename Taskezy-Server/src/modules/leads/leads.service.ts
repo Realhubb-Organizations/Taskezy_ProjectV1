@@ -231,6 +231,8 @@ export async function getLeadStats(caller: AccessTokenPayload, filter: {
   missedFrom?: string;
   overdueOnly?: boolean;
   leadIds?: string[];
+  /** Meta / Google / Data by the lead's own source — the Leads page's Source filter. */
+  sourceBucket?: string[];
 }): Promise<LeadSummaryStats> {
   const scopedToAgentIds = await scopeForCaller(caller);
   const grouped = await repo.getStats({
@@ -251,6 +253,7 @@ export async function getLeadStats(caller: AccessTokenPayload, filter: {
     missedFrom: filter.missedFrom,
     overdueOnly: filter.overdueOnly,
     leadIds: filter.leadIds,
+    sourceBucket: filter.sourceBucket,
     scopedToAgentIds
   });
 

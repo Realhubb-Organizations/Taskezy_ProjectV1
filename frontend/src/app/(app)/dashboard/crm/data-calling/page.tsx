@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useMemo, useEffect } from "react";
+import React, { Suspense, useState, useRef, useMemo, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
 import { useApp, Lead } from "@/context/AppContext";
-import { ChevronRight, ChevronDown, Search, Sliders, Minus, X, Copy, Users, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, ChevronDown, Search, Sliders, Minus, X, Copy, Users, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from "recharts";
 import UploadLeadsModal from "@/components/crm/UploadLeadsModal";
 import LeadDetailDrawer from "@/components/crm/LeadDetailDrawer";
@@ -175,7 +176,32 @@ function deletedLeadForAnalytics(r: ApiDeletedDataCallingLead): Lead {
 // A lead's Data Calling property; older uploads only have a main one.
 const dcPropertyOf = (l: Lead) => l.dataCallingProperty || l.property;
 
+// A Performance-table number's own page (?perf=…): whose row, which number.
+type PerfMetric = "total" | "calls" | "connected" | "qualified" | "rnr" | "unqualified" | "siteVisits";
+interface PerfDetail { by: "salesperson" | "source"; name: string; metric: PerfMetric; label: string }
+const PERF_METRICS: PerfMetric[] = ["total", "calls", "connected", "qualified", "rnr", "unqualified", "siteVisits"];
+function parsePerfDetail(raw: string | null): PerfDetail | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw) as PerfDetail;
+    return d && (d.by === "salesperson" || d.by === "source") && typeof d.name === "string" && PERF_METRICS.includes(d.metric) && typeof d.label === "string" ? d : null;
+  } catch {
+    return null;
+  }
+}
+// Where the Analytics tab was scrolled when a number was opened, for Back.
+let savedAnalyticsScroll = 0;
+
 export default function DataCallingPage() {
+  // useSearchParams needs a Suspense boundary for the static build.
+  return (
+    <Suspense fallback={null}>
+      <DataCallingPageContent />
+    </Suspense>
+  );
+}
+
+function DataCallingPageContent() {
   // Data Calling is the bulk-uploaded cold-outreach pipeline, kept separate
   // from the rest of the CRM's real, ad-driven leads — dataCallingLeads is
   // the ONLY-bulk-upload view AppContext derives for exactly this page (see
@@ -381,6 +407,37 @@ export default function DataCallingPage() {
     setAnalyticsDrillPage(1);
   };
 
+  const closeAnalyticsDrill = () => setAnalyticsSelectedCategory(null);
+
+  // A number in the Salesperson / Source Performance tables opens its leads on
+  // their own page (?perf=…) with Back. This page stays mounted underneath
+  // (hidden), so Back returns to the same filters, range and scroll.
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const perf = parsePerfDetail(searchParams.get("perf"));
+  const openPerfDetail = (by: PerfDetail["by"], name: string, metric: PerfMetric, label: string) => {
+    savedAnalyticsScroll = document.querySelector("main")?.scrollTop ?? 0;
+    setAnalyticsSelectedCategory(null);
+    setAnalyticsDrillSearchQuery("");
+    setAnalyticsDrillPage(1);
+    router.push(`/dashboard/crm/data-calling?perf=${encodeURIComponent(JSON.stringify({ by, name, metric, label }))}`, { scroll: false });
+  };
+  const closePerfDetail = () => {
+    if (window.history.length > 1) router.back();
+    else router.replace("/dashboard/crm/data-calling");
+  };
+  const perfOpen = !!perf;
+  const wasPerfOpen = useRef(false);
+  useEffect(() => {
+    if (perfOpen) setActiveTab("Analytics"); // Back lands on the Analytics tab
+    const main = document.querySelector("main");
+    if (main) {
+      if (perfOpen && !wasPerfOpen.current) main.scrollTop = 0;
+      if (!perfOpen && wasPerfOpen.current) main.scrollTop = savedAnalyticsScroll;
+    }
+    wasPerfOpen.current = perfOpen;
+  }, [perfOpen]);
+
   // Each summary card's real underlying lead list — same predicates the
   // numbers below use — so clicking a card can drill into exactly what it
   // counted, same "open the respective card" pattern as the CRM Dashboard
@@ -584,6 +641,34 @@ export default function DataCallingPage() {
     ),
     [analyticsDateFilteredLeads, analyticsResultLeads, analyticsCalls, analyticsLeadById]
   );
+  // The leads behind a Salesperson / Source Performance number — the same
+  // lists and rules those numbers are counted from (computeAnalyticsPerformanceRows
+  // + withCallsMade), so each list matches its number.
+  const perfRowLeads = (by: PerfDetail["by"], name: string, metric: PerfMetric): Lead[] => {
+    const inRow = (l: Lead) => (by === "salesperson" ? l.assignedAgent === name : l.source === name);
+    const uploaded = (by === "salesperson" ? subSourceScopedLeads : analyticsDateFilteredLeads).filter(inRow);
+    const called = (by === "salesperson" ? subSourceScopedResultLeads : analyticsResultLeads).filter(inRow);
+    switch (metric) {
+      case "total": return uploaded;
+      case "siteVisits": return uploaded.filter(l => l.status === "Site Visit Scheduled" || l.status === "Site Visit Done");
+      case "connected": return called.filter(l => l.callStatus === "Connected");
+      case "qualified": return called.filter(isQualifiedCall);
+      case "rnr": return called.filter(l => l.callStatus === "Not Reachable");
+      case "unqualified": return called.filter(isCallNotQualified);
+      case "calls": return calledLeads(
+        analyticsCalls.filter(([leadId, agentId]) => (by === "salesperson" ? userNameById.get(agentId) : analyticsLeadById.get(leadId)?.source) === name),
+        analyticsLeads
+      );
+    }
+  };
+  /** A Performance-table number that opens its leads (0 stays plain). */
+  const perfNum = (value: number | undefined, by: PerfDetail["by"], name: string, metric: PerfMetric, label: string) =>
+    value ? (
+      <button type="button" onClick={() => openPerfDetail(by, name, metric, label)} className="text-[#0B1E6E] hover:underline">
+        {value.toLocaleString()}
+      </button>
+    ) : (value ?? 0).toLocaleString();
+
   const filteredSourceRows = useMemo(() => {
     const q = sourceSearch.trim().toLowerCase();
     return q ? sourceRows.filter(r => r.name.toLowerCase().includes(q)) : sourceRows;
@@ -1172,8 +1257,129 @@ export default function DataCallingPage() {
   // Always-shown: Lead Name and Status (+ Admin's checkbox and row-menu columns).
   const visibleColCount = (showAdminCols ? 3 : 2) + DATA_CALLING_COLUMNS.filter(c => visibleColumns[c.key]).length;
 
+  // The analytics lead list — under the cards (a card's leads), or as a
+  // Performance-table number's own page.
+  const renderAnalyticsLeadList = (drillTitle: string, allLeads: Lead[], onClose: () => void) => {
+        const q = analyticsDrillSearchQuery.trim().toLowerCase();
+        const shownLeads = allLeads.filter(l =>
+          !q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)
+        );
+        const shownCount = shownLeads.length;
+        const totalPages = Math.max(1, Math.ceil(shownCount / analyticsDrillRowsPerPage));
+        const currentPage = Math.min(analyticsDrillPage, totalPages);
+
+        return (
+          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden animate-fade-in">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
+              <h3 className="ui-section-title whitespace-nowrap">
+                {drillTitle}
+                <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
+              </h3>
+              <div className="flex items-center gap-3 flex-1 justify-end">
+                <div className="relative w-full max-w-[220px]">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={analyticsDrillSearchQuery}
+                    onChange={(e) => { setAnalyticsDrillSearchQuery(e.target.value); setAnalyticsDrillPage(1); }}
+                    placeholder="Search name, phone, agent..."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-1.5 text-xs focus:outline-none focus:border-[#0B1E6E]"
+                  />
+                </div>
+                <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 shrink-0">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div ref={analyticsDrillScrollRef} className="overflow-x-auto">
+              <table className="table-fixed w-full text-left border-collapse min-w-[600px]">
+                <colgroup>
+                  <col />
+                  <col />
+                  <col />
+                  <col />
+                </colgroup>
+                <thead className="sticky top-0 bg-white">
+                  <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
+                    <th className="px-4 py-3 whitespace-nowrap">Name</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Phone</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-[12px] text-slate-700">
+                  {isDataLoading && shownLeads.length === 0 ? (
+                    <TableRowsSkeleton rows={6} columns={4} />
+                  ) : shownLeads.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-slate-400 italic">
+                        No leads found for this category.
+                      </td>
+                    </tr>
+                  ) : (
+                    (analyticsDrillPageRowRefs.current = [], shownLeads.map((l, idx) => (
+                      <tr
+                        key={l.id}
+                        ref={idx % analyticsDrillRowsPerPage === 0 ? (el) => { analyticsDrillPageRowRefs.current[Math.floor(idx / analyticsDrillRowsPerPage)] = el; } : undefined}
+                        onClick={(e) => {
+                          const target = e.target as HTMLElement;
+                          if (!e.currentTarget.contains(target)) return;
+                          if (target.closest("button, a, input, select, textarea, label, [role='button'], [role='combobox'], [role='listbox']")) return;
+                          if (window.getSelection()?.toString()) return;
+                          if (l.deletedFromDataCalling) return; // deleted — nothing to open
+                          setSelectedLead(l);
+                        }}
+                        className={l.deletedFromDataCalling ? "" : "cursor-pointer hover:bg-slate-50/50 transition-colors"}
+                      >
+                        <td className="px-4 py-2.5 font-semibold text-slate-900 [overflow-wrap:anywhere]">
+                          {l.name}
+                          {l.deletedFromDataCalling && <span className="ml-1.5 text-[10px] font-medium text-slate-400">Deleted</span>}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{!l.phone ? "—" : isAdmin ? l.phone : maskPhone(l.phone)}</td>
+                        <td className="px-4 py-2.5">{l.status}</td>
+                        <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</td>
+                      </tr>
+                    )))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              totalRows={shownCount}
+              page={currentPage}
+              rowsPerPage={analyticsDrillRowsPerPage}
+              onPageChange={(p) => goToAnalyticsDrillPage(p, totalPages)}
+              onRowsPerPageChange={(n) => {
+                analyticsDrillProgrammaticScroll.current = true;
+                setAnalyticsDrillRowsPerPage(n);
+                setAnalyticsDrillPage(1);
+                const main = analyticsDrillScrollRef.current?.closest("main");
+                const el = analyticsDrillScrollRef.current;
+                if (main && el) {
+                  main.scrollTo({ top: main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top });
+                }
+                requestAnimationFrame(() => {
+                  requestAnimationFrame(() => { analyticsDrillProgrammaticScroll.current = false; });
+                });
+              }}
+              rowsPerPageOptions={[8, 25, 50, 100]}
+              rowLabel="Lead"
+            />
+          </div>
+        );
+  };
+
   return (
     <div className="space-y-4 pb-8 animate-fade-in text-slate-800">
+      {perf && (
+        <div className="space-y-4">
+          <button type="button" onClick={closePerfDetail} className="ui-btn ui-btn-secondary border">
+            <ArrowLeft className="h-4 w-4" />
+            Back to Data Calling Analytics
+          </button>
+          {renderAnalyticsLeadList(`${perf.name} · ${perf.label}`, perfRowLeads(perf.by, perf.name, perf.metric), closePerfDetail)}
+        </div>
+      )}
+      <div hidden={!!perf} className="space-y-4">
       {/* Top Toggle Switcher: Data Calling vs Data Calling Analytics */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="ui-toggle">
@@ -1316,114 +1522,7 @@ export default function DataCallingPage() {
 
       {/* Analytics stat-card drill-down — same pattern as the Data Calling
           tab's own drill-down, scoped to whichever Sub-Source is selected. */}
-      {activeTab === "Analytics" && analyticsSelectedCategory && (() => {
-        const q = analyticsDrillSearchQuery.trim().toLowerCase();
-        const shownLeads = (analyticsCategoryLeads[analyticsSelectedCategory] || []).filter(l =>
-          !q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)
-        );
-        const shownCount = shownLeads.length;
-        const totalPages = Math.max(1, Math.ceil(shownCount / analyticsDrillRowsPerPage));
-        const currentPage = Math.min(analyticsDrillPage, totalPages);
-
-        return (
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden animate-fade-in">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
-              <h3 className="ui-section-title whitespace-nowrap">
-                {analyticsSelectedCategory}
-                <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
-              </h3>
-              <div className="flex items-center gap-3 flex-1 justify-end">
-                <div className="relative w-full max-w-[220px]">
-                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    value={analyticsDrillSearchQuery}
-                    onChange={(e) => { setAnalyticsDrillSearchQuery(e.target.value); setAnalyticsDrillPage(1); }}
-                    placeholder="Search name, phone, agent..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-1.5 text-xs focus:outline-none focus:border-[#0B1E6E]"
-                  />
-                </div>
-                <button type="button" onClick={() => setAnalyticsSelectedCategory(null)} className="text-slate-400 hover:text-slate-700 shrink-0">
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div ref={analyticsDrillScrollRef} className="overflow-x-auto">
-              <table className="table-fixed w-full text-left border-collapse min-w-[600px]">
-                <colgroup>
-                  <col />
-                  <col />
-                  <col />
-                  <col />
-                </colgroup>
-                <thead className="sticky top-0 bg-white">
-                  <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
-                    <th className="px-4 py-3 whitespace-nowrap">Name</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-[12px] text-slate-700">
-                  {isDataLoading && shownLeads.length === 0 ? (
-                    <TableRowsSkeleton rows={6} columns={4} />
-                  ) : shownLeads.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-400 italic">
-                        No leads found for this category.
-                      </td>
-                    </tr>
-                  ) : (
-                    (analyticsDrillPageRowRefs.current = [], shownLeads.map((l, idx) => (
-                      <tr
-                        key={l.id}
-                        ref={idx % analyticsDrillRowsPerPage === 0 ? (el) => { analyticsDrillPageRowRefs.current[Math.floor(idx / analyticsDrillRowsPerPage)] = el; } : undefined}
-                        onClick={(e) => {
-                          const target = e.target as HTMLElement;
-                          if (!e.currentTarget.contains(target)) return;
-                          if (target.closest("button, a, input, select, textarea, label, [role='button'], [role='combobox'], [role='listbox']")) return;
-                          if (window.getSelection()?.toString()) return;
-                          if (l.deletedFromDataCalling) return; // deleted — nothing to open
-                          setSelectedLead(l);
-                        }}
-                        className={l.deletedFromDataCalling ? "" : "cursor-pointer hover:bg-slate-50/50 transition-colors"}
-                      >
-                        <td className="px-4 py-2.5 font-semibold text-slate-900 [overflow-wrap:anywhere]">
-                          {l.name}
-                          {l.deletedFromDataCalling && <span className="ml-1.5 text-[10px] font-medium text-slate-400">Deleted</span>}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono [overflow-wrap:anywhere]">{!l.phone ? "—" : isAdmin ? l.phone : maskPhone(l.phone)}</td>
-                        <td className="px-4 py-2.5">{l.status}</td>
-                        <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</td>
-                      </tr>
-                    )))
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <TablePagination
-              totalRows={shownCount}
-              page={currentPage}
-              rowsPerPage={analyticsDrillRowsPerPage}
-              onPageChange={(p) => goToAnalyticsDrillPage(p, totalPages)}
-              onRowsPerPageChange={(n) => {
-                analyticsDrillProgrammaticScroll.current = true;
-                setAnalyticsDrillRowsPerPage(n);
-                setAnalyticsDrillPage(1);
-                const main = analyticsDrillScrollRef.current?.closest("main");
-                const el = analyticsDrillScrollRef.current;
-                if (main && el) {
-                  main.scrollTo({ top: main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top });
-                }
-                requestAnimationFrame(() => {
-                  requestAnimationFrame(() => { analyticsDrillProgrammaticScroll.current = false; });
-                });
-              }}
-              rowsPerPageOptions={[8, 25, 50, 100]}
-              rowLabel="Lead"
-            />
-          </div>
-        );
-      })()}
+      {activeTab === "Analytics" && !perf && analyticsSelectedCategory && renderAnalyticsLeadList(analyticsSelectedCategory, analyticsCategoryLeads[analyticsSelectedCategory] ?? [], closeAnalyticsDrill)}
 
       {/* Stat-card drill-down — the real leads behind whichever card was
           last clicked, same pattern as the Campaigns page's drill-down. */}
@@ -1684,12 +1783,12 @@ export default function DataCallingPage() {
                       salespersonPagination.pageRows.map(r => (
                         <tr key={r.name} className="hover:bg-slate-50/50 transition-colors">
                           <td className="px-4 py-3 font-semibold text-slate-900 [overflow-wrap:anywhere]">{r.name}</td>
-                          <td className="px-4 py-3">{r.totalLeads}</td>
-                          <td className="px-4 py-3">{r.uniqueCallsMade ?? 0}</td>
-                          {analyticsVisibleColumns.callsMade && <td className="px-4 py-3">{r.callsMade}</td>}
-                          <td className="px-4 py-3">{r.connected}</td>
-                          <td className="px-4 py-3">{r.qualifiedLeads}</td>
-                          <td className="px-4 py-3">{r.rnr}</td>
+                          <td className="px-4 py-3">{perfNum(r.totalLeads, "salesperson", r.name, "total", "Leads Assigned")}</td>
+                          <td className="px-4 py-3">{perfNum(r.uniqueCallsMade, "salesperson", r.name, "calls", "Leads Called")}</td>
+                          {analyticsVisibleColumns.callsMade && <td className="px-4 py-3">{perfNum(r.callsMade, "salesperson", r.name, "calls", "Leads Called")}</td>}
+                          <td className="px-4 py-3">{perfNum(r.connected, "salesperson", r.name, "connected", "Connected")}</td>
+                          <td className="px-4 py-3">{perfNum(r.qualifiedLeads, "salesperson", r.name, "qualified", "Qualified Leads")}</td>
+                          <td className="px-4 py-3">{perfNum(r.rnr, "salesperson", r.name, "rnr", "RNR")}</td>
                           <td className="px-4 py-3">{r.qualificationRate}</td>
                         </tr>
                       ))
@@ -1830,15 +1929,15 @@ export default function DataCallingPage() {
                       sourcePagination.pageRows.map(r => (
                         <tr key={r.name} className="hover:bg-slate-50/50 transition-colors">
                           <td className="px-4 py-3 font-medium text-slate-900 [overflow-wrap:anywhere]">{r.name}</td>
-                          <td className="px-4 py-3">{r.totalLeads.toLocaleString()}</td>
-                          <td className="px-4 py-3">{(r.uniqueCallsMade ?? 0).toLocaleString()}</td>
-                          {analyticsVisibleColumns.callsMade && <td className="px-4 py-3">{r.callsMade.toLocaleString()}</td>}
-                          <td className="px-4 py-3">{r.connected.toLocaleString()}</td>
-                          <td className="px-4 py-3">{r.qualifiedLeads.toLocaleString()}</td>
-                          <td className="px-4 py-3">{r.rnr.toLocaleString()}</td>
+                          <td className="px-4 py-3">{perfNum(r.totalLeads, "source", r.name, "total", "Total Leads")}</td>
+                          <td className="px-4 py-3">{perfNum(r.uniqueCallsMade, "source", r.name, "calls", "Leads Called")}</td>
+                          {analyticsVisibleColumns.callsMade && <td className="px-4 py-3">{perfNum(r.callsMade, "source", r.name, "calls", "Leads Called")}</td>}
+                          <td className="px-4 py-3">{perfNum(r.connected, "source", r.name, "connected", "Connected")}</td>
+                          <td className="px-4 py-3">{perfNum(r.qualifiedLeads, "source", r.name, "qualified", "Qualified Leads")}</td>
+                          <td className="px-4 py-3">{perfNum(r.rnr, "source", r.name, "rnr", "RNR")}</td>
                           <td className="px-4 py-3">{r.qualificationRate}</td>
-                          {analyticsVisibleColumns.unqualifiedLeads && <td className="px-4 py-3">{r.unqualifiedLeads.toLocaleString()}</td>}
-                          {analyticsVisibleColumns.siteVisit && <td className="px-4 py-3">{r.siteVisits.toLocaleString()}</td>}
+                          {analyticsVisibleColumns.unqualifiedLeads && <td className="px-4 py-3">{perfNum(r.unqualifiedLeads, "source", r.name, "unqualified", "Not Qualified")}</td>}
+                          {analyticsVisibleColumns.siteVisit && <td className="px-4 py-3">{perfNum(r.siteVisits, "source", r.name, "siteVisits", "Site Visits")}</td>}
                           {analyticsVisibleColumns.status && <td className="px-4 py-3 text-slate-300" title="Not applicable — this is an aggregate row, not a single lead">—</td>}
                           {analyticsVisibleColumns.cpl && <td className="px-4 py-3 text-slate-300" title="No spend tracking exists for data-call sources">—</td>}
                           {analyticsVisibleColumns.qcpl && <td className="px-4 py-3 text-slate-300" title="No spend tracking exists for data-call sources">—</td>}
@@ -2590,6 +2689,7 @@ export default function DataCallingPage() {
           return result;
         }}
       />
+      </div>
     </div>
   );
 }

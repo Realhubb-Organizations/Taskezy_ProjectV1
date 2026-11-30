@@ -30,11 +30,13 @@ export async function searchLeadsByPhonesHandler(req: Request, res: Response): P
 }
 
 export async function getLeadStatsHandler(req: Request, res: Response): Promise<void> {
-  const { status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds } = req.query as unknown as {
+  const { status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sourceBucket } = req.query as unknown as {
     status?: string[]; assignedAgentId?: string[]; campaign?: string[]; propertyId?: string[]; noProperty?: boolean; dateFrom?: string; dateTo?: string; search?: string;
     excludeBulkUpload?: boolean; campaignLeadsOnly?: boolean; missedOnly?: boolean; missedOn?: string; missedUntil?: string; missedFrom?: string; overdueOnly?: boolean; leadIds?: string[];
+    sourceBucket?: string[];
   };
-  const stats = await leadsService.getLeadStats(req.user!, { status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds });
+  // sourceBucket: the Leads page's Source filter, so the cards match the table.
+  const stats = await leadsService.getLeadStats(req.user!, { status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sourceBucket });
   sendOk(res, stats);
 }
 

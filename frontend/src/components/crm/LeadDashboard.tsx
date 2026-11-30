@@ -12,7 +12,7 @@ import { type LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { FROM_NOTIFICATIONS_PARAM, FROM_NOTIFICATIONS_VALUE } from "@/lib/reportDetail";
 import { apiListLeadsPage, apiGetLead, apiGetLeadStats, apiGetLeadAnalyticsStats, apiGetDistinctCampaigns, apiDeleteLead, apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiSetLeadProperty, apiSearchLeadsByPhones, apiGetLeadAnalyticsPropertyStats, apiGetRnrCallAverages, type LeadListFilters, type AgentAnalyticsStats, type PropertyAnalyticsStats } from "@/lib/apiClient";
 import { useServerLeadList } from "@/lib/useServerLeadList";
-import { PlatformLabel, platformFromText } from "@/components/icons/ContactIcons";
+import { PlatformLabel } from "@/components/icons/ContactIcons";
 import { CollapsibleCell } from "@/components/ui/ExpandChevron";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
@@ -530,11 +530,7 @@ export default function LeadDashboard() {
   // Real distinct campaign names (server-scoped the same way scopedLeads
   // was client-side) — shared by this tab's own Campaigns dropdown and the
   // Analytics tab's identical one below, fetched once instead of scanning
-  // the bulk leads array twice. Declared up here (not alongside the rest
-  // of the Campaigns-dropdown helpers further down) because
-  // buildAdminServerFilters below needs expandSourcePlatforms, and it's
-  // called (via adminServerFiltersKey) before that later block would
-  // otherwise have run this render.
+  // the bulk leads array twice.
   const [distinctCampaigns, setDistinctCampaigns] = useState<string[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -546,25 +542,9 @@ export default function LeadDashboard() {
   const adminCampaignsList = distinctCampaigns;
 
   // Source column's filter — the fixed 3-way bucket shown as icons in the
-  // Source column itself (platformFromText's own classification: Meta /
-  // Google / Excel, labeled "Data" here to match what that bucket actually
-  // means — see ContactIcons.tsx). Picking one expands to every distinct
-  // campaign/source value that classifies into it, so it unions cleanly
-  // into the same `campaign` server filter the Campaigns picker already
-  // uses — one click for "every Meta lead" instead of checking each
-  // individual Meta campaign by hand.
+  // Source column itself (Meta / Google / Data, by the lead's own source —
+  // see buildAdminServerFilters' sourceBucket).
   const SOURCE_PLATFORM_OPTIONS = ["Meta", "Google", "Data"];
-  const expandSourcePlatforms = (platforms: string[]): string[] => {
-    if (platforms.length === 0) return [];
-    // "Meta"/"Google"/"Data" are themselves valid input to platformFromText
-    // (it matches "Data" the same as "Bulk Upload" — see ContactIcons.tsx),
-    // so the option labels classify directly, no separate mapping needed.
-    const wanted = new Set(platforms.map(p => platformFromText(p)).filter(Boolean));
-    return adminCampaignsList.filter(c => {
-      const p = platformFromText(c);
-      return !!p && wanted.has(p);
-    });
-  };
 
   const buildAdminServerFilters = (): LeadListFilters => {
     const { dateFrom, dateTo } = adminServerDateBounds();
@@ -588,14 +568,19 @@ export default function LeadDashboard() {
       .map(name => nameToId.get(name))
       .filter((id): id is string => !!id);
     const propertyIds = properties.filter(p => adminPropertyFilter.includes(p.name)).map(p => p.id);
-    // Unions the individual-campaign picker with the Source column's flat
-    // platform-bucket filter — both ultimately narrow the same `campaign`
-    // server filter, so picking from either (or both) just OR-combines.
-    const combinedCampaignFilter = Array.from(new Set([...adminCampaignFilter, ...expandSourcePlatforms(adminSourcePlatformFilter)]));
+    // The Source column's filter goes by the lead's own source (Meta / Google
+    // / Data) — the same thing the column's icon shows, and the server's
+    // LEAD_SOURCE_BUCKET_SQL. It used to guess from campaign NAMES, which
+    // missed most campaigns ("ManaTRL_Aj_Campaign" is a Meta campaign), and
+    // when none matched the filter was dropped altogether.
+    const sourceBuckets = adminSourcePlatformFilter
+      .map(p => (p === "Meta" ? "META" : p === "Google" ? "GOOGLE" : p === "Data" ? "DATA" : null))
+      .filter((b): b is "META" | "GOOGLE" | "DATA" => !!b);
     return {
       status: statusCodes.size > 0 ? Array.from(statusCodes) : undefined,
       assignedAgentId: assignedAgentIds.length > 0 ? assignedAgentIds : undefined,
-      campaign: combinedCampaignFilter.length > 0 ? combinedCampaignFilter : undefined,
+      campaign: adminCampaignFilter.length > 0 ? adminCampaignFilter : undefined,
+      sourceBucket: sourceBuckets.length > 0 ? sourceBuckets : undefined,
       propertyId: propertyIds.length > 0 ? propertyIds : undefined,
       noProperty: adminPropertyFilter.includes(NO_PROPERTY) || undefined,
       dateFrom,
@@ -2505,7 +2490,8 @@ export default function LeadDashboard() {
                       </colgroup>
                       <thead>
                         <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
-                          <th className="px-4 py-3 whitespace-nowrap">
+                          {/* Name stays in view while the numbers scroll sideways (phones). */}
+                          <th className="px-4 py-3 whitespace-nowrap sticky left-0 z-10 bg-white">
                             {analyticsManagerSearchOpen ? (
                               <div className="flex items-center gap-1">
                                 <input
@@ -2560,7 +2546,7 @@ export default function LeadDashboard() {
                           return (
                             <React.Fragment key={row.agentName}>
                               <tr className={`transition-colors ${isExpanded ? "bg-neutral-100 text-neutral-500" : "hover:bg-slate-50/60"}`}>
-                                <td className="px-4 py-3 font-bold">
+                                <td className={`px-4 py-3 font-bold sticky left-0 z-10 ${isExpanded ? "bg-neutral-100" : "bg-white"}`}>
                                   <div className="flex items-center gap-2 min-w-0">
                                     <StatCell
                                       value={row.agentName}
@@ -2621,13 +2607,17 @@ export default function LeadDashboard() {
                               {row.isManager && (
                                 <tr className={isExpanded ? "" : "!border-t-0"} aria-hidden={!isExpanded}>
                                   <td colSpan={1 + visibleColCount} className="p-0 bg-white">
-                                    <CollapsibleCell open={isExpanded} className="pl-40 pr-4 py-5">
+                                    <CollapsibleCell open={isExpanded} className="pl-4 sm:pl-40 pr-4 py-5">
                                       {row.directReports.length === 0 ? (
                                         <p className="text-[11px] text-slate-400 italic py-1">No team members reporting to {row.agentName} yet.</p>
                                       ) : (
                                         <PaginatedSubList items={row.directReports} rowLabel="Member">
                                           {(pageRows) => (
-                                            <table className="w-full text-left text-xs border-collapse table-fixed">
+                                            <table
+                                              className="w-full text-left text-xs border-collapse table-fixed"
+                                              // Room for every column, so long headings don't run into the next one.
+                                              style={{ minWidth: (1 + ANALYTICS_COLUMNS.filter(c => c.key !== "teamTotal" && analyticsVisibleColumns[c.key]).length) * 130 }}
+                                            >
                                               <colgroup>
                                                 <col />
                                                 {analyticsVisibleColumns.total && <col />}
@@ -2639,19 +2629,19 @@ export default function LeadDashboard() {
                                               </colgroup>
                                               <thead>
                                                 <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
-                                                  <th className="px-4 py-3 whitespace-nowrap">Team Member</th>
-                                                  {analyticsVisibleColumns.total && <th className="px-4 py-3 whitespace-nowrap">Total Leads Assigned</th>}
-                                                  {analyticsVisibleColumns.qualified && <th className="px-4 py-3 whitespace-nowrap">Qualified Leads</th>}
-                                                  {analyticsVisibleColumns.unqualified && <th className="px-4 py-3 whitespace-nowrap">Unqualified Leads</th>}
-                                                  {analyticsVisibleColumns.siteVisits && <th className="px-4 py-3 whitespace-nowrap">Site Visit Leads</th>}
-                                                  {analyticsVisibleColumns.qlPct && <th className="px-4 py-3 whitespace-nowrap">QL&apos;s %age</th>}
-                                                  {analyticsVisibleColumns.ql2svPct && <th className="px-4 py-3 whitespace-nowrap">QL2SV %age</th>}
+                                                  <th className="px-4 py-3 align-bottom sticky left-0 z-10 bg-white">Team Member</th>
+                                                  {analyticsVisibleColumns.total && <th className="px-4 py-3 align-bottom">Total Leads Assigned</th>}
+                                                  {analyticsVisibleColumns.qualified && <th className="px-4 py-3 align-bottom">Qualified Leads</th>}
+                                                  {analyticsVisibleColumns.unqualified && <th className="px-4 py-3 align-bottom">Unqualified Leads</th>}
+                                                  {analyticsVisibleColumns.siteVisits && <th className="px-4 py-3 align-bottom">Site Visit Leads</th>}
+                                                  {analyticsVisibleColumns.qlPct && <th className="px-4 py-3 align-bottom">QL&apos;s %age</th>}
+                                                  {analyticsVisibleColumns.ql2svPct && <th className="px-4 py-3 align-bottom">QL2SV %age</th>}
                                                 </tr>
                                               </thead>
                                               <tbody className="divide-y divide-slate-100 text-slate-800 border-b border-slate-100">
                                                 {pageRows.map(member => (
                                                   <tr key={member.name}>
-                                                    <td className="px-4 py-4">
+                                                    <td className="px-4 py-4 sticky left-0 z-10 bg-white">
                                                       <StatCell value={member.name} onClick={() => openAnalyticsDrilldown([member.name], null, `${member.name} — All Leads`)} />
                                                     </td>
                                                     {analyticsVisibleColumns.total && (
@@ -2738,7 +2728,11 @@ export default function LeadDashboard() {
                       <div className="overflow-x-auto">
                         <PaginatedSubList items={flatMembers} rowLabel="Member">
                           {(pageRows) => (
-                            <table className="w-full text-left text-xs border-collapse table-fixed">
+                            <table
+                              className="w-full text-left text-xs border-collapse table-fixed"
+                              // Room for every column on a phone (it scrolls sideways) instead of squeezing them together.
+                              style={{ minWidth: (1 + ANALYTICS_COLUMNS.filter(c => c.key !== "teamTotal" && analyticsVisibleColumns[c.key]).length) * 140 }}
+                            >
                               <colgroup>
                                 <col />
                                 {analyticsVisibleColumns.total && <col />}
@@ -2750,7 +2744,7 @@ export default function LeadDashboard() {
                               </colgroup>
                               <thead>
                                 <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
-                                  <th className="px-4 py-3 whitespace-nowrap">Team Member</th>
+                                  <th className="px-4 py-3 whitespace-nowrap sticky left-0 z-10 bg-white">Team Member</th>
                                   {analyticsVisibleColumns.total && <th className="px-4 py-3 whitespace-nowrap">Total Leads Assigned</th>}
                                   {analyticsVisibleColumns.qualified && <th className="px-4 py-3 whitespace-nowrap">Qualified Leads</th>}
                                   {analyticsVisibleColumns.unqualified && <th className="px-4 py-3 whitespace-nowrap">Unqualified Leads</th>}
@@ -2762,7 +2756,7 @@ export default function LeadDashboard() {
                               <tbody className="divide-y divide-slate-100 text-slate-700">
                                 {pageRows.map(member => (
                                   <tr key={member.name}>
-                                    <td className="px-4 py-3 font-semibold">
+                                    <td className="px-4 py-3 font-semibold sticky left-0 z-10 bg-white">
                                       <StatCell value={member.name} onClick={() => openAnalyticsDrilldown([member.name], null, `${member.name} — All Leads`)} />
                                     </td>
                                     {analyticsVisibleColumns.total && (
@@ -2821,7 +2815,7 @@ export default function LeadDashboard() {
                   </colgroup>
                   <thead>
                     <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
-                      <th className="px-4 py-3 whitespace-nowrap">
+                      <th className="px-4 py-3 whitespace-nowrap sticky left-0 z-10 bg-white">
                         {propertySearchOpen ? (
                           <div className="flex items-center gap-1">
                             <input
@@ -2868,7 +2862,7 @@ export default function LeadDashboard() {
                       </tr>
                     ) : propertyPageRows.map(r => (
                       <tr key={r.propertyId ?? "none"} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="px-4 py-3 font-bold text-slate-800 truncate" title={r.name}>{r.name}</td>
+                        <td className="px-4 py-3 font-bold text-slate-800 truncate sticky left-0 z-10 bg-white" title={r.name}>{r.name}</td>
                         {analyticsVisibleColumns.total && (
                           <td className="px-4 py-3 font-semibold">
                             <StatCell value={r.total} onClick={() => openAnalyticsDrilldown(null, null, `${r.name} — All Leads`, r.propertyId)} />
