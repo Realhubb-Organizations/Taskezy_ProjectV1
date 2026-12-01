@@ -80,6 +80,9 @@ function FinanceDocIcon({ className = "" }: { className?: string }) {
   );
 }
 
+// One navy for every menu icon, so the column reads as one set.
+const NAV_ICON_NAVY = "#1E2A5A";
+
 // Menu icons cut from the design (public/nav-icons). Drawn as a mask so the
 // same picture shows in its own colour, or white on the active row.
 type NavIcon = React.FC<{ className?: string; style?: React.CSSProperties }> & { defaultColor?: string };
@@ -94,16 +97,16 @@ function navImageIcon(src: string, defaultColor: string): NavIcon {
   Icon.defaultColor = defaultColor;
   return Icon;
 }
-const DashboardNavIcon = navImageIcon("/nav-icons/dashboard.png", "#0A0444");
-const PropertiesNavIcon = navImageIcon("/nav-icons/properties.png", "#314047");
-const LeadsNavIcon = navImageIcon("/nav-icons/leads.png", "#0C0C0C");
-const CampaignsNavIcon = navImageIcon("/nav-icons/campaigns.png", "#26268D");
-const DataCallingNavIcon = navImageIcon("/nav-icons/data-calling.png", "#09097F");
+const DashboardNavIcon = navImageIcon("/nav-icons/dashboard.png", NAV_ICON_NAVY);
+const PropertiesNavIcon = navImageIcon("/nav-icons/properties.png", NAV_ICON_NAVY);
+const LeadsNavIcon = navImageIcon("/nav-icons/leads.png", NAV_ICON_NAVY);
+const CampaignsNavIcon = navImageIcon("/nav-icons/campaigns.png", NAV_ICON_NAVY);
+const DataCallingNavIcon = navImageIcon("/nav-icons/data-calling.png", NAV_ICON_NAVY);
 // Same icon pack (Icons8), for the pages the design has no icon for.
-const CallLogNavIcon = navImageIcon("/nav-icons/call-log.png", "#1E2A5A");
-const CalendarNavIcon = navImageIcon("/nav-icons/calendar.png", "#1E2A5A");
-const SettingsNavIcon = navImageIcon("/nav-icons/settings.png", "#1E2A5A");
-const ReportsNavIcon = navImageIcon("/nav-icons/reports.png", "#1E2A5A");
+const CallLogNavIcon = navImageIcon("/nav-icons/call-log.png", NAV_ICON_NAVY);
+const CalendarNavIcon = navImageIcon("/nav-icons/calendar.png", NAV_ICON_NAVY);
+const SettingsNavIcon = navImageIcon("/nav-icons/settings.png", NAV_ICON_NAVY);
+const ReportsNavIcon = navImageIcon("/nav-icons/reports.png", NAV_ICON_NAVY);
 // Colour of a menu icon when its row isn't active.
 const navIconColor = (icon: unknown) => (icon as { defaultColor?: string }).defaultColor ?? "#334155";
 const NAV_ACTIVE = "bg-[#0A0444] text-white";
