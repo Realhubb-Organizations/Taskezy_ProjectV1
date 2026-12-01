@@ -184,12 +184,14 @@ export interface FilterState {
   salespersonId: string[];
   brokerageType: string[];
   status: string[];
+  /** Overview's Payment Status filter (statuses of the booking's payments). */
+  paymentStatus: string[];
   dateRange: DateRangeValue | null;
   month: string;
 }
 
 export const EMPTY_FILTERS: FilterState = {
-  search: "", propertyId: [], salespersonId: [], brokerageType: [], status: [], dateRange: null, month: ""
+  search: "", propertyId: [], salespersonId: [], brokerageType: [], status: [], paymentStatus: [], dateRange: null, month: ""
 };
 
 export const toApiFilters = (f: FilterState): StFilters => ({
@@ -198,6 +200,7 @@ export const toApiFilters = (f: FilterState): StFilters => ({
   salespersonId: f.salespersonId,
   brokerageType: f.brokerageType,
   status: f.status,
+  paymentStatus: f.paymentStatus,
   from: f.dateRange?.start,
   to: f.dateRange?.end,
   month: f.month || undefined
@@ -508,17 +511,33 @@ export function HeaderFilters({
   value,
   onChange,
   lookups,
-  noMonth = false
+  noMonth = false,
+  paymentStatus = false
 }: {
   value: FilterState;
   onChange: (f: FilterState) => void;
   lookups: Lookups;
   /** Booking Approval's design has only Date Range + Property. */
   noMonth?: boolean;
+  /** Overview: a Payment Status filter before Date Range. */
+  paymentStatus?: boolean;
 }) {
   const set = (patch: Partial<FilterState>) => onChange({ ...value, ...patch });
   return (
     <>
+      {paymentStatus && (
+        <SearchableMultiSelect
+          variant="toolbar"
+          label="Payment Status"
+          icon={<Filter className="h-4 w-4 text-blue-600" />}
+          options={PAYMENT_STATUS_OPTIONS}
+          selected={value.paymentStatus}
+          onChange={(v) => set({ paymentStatus: v })}
+          searchPlaceholder="Search status..."
+          panelWidth={200}
+          align="right"
+        />
+      )}
       <DateRangePicker value={value.dateRange} onChange={(v) => set({ dateRange: v })} label={value.dateRange ? undefined : "Date Range"} maxDate="" />
       <SearchableMultiSelect
         variant="toolbar"
@@ -535,6 +554,10 @@ export function HeaderFilters({
     </>
   );
 }
+
+// Same statuses, in the same order, as the Payments & Invoices filter.
+const PAYMENT_STATUS_OPTIONS = (["INVOICE_RAISED", "GST_PENDING", "COMPLETED", "PENDING", "REJECTED"] as StPaymentStatus[])
+  .map(value => ({ value, label: PAYMENT_STATUS_LABEL[value] }));
 
 export function MonthSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
