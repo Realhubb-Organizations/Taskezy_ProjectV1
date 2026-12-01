@@ -226,12 +226,15 @@ export async function getSummary(f: TrackerFilters) {
   const { rows } = await query<Record<string, string>>(
     `WITH b AS (SELECT b.booking_id FROM booked_users b ${where(c)}),
           d AS (SELECT d.brokerage_id, d.value FROM brokerage_details d JOIN b USING (booking_id)),
-          p AS (SELECT p.brokerage_value, p.payment_status FROM brokerage_payments p JOIN d USING (brokerage_id))
+          p AS (SELECT p.brokerage_value, p.payment_status,
+                       COALESCE(p.igst_amount, 0) + COALESCE(p.cgst_amount, 0) + COALESCE(p.sgst_amount, 0) AS tax_amount
+                  FROM brokerage_payments p JOIN d USING (brokerage_id))
      SELECT (SELECT count(*) FROM b) AS total_bookings,
             (SELECT COALESCE(SUM(value), 0) FROM d) AS total_brokerage,
             (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE payment_status = 'COMPLETED'), 0) FROM p) AS received,
             (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE ${INVOICED_SQL}), 0) FROM p) AS invoice_raised,
-            (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE payment_status = 'GST_PENDING'), 0) FROM p) AS gst_pending`,
+            -- Basic amount is already paid on these; only the tax is still due.
+            (SELECT COALESCE(SUM(tax_amount) FILTER (WHERE payment_status = 'GST_PENDING'), 0) FROM p) AS gst_pending`,
     params
   );
   const r = rows[0];
