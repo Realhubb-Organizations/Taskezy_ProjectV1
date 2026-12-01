@@ -66,6 +66,11 @@ const CARDS: { key: CardKey; label: string; color: string; money: boolean; statu
     key: "invoiceRaised", label: "Invoice Raised", color: "text-amber-500", money: true,
     status: ["HAS_INVOICE"],
     columns: [C.lead, C.property, C.agreement, C.pct, C.value, C.received, C.outstanding, C.invoiced, C.bookingDate]
+  },
+  {
+    key: "gstPending", label: "GST Pending", color: "text-purple-600", money: true,
+    status: ["HAS_GST_PENDING"],
+    columns: [C.lead, C.property, C.agreement, C.pct, C.value, C.received, C.outstanding, C.invoiced, C.bookingDate]
   }
 ];
 
@@ -180,7 +185,7 @@ export default function OverviewTab({
   const columns = card ? card.columns : RECENT_COLUMNS;
 
   return (
-    <PageCard title="Sales PNL" right={<HeaderFilters value={filters} onChange={onFiltersChange} lookups={lookups} />}>
+    <PageCard title="Sales PNL" right={<HeaderFilters value={filters} onChange={onFiltersChange} lookups={lookups} paymentStatus />}>
       {/* Totals */}
       <div>
         <div className="h-6 rounded-t-2xl bg-[#0B0B4A]" />
@@ -189,8 +194,8 @@ export default function OverviewTab({
             Couldn&apos;t load the totals.
           </div>
         ) : (
-          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-5 gap-px bg-slate-300 border border-t-0 border-slate-300">
-            {CARDS.map((c, i) => {
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-6 gap-px bg-slate-300 border border-t-0 border-slate-300">
+            {CARDS.map(c => {
               const active = selected === c.key;
               return (
                 <button
@@ -200,7 +205,7 @@ export default function OverviewTab({
                   aria-pressed={active}
                   className={`group text-left bg-white p-3 min-h-[70px] transition-colors hover:bg-slate-50 ${
                     active ? "ring-2 ring-inset ring-blue-500" : ""
-                  } ${i === CARDS.length - 1 ? "min-[480px]:max-lg:col-span-2" : ""}`}
+                  }`}
                 >
                   <p className="text-[11px] font-medium text-slate-500">{c.label}</p>
                   <div className="flex items-center justify-between gap-2 mt-1.5">

@@ -21,6 +21,8 @@ export interface TrackerFilters {
   salespersonId?: string[];
   brokerageType?: BrokerageType[];
   status?: string[];
+  /** Overview filter: bookings with at least one payment in these statuses. */
+  paymentStatus?: string[];
   from?: string;
   to?: string;
   month?: string; // YYYY-MM
@@ -75,6 +77,11 @@ function bookingConditions(f: TrackerFilters, params: unknown[]): string[] {
   if (f.month) {
     params.push(`${f.month}-01`);
     c.push(`b.booking_month = $${params.length}::date`);
+  }
+  if (f.paymentStatus?.length) {
+    params.push(f.paymentStatus);
+    c.push(`EXISTS (SELECT 1 FROM brokerage_payments fp JOIN brokerage_details fd ON fd.brokerage_id = fp.brokerage_id
+                     WHERE fd.booking_id = b.booking_id AND fp.payment_status = ANY($${params.length}::text[]))`);
   }
   return c;
 }
@@ -223,7 +230,8 @@ export async function getSummary(f: TrackerFilters) {
      SELECT (SELECT count(*) FROM b) AS total_bookings,
             (SELECT COALESCE(SUM(value), 0) FROM d) AS total_brokerage,
             (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE payment_status = 'COMPLETED'), 0) FROM p) AS received,
-            (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE ${INVOICED_SQL}), 0) FROM p) AS invoice_raised`,
+            (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE ${INVOICED_SQL}), 0) FROM p) AS invoice_raised,
+            (SELECT COALESCE(SUM(brokerage_value) FILTER (WHERE payment_status = 'GST_PENDING'), 0) FROM p) AS gst_pending`,
     params
   );
   const r = rows[0];
@@ -234,7 +242,8 @@ export async function getSummary(f: TrackerFilters) {
     totalBrokerage,
     received,
     outstanding: Math.max(0, totalBrokerage - received),
-    invoiceRaised: Number(r.invoice_raised)
+    invoiceRaised: Number(r.invoice_raised),
+    gstPending: Number(r.gst_pending)
   };
 }
 
@@ -313,6 +322,10 @@ export async function listBookings(f: TrackerFilters, page: number, pageSize: nu
     if (f.status.includes("HAS_INVOICE")) {
       s.push(`(NOT b.is_cancelled AND EXISTS (SELECT 1 FROM brokerage_payments p JOIN brokerage_details d ON d.brokerage_id = p.brokerage_id
                 WHERE d.booking_id = b.booking_id AND p.${INVOICED_SQL}))`);
+    }
+    if (f.status.includes("HAS_GST_PENDING")) {
+      s.push(`(NOT b.is_cancelled AND EXISTS (SELECT 1 FROM brokerage_payments p JOIN brokerage_details d ON d.brokerage_id = p.brokerage_id
+                WHERE d.booking_id = b.booking_id AND p.payment_status = 'GST_PENDING'))`);
     }
     if (f.status.includes("BROKERAGE_MISSING")) {
       s.push(`(NOT b.is_cancelled AND EXISTS (

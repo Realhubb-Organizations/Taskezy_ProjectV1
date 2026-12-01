@@ -41,6 +41,7 @@ const filtersSchema = z.object({
   salespersonId: csv(z.string().uuid()),
   brokerageType: csv(brokerageType),
   status: csv(z.string().max(40)),
+  paymentStatus: csv(z.enum(["PENDING", "INVOICE_RAISED", "GST_PENDING", "COMPLETED", "REJECTED"])),
   from: isoDate.optional(),
   to: isoDate.optional(),
   month: z.string().regex(/^\d{4}-\d{2}$/).optional()

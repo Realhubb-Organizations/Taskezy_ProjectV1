@@ -15,7 +15,7 @@ import {
 } from "./stShared";
 
 // Filter order as in the design, plus Rejected (Bhavuk).
-const FILTER_STATUSES: StPaymentStatus[] = ["INVOICE_RAISED", "COMPLETED", "PENDING", "REJECTED"];
+const FILTER_STATUSES: StPaymentStatus[] = ["INVOICE_RAISED", "GST_PENDING", "COMPLETED", "PENDING", "REJECTED"];
 // Status order a payment moves through — forward only, one step at a time.
 const FLOW: StPaymentStatus[] = ["PENDING", "INVOICE_RAISED", "GST_PENDING", "COMPLETED"];
 

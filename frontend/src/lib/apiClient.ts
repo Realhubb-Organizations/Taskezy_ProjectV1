@@ -2853,6 +2853,8 @@ export interface StFilters {
   salespersonId?: string[];
   brokerageType?: string[];
   status?: string[];
+  /** Overview filter: bookings with a payment in these statuses. */
+  paymentStatus?: string[];
   from?: string;
   to?: string;
   month?: string; // YYYY-MM
@@ -2864,6 +2866,7 @@ export interface StSummary {
   received: number;
   outstanding: number;
   invoiceRaised: number;
+  gstPending: number;
 }
 
 export interface StBookingBrokerage {
