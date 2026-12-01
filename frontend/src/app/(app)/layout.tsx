@@ -126,24 +126,11 @@ const STRIP_LINE_ICONS: Record<string, React.ElementType> = {
   Reports: BarChart
 };
 
-// Sidebar toggle icons from the design: three rounded bars, and the same with
-// a "<" arrow over them for folding the sidebar away.
-function BarsIcon({ className = "" }: { className?: string }) {
+// Sidebar open / fold icon: three thin rounded lines.
+function HamburgerIcon({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className} aria-hidden="true">
-      <rect x="4" y="3.5" width="16" height="4" rx="2" />
-      <rect x="4" y="10" width="16" height="4" rx="2" />
-      <rect x="4" y="16.5" width="16" height="4" rx="2" />
-    </svg>
-  );
-}
-function FoldBarsIcon({ className = "" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="7" y="3.5" width="13" height="4" rx="2" />
-      <rect x="7" y="10" width="13" height="4" rx="2" />
-      <rect x="7" y="16.5" width="13" height="4" rx="2" />
-      <path d="M10 4 4 12l6 8" strokeWidth="2.2" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className={className} aria-hidden="true">
+      <path d="M2 5.5h20M2 12.5h20M2 19.5h20" />
     </svg>
   );
 }
@@ -168,15 +155,15 @@ function ComingSoonNavRow({ label, icon: Icon, collapsed = false }: { label: str
     <div
       aria-disabled="true"
       title={`${label} (coming soon)`}
-      className={`w-full flex items-center text-sm font-extrabold text-slate-900 rounded-lg cursor-not-allowed select-none opacity-35 ${
-        collapsed ? "justify-center py-2.5" : "justify-between px-2 py-2"
+      className={`w-full flex items-center text-[13px] font-extrabold text-slate-900 rounded-lg cursor-not-allowed select-none opacity-35 ${
+        collapsed ? "justify-center py-2.5" : "justify-between px-[7px] py-[7px]"
       }`}
     >
       <span className={`flex items-center ${collapsed ? "" : "gap-2.5"}`}>
-        <Icon className="h-6 w-6 text-[#2E3A5C]" />
+        <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
         {!collapsed && label}
       </span>
-      {!collapsed && <ChevronDown className="h-4 w-4 text-slate-900" strokeWidth={2.5} />}
+      {!collapsed && <ChevronDown className="h-3.5 w-3.5 text-slate-900" strokeWidth={2.5} />}
     </div>
   );
 }
@@ -606,16 +593,16 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       {/* Desktop Sidebar — collapses to an icon rail; mobile uses a separate drawer/bottom-tab pattern below, entirely unaffected by this. */}
       <aside
         className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 border-r border-slate-200 bg-white z-20 transition-all duration-200 ${
-          isSidebarCollapsed ? "md:w-24" : "md:w-[180px]"
+          isSidebarCollapsed ? "md:w-[86px]" : "md:w-[216px]"
         }`}
       >
         {isSidebarCollapsed ? (
         /* Icon rail (design): Y logo + menu on top, then HRMS / CRM / Finance
            with a chevron each. Opening a section lists its pages as icons. */
-        <div className="flex flex-col flex-grow pt-6 pb-4 overflow-y-auto overflow-x-hidden">
-          <div className="flex items-center justify-center gap-3 h-8 mb-10 flex-shrink-0">
+        <div className="flex flex-col flex-grow pt-[22px] pb-4 overflow-y-auto overflow-x-hidden">
+          <div className="flex items-center justify-center gap-2.5 h-8 mb-9 flex-shrink-0">
             <Link href="/home" title="Home" className="shrink-0">
-              <img src="/taskezy-mark.png" alt="TASKEZY" className="h-7 w-auto" />
+              <img src="/taskezy-mark.png" alt="TASKEZY" className="h-[25px] w-auto" />
             </Link>
             <button
               type="button"
@@ -624,7 +611,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               title="Expand sidebar"
               aria-label="Expand sidebar"
             >
-              <BarsIcon className="h-[18px] w-[18px]" />
+              <HamburgerIcon className="h-[18px] w-[18px]" />
             </button>
           </div>
 
@@ -646,10 +633,10 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                     title={entry.soon ? `${entry.label} (coming soon)` : entry.label}
                     aria-expanded={group ? isOpen : undefined}
                     aria-disabled={entry.soon || undefined}
-                    className={`flex items-center gap-1.5 rounded-lg px-1 py-2 transition-colors ${entry.soon ? "cursor-not-allowed opacity-35" : "hover:bg-slate-50"}`}
+                    className={`flex items-center gap-1 rounded-lg px-1 py-[7px] transition-colors ${entry.soon ? "cursor-not-allowed opacity-35" : "hover:bg-slate-50"}`}
                   >
-                    <Icon className="h-6 w-6 text-[#2E3A5C]" />
-                    <ChevronDown className={`h-3.5 w-3.5 text-slate-900 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} strokeWidth={2.5} />
+                    <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
+                    <ChevronDown className={`h-3 w-3 text-slate-900 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} strokeWidth={2.5} />
                   </button>
                   {isOpen && group && (
                     <div className="flex flex-col items-center gap-1 animate-fade-in">
@@ -662,13 +649,13 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             title={item.name}
                             aria-label={item.name}
                             onClick={() => setActiveSystem(group.key)}
-                            className={`flex items-center justify-center h-9 w-9 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                            className={`flex items-center justify-center h-8 w-8 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
                               isActive ? NAV_ACTIVE : "hover:bg-slate-50"
                             }`}
                           >
                             {(() => {
                               const StripIcon = STRIP_LINE_ICONS[item.name] ?? item.icon;
-                              return <StripIcon className={`h-5 w-5 ${isActive ? "" : "text-slate-600"}`} strokeWidth={1.75} />;
+                              return <StripIcon className={`h-[18px] w-[18px] ${isActive ? "" : "text-slate-600"}`} strokeWidth={1.75} />;
                             })()}
                           </Link>
                         );
@@ -681,25 +668,26 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
         ) : (<>
-        <div className="flex flex-col flex-grow pt-6 pb-4 overflow-y-auto overflow-x-hidden">
+        <div className="flex flex-col flex-grow pt-[22px] pb-4 overflow-y-auto overflow-x-hidden">
           {/* Logo + collapse toggle */}
-          <div className="flex items-center justify-between flex-shrink-0 h-8 mb-10 pl-6 pr-5">
+          <div className="flex items-center justify-between flex-shrink-0 h-8 mb-9 pl-[22px] pr-[18px]">
             <Link href="/home" className="flex items-center min-w-0">
-              <img src="/taskezy-logo-clean.png" alt="TASKEZY Logo" className="h-[26px] w-auto max-w-[100px] object-contain" />
+              <img src="/taskezy-logo-clean.png" alt="TASKEZY Logo" className="h-8 w-auto max-w-[135px] object-contain" />
             </Link>
             <button
               type="button"
               onClick={() => changeSidebarCollapsed(true)}
-              className="text-slate-900 hover:text-[#0B1E6E] transition-colors shrink-0"
+              // Lined up with the TASKEZY letters, which sit low in the logo image (the arrow takes the top).
+              className="text-slate-900 hover:text-[#0B1E6E] transition-colors shrink-0 translate-y-[6px]"
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
             >
-              <FoldBarsIcon className="h-5 w-5" />
+              <HamburgerIcon className="h-[18px] w-[18px]" />
             </button>
           </div>
 
           {/* Navigation Groups — HRMS/CRM/FINANCE always visible, each independently expandable */}
-          <nav className="flex-1 space-y-1 px-4">
+          <nav className="flex-1 space-y-1 px-3.5">
             {showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} collapsed={isSidebarCollapsed} />}
             {sidebarGroups.map((group) => {
               const isExpanded = !isSidebarCollapsed && expandedGroups.has(group.key);
@@ -715,21 +703,21 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                       }
                     }}
                     title={group.label}
-                    className={`w-full flex items-center text-sm font-extrabold text-slate-900 rounded-lg hover:bg-slate-50 transition-colors ${
-                      isSidebarCollapsed ? "justify-center py-2.5" : "justify-between px-2 py-2"
+                    className={`w-full flex items-center text-[13px] font-extrabold text-slate-900 rounded-lg hover:bg-slate-50 transition-colors ${
+                      isSidebarCollapsed ? "justify-center py-2.5" : "justify-between px-[7px] py-[7px]"
                     } focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30`}
                   >
                     <span className={`flex items-center ${isSidebarCollapsed ? "" : "gap-2"}`}>
-                      <group.icon className="h-6 w-6 text-[#2E3A5C]" />
+                      <group.icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
                       {!isSidebarCollapsed && group.label}
                     </span>
                     {!isSidebarCollapsed && (
-                      <ChevronDown className={`h-4 w-4 text-slate-900 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} strokeWidth={2.5} />
+                      <ChevronDown className={`h-3.5 w-3.5 text-slate-900 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} strokeWidth={2.5} />
                     )}
                   </button>
 
                   {isExpanded && (
-                    <div className="mt-1 mb-1 ml-5 -mr-3 space-y-[3px] animate-fade-in">
+                    <div className="mt-1.5 mb-2 ml-[18px] mr-[7px] space-y-1 animate-fade-in">
                       {group.items.map((item) => {
                         const isActive = item.activeCheck(pathname, activeTabParam);
                         return (
@@ -737,11 +725,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             key={item.name}
                             href={item.href}
                             onClick={() => setActiveSystem(group.key)}
-                            className={`flex items-center gap-2 px-2.5 py-1.5 text-[12.5px] font-normal leading-none rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                            className={`flex items-center gap-3 px-3 py-[9px] text-[12.5px] font-normal leading-none rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
                               isActive ? NAV_ACTIVE : "text-slate-900 hover:bg-slate-50"
                             }`}
                           >
-                            <item.icon className="h-3.5 w-3.5" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
+                            <item.icon className="h-4 w-4" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
                             {item.name}
                           </Link>
                         );
@@ -801,7 +789,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
       {/* Main content wrapper */}
       {/* h-screen, not min-h-screen — same reasoning as the outer wrapper above. */}
-      <div className={`flex flex-col flex-1 w-full h-screen transition-all duration-200 ${isSidebarCollapsed ? "md:pl-24" : "md:pl-[180px]"}`}>
+      <div className={`flex flex-col flex-1 w-full h-screen transition-all duration-200 ${isSidebarCollapsed ? "md:pl-[86px]" : "md:pl-[216px]"}`}>
         {/* Top Header Bar */}
         <header
           className="app-header sticky top-0 z-10 flex-shrink-0 h-14 md:h-16 border-b border-slate-200 bg-white/70 backdrop-blur-md flex items-center justify-between px-3 sm:px-6 lg:px-8 gap-2"
