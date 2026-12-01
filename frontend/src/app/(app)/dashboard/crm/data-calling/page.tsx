@@ -33,6 +33,7 @@ import { AnalyticsPerformanceRow, callResultAt, computeAnalyticsPerformanceRows,
 import { DateSortButton, sortByDate, type SortDir } from "@/components/ui/DateSortButton";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
+import { StatusHeaderFilter } from "@/components/finance/stShared";
 
 
 function formatDateTime(iso?: string): string {
@@ -157,6 +158,13 @@ function callResultLabel(l: Pick<Lead, "callStatus" | "callSubStatus">): string 
   if (!l.callStatus) return "—";
   const sub = callSubStatusOf(l);
   return sub ? `${l.callStatus} · ${sub}` : l.callStatus;
+}
+
+/** The different Call Results in a list, in a fixed order, for the Call Result column filter. */
+const CALL_RESULT_ORDER = ["Connected · Qualified", "Connected · Unqualified", "Connected", "Called", "Not Reachable", "Wrong Number", "—"];
+function callResultOptionsOf(leads: Pick<Lead, "callStatus" | "callSubStatus">[]): string[] {
+  const present = new Set(leads.map(callResultLabel));
+  return CALL_RESULT_ORDER.filter(r => present.has(r));
 }
 
 // A deleted Data Calling lead, for the analytics only (it isn't on the list
@@ -368,6 +376,7 @@ function DataCallingPageContent() {
   // tabs' drill-downs don't fight over which category/page is open.
   const [analyticsSelectedCategory, setAnalyticsSelectedCategory] = useState<string | null>(null);
   const [analyticsDrillSearchQuery, setAnalyticsDrillSearchQuery] = useState("");
+  const [analyticsDrillCallResults, setAnalyticsDrillCallResults] = useState<string[]>([]);
   const [analyticsDrillPage, setAnalyticsDrillPage] = useState(1);
   const [analyticsDrillRowsPerPage, setAnalyticsDrillRowsPerPage] = useState(8);
   const analyticsDrillScrollRef = useRef<HTMLDivElement>(null);
@@ -413,6 +422,7 @@ function DataCallingPageContent() {
   const toggleAnalyticsCategory = (label: string) => {
     setAnalyticsSelectedCategory(prev => (prev === label ? null : label));
     setAnalyticsDrillSearchQuery("");
+    setAnalyticsDrillCallResults([]);
     setAnalyticsDrillPage(1);
   };
 
@@ -428,6 +438,7 @@ function DataCallingPageContent() {
     savedAnalyticsScroll = document.querySelector("main")?.scrollTop ?? 0;
     setAnalyticsSelectedCategory(null);
     setAnalyticsDrillSearchQuery("");
+    setAnalyticsDrillCallResults([]);
     setAnalyticsDrillPage(1);
     router.push(`/dashboard/crm/data-calling?perf=${encodeURIComponent(JSON.stringify({ by, name, metric, label }))}`, { scroll: false });
   };
@@ -745,6 +756,7 @@ function DataCallingPageContent() {
   // pagination arrows scroll that page's first row back to the top.
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [drillSearchQuery, setDrillSearchQuery] = useState("");
+  const [drillCallResults, setDrillCallResults] = useState<string[]>([]);
   const [drillPage, setDrillPage] = useState(1);
   const [drillRowsPerPage, setDrillRowsPerPage] = useState(8);
   const drillScrollRef = useRef<HTMLDivElement>(null);
@@ -790,6 +802,7 @@ function DataCallingPageContent() {
   const toggleCategory = (label: string) => {
     setSelectedCategory(prev => (prev === label ? null : label));
     setDrillSearchQuery("");
+    setDrillCallResults([]);
     setDrillPage(1);
   };
 
@@ -1270,8 +1283,10 @@ function DataCallingPageContent() {
   // Performance-table number's own page.
   const renderAnalyticsLeadList = (drillTitle: string, allLeads: Lead[], onClose: () => void) => {
         const q = analyticsDrillSearchQuery.trim().toLowerCase();
+        const callResultOptions = callResultOptionsOf(allLeads);
         const shownLeads = allLeads.filter(l =>
-          !q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)
+          (!q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)) &&
+          (analyticsDrillCallResults.length === 0 || analyticsDrillCallResults.includes(callResultLabel(l)))
         );
         const shownCount = shownLeads.length;
         const totalPages = Math.max(1, Math.ceil(shownCount / analyticsDrillRowsPerPage));
@@ -1311,7 +1326,15 @@ function DataCallingPageContent() {
                   <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
                     <th className="px-4 py-3 whitespace-nowrap">Name</th>
                     <th className="px-4 py-3 whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Call Result</th>
+                    <th className="px-4 py-3 whitespace-nowrap">
+                      <StatusHeaderFilter
+                        label="Call Result"
+                        options={callResultOptions}
+                        selected={analyticsDrillCallResults}
+                        onChange={(v) => { setAnalyticsDrillCallResults(v); setAnalyticsDrillPage(1); }}
+                        renderBadge={(v) => <span className="text-xs text-slate-700">{v}</span>}
+                      />
+                    </th>
                     <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
                   </tr>
                 </thead>
@@ -1537,8 +1560,11 @@ function DataCallingPageContent() {
           last clicked, same pattern as the Campaigns page's drill-down. */}
       {activeTab === "DataCalling" && selectedCategory && (() => {
         const q = drillSearchQuery.trim().toLowerCase();
-        const shownLeads = (categoryLeadsInRange[selectedCategory] || []).filter(l =>
-          !q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)
+        const categoryList = categoryLeadsInRange[selectedCategory] || [];
+        const callResultOptions = callResultOptionsOf(categoryList);
+        const shownLeads = categoryList.filter(l =>
+          (!q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)) &&
+          (drillCallResults.length === 0 || drillCallResults.includes(callResultLabel(l)))
         );
         const shownCount = shownLeads.length;
         const totalPages = Math.max(1, Math.ceil(shownCount / drillRowsPerPage));
@@ -1578,7 +1604,15 @@ function DataCallingPageContent() {
                   <tr className="border-b border-slate-100 text-left text-xs font-bold text-slate-800 whitespace-nowrap">
                     <th className="px-4 py-3 whitespace-nowrap">Name</th>
                     <th className="px-4 py-3 whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Call Result</th>
+                    <th className="px-4 py-3 whitespace-nowrap">
+                      <StatusHeaderFilter
+                        label="Call Result"
+                        options={callResultOptions}
+                        selected={drillCallResults}
+                        onChange={(v) => { setDrillCallResults(v); setDrillPage(1); }}
+                        renderBadge={(v) => <span className="text-xs text-slate-700">{v}</span>}
+                      />
+                    </th>
                     <th className="px-4 py-3 whitespace-nowrap">Assigned To</th>
                   </tr>
                 </thead>
