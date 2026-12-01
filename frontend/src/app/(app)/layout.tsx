@@ -54,6 +54,8 @@ import {
 // Organization + Help & Support / CRM Tutorials are hidden
 // from the sidebar (desktop and mobile) for now — flip to true to bring them back.
 const SHOW_SIDEBAR_EXTRA_LINKS = false;
+// Desktop sidebar open/closed, remembered in this browser.
+const SIDEBAR_COLLAPSED_KEY = "taskezy.sidebarCollapsed";
 
 // Shown in the sidebar footer on every login. Sourced from frontend/VERSION
 // and frontend/RELEASE_DATE (via NEXT_PUBLIC_APP_VERSION/
@@ -294,6 +296,19 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // Desktop-only sidebar collapse (icon rail) — the mobile drawer/bottom tab
   // bar are separate, `md:hidden`-gated UI and are unaffected by this.
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
+  // Remember open/closed across refreshes: read once after mount (so the
+  // first render matches the server's), saved only when the user opens or
+  // closes it — never from an effect, which could overwrite the saved value.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+      if (saved !== null) setIsSidebarCollapsed(saved === "1");
+    } catch { /* storage blocked: keep the default */ }
+  }, []);
+  const changeSidebarCollapsed = (collapsed: boolean) => {
+    setIsSidebarCollapsed(collapsed);
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
+  };
   const pushTokenRef = useRef<string | null>(null);
 
   // Phones: while the on-screen keyboard is up for a text field (lead
@@ -604,7 +619,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
             </Link>
             <button
               type="button"
-              onClick={() => setIsSidebarCollapsed(false)}
+              onClick={() => changeSidebarCollapsed(false)}
               className="text-slate-900 hover:text-[#0B1E6E] transition-colors"
               title="Expand sidebar"
               aria-label="Expand sidebar"
@@ -674,7 +689,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
             </Link>
             <button
               type="button"
-              onClick={() => setIsSidebarCollapsed(true)}
+              onClick={() => changeSidebarCollapsed(true)}
               className="text-slate-900 hover:text-[#0B1E6E] transition-colors shrink-0"
               title="Collapse sidebar"
               aria-label="Collapse sidebar"
@@ -693,7 +708,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                   <button
                     onClick={() => {
                       if (isSidebarCollapsed) {
-                        setIsSidebarCollapsed(false);
+                        changeSidebarCollapsed(false);
                         setExpandedGroups(prev => new Set(prev).add(group.key));
                       } else {
                         toggleGroup(group.key);
