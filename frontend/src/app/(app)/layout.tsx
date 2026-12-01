@@ -44,7 +44,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radio,
-  IndianRupee
+  IndianRupee,
+  House,
+  CalendarClock,
+  CalendarDays,
+  CalendarCheck2
 } from "lucide-react";
 
 // Organization + Help & Support / CRM Tutorials are hidden
@@ -65,6 +69,92 @@ function initialsFor(name?: string): string {
   return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "U";
 }
 
+// Finance icon from the design: a page with lines and a rolled corner.
+function FinanceDocIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M17 15V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14" />
+      <path d="M17 15h2a2 2 0 0 1 2 2v2a2 2 0 0 1-4 0v-4Z" />
+      <path d="M7 8h3M7 11.5h6M10 15h3" />
+    </svg>
+  );
+}
+
+// Menu icons cut from the design (public/nav-icons). Drawn as a mask so the
+// same picture shows in its own colour, or white on the active row.
+type NavIcon = React.FC<{ className?: string; style?: React.CSSProperties }> & { defaultColor?: string };
+function navImageIcon(src: string, defaultColor: string): NavIcon {
+  const Icon: NavIcon = ({ className = "", style }) => (
+    <span
+      aria-hidden="true"
+      className={`inline-block shrink-0 bg-current ${className}`}
+      style={{ WebkitMaskImage: `url(${src})`, maskImage: `url(${src})`, WebkitMaskSize: "contain", maskSize: "contain", WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat", WebkitMaskPosition: "center", maskPosition: "center", ...style }}
+    />
+  );
+  Icon.defaultColor = defaultColor;
+  return Icon;
+}
+const DashboardNavIcon = navImageIcon("/nav-icons/dashboard.png", "#0A0444");
+const PropertiesNavIcon = navImageIcon("/nav-icons/properties.png", "#314047");
+const LeadsNavIcon = navImageIcon("/nav-icons/leads.png", "#0C0C0C");
+const CampaignsNavIcon = navImageIcon("/nav-icons/campaigns.png", "#26268D");
+const DataCallingNavIcon = navImageIcon("/nav-icons/data-calling.png", "#09097F");
+// Same icon pack (Icons8), for the pages the design has no icon for.
+const CallLogNavIcon = navImageIcon("/nav-icons/call-log.png", "#1E2A5A");
+const CalendarNavIcon = navImageIcon("/nav-icons/calendar.png", "#1E2A5A");
+const SettingsNavIcon = navImageIcon("/nav-icons/settings.png", "#1E2A5A");
+const ReportsNavIcon = navImageIcon("/nav-icons/reports.png", "#1E2A5A");
+// Colour of a menu icon when its row isn't active.
+const navIconColor = (icon: unknown) => (icon as { defaultColor?: string }).defaultColor ?? "#334155";
+const NAV_ACTIVE = "bg-[#0A0444] text-white";
+// The narrow icon strip uses plain line icons (same shapes as the design's
+// pictures) so the column stays light and even next to the other line icons.
+const STRIP_LINE_ICONS: Record<string, React.ElementType> = {
+  Dashboard: House,
+  Properties: CalendarClock,
+  Leads: CalendarDays,
+  Campaigns: CalendarCheck2,
+  "Data Calling": Users,
+  "Call Log": Clock,
+  Calendar: Calendar,
+  Settings: Settings,
+  Reports: BarChart
+};
+
+// Sidebar toggle icons from the design: three rounded bars, and the same with
+// a "<" arrow over them for folding the sidebar away.
+function BarsIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className} aria-hidden="true">
+      <rect x="4" y="3.5" width="16" height="4" rx="2" />
+      <rect x="4" y="10" width="16" height="4" rx="2" />
+      <rect x="4" y="16.5" width="16" height="4" rx="2" />
+    </svg>
+  );
+}
+function FoldBarsIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="7" y="3.5" width="13" height="4" rx="2" />
+      <rect x="7" y="10" width="13" height="4" rx="2" />
+      <rect x="7" y="16.5" width="13" height="4" rx="2" />
+      <path d="M10 4 4 12l6 8" strokeWidth="2.2" />
+    </svg>
+  );
+}
+
+// CRM icon from the design: three squares and a plus at the top right.
+function CrmGridIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      <path d="M17.5 3v7M14 6.5h7" />
+    </svg>
+  );
+}
+
 // HRMS / Finance while CRM_ONLY_MODE hides them: shown to admins as a greyed,
 // non-clickable row with a "Soon" tag (matches the home page's Coming Soon
 // cards) instead of disappearing from the sidebar.
@@ -73,17 +163,15 @@ function ComingSoonNavRow({ label, icon: Icon, collapsed = false }: { label: str
     <div
       aria-disabled="true"
       title={`${label} (coming soon)`}
-      className={`w-full flex items-center text-xs font-extrabold text-slate-400 rounded-lg cursor-not-allowed select-none ${
-        collapsed ? "justify-center py-2.5" : "justify-between px-4 py-2.5"
+      className={`w-full flex items-center text-sm font-extrabold text-slate-900 rounded-lg cursor-not-allowed select-none opacity-35 ${
+        collapsed ? "justify-center py-2.5" : "justify-between px-2 py-2"
       }`}
     >
       <span className={`flex items-center ${collapsed ? "" : "gap-2.5"}`}>
-        <Icon className="h-4.5 w-4.5 text-slate-300" />
+        <Icon className="h-6 w-6 text-[#2E3A5C]" />
         {!collapsed && label}
       </span>
-      {!collapsed && (
-        <span className="text-[9px] font-bold uppercase tracking-wider text-[#0B1E6E] bg-[#EEF1FB] rounded-full px-2 py-0.5">Soon</span>
-      )}
+      {!collapsed && <ChevronDown className="h-4 w-4 text-slate-900" strokeWidth={2.5} />}
     </div>
   );
 }
@@ -202,7 +290,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // Desktop-only sidebar collapse (icon rail) — the mobile drawer/bottom tab
   // bar are separate, `md:hidden`-gated UI and are unaffected by this.
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const pushTokenRef = useRef<string | null>(null);
 
   // Phones: while the on-screen keyboard is up for a text field (lead
@@ -378,15 +466,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // NotificationBell, the Home dashboard's per-role content) keeps working
   // exactly as before — only how the sidebar presents them changed.
   const crmItems = [
-    { name: "Dashboard", href: "/crm/dashboard", activeCheck: (p: string, t?: string | null) => p === "/crm/dashboard" || p.startsWith("/crm/dashboard/"), icon: LayoutGrid },
-    { name: "Properties", href: "/dashboard/properties", activeCheck: (p: string, t?: string | null) => p === "/dashboard/properties", icon: Building },
-    { name: "Leads", href: "/dashboard/crm", activeCheck: (p: string, t?: string | null) => p === "/dashboard/crm", icon: Users },
-    { name: "Campaigns", href: "/dashboard/crm/campaigns", activeCheck: (p: string) => p.startsWith("/dashboard/crm/campaigns"), icon: Megaphone },
-    { name: "Data Calling", href: "/dashboard/crm/data-calling", activeCheck: (p: string) => p.startsWith("/dashboard/crm/data-calling"), icon: Phone },
-    { name: "Call Log", href: "/dashboard/crm/call-log", activeCheck: (p: string) => p.startsWith("/dashboard/crm/call-log"), icon: Clock },
-    { name: "Calendar", href: "/dashboard/crm/calendar", activeCheck: (p: string, t?: string | null) => p === "/dashboard/crm/calendar", icon: Calendar },
-    { name: "Settings", href: "/dashboard/settings", activeCheck: (p: string, t?: string | null) => p === "/dashboard/settings", icon: Settings },
-    { name: "Reports", href: "/dashboard/reports", activeCheck: (p: string, t?: string | null) => p === "/dashboard/reports", icon: BarChart }
+    { name: "Dashboard", href: "/crm/dashboard", activeCheck: (p: string, t?: string | null) => p === "/crm/dashboard" || p.startsWith("/crm/dashboard/"), icon: DashboardNavIcon },
+    { name: "Properties", href: "/dashboard/properties", activeCheck: (p: string, t?: string | null) => p === "/dashboard/properties", icon: PropertiesNavIcon },
+    { name: "Leads", href: "/dashboard/crm", activeCheck: (p: string, t?: string | null) => p === "/dashboard/crm", icon: LeadsNavIcon },
+    { name: "Campaigns", href: "/dashboard/crm/campaigns", activeCheck: (p: string) => p.startsWith("/dashboard/crm/campaigns"), icon: CampaignsNavIcon },
+    { name: "Data Calling", href: "/dashboard/crm/data-calling", activeCheck: (p: string) => p.startsWith("/dashboard/crm/data-calling"), icon: DataCallingNavIcon },
+    { name: "Call Log", href: "/dashboard/crm/call-log", activeCheck: (p: string) => p.startsWith("/dashboard/crm/call-log"), icon: CallLogNavIcon },
+    { name: "Calendar", href: "/dashboard/crm/calendar", activeCheck: (p: string, t?: string | null) => p === "/dashboard/crm/calendar", icon: CalendarNavIcon },
+    { name: "Settings", href: "/dashboard/settings", activeCheck: (p: string, t?: string | null) => p === "/dashboard/settings", icon: SettingsNavIcon },
+    { name: "Reports", href: "/dashboard/reports", activeCheck: (p: string, t?: string | null) => p === "/dashboard/reports", icon: ReportsNavIcon }
   ];
 
   const hrmsItems = [
@@ -408,8 +496,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const sidebarGroups = (
     [
       { key: "HRMS" as SystemType, label: "HRMS", icon: Target, baseHref: "/dashboard/hrms", items: hrmsItems },
-      { key: "CRM" as SystemType, label: "CRM", icon: LayoutGrid, baseHref: "/dashboard/crm", items: crmItems },
-      { key: "FINANCE" as SystemType, label: "FINANCE", icon: FileText, baseHref: "/dashboard/finance", items: financeItems }
+      { key: "CRM" as SystemType, label: "CRM", icon: CrmGridIcon, baseHref: "/dashboard/crm", items: crmItems },
+      { key: "FINANCE" as SystemType, label: "FINANCE", icon: FinanceDocIcon, baseHref: "/dashboard/finance", items: financeItems }
     ]
   )
     .filter(g => checkUserAccess(currentUser, g.baseHref))
@@ -500,32 +588,100 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       {/* Desktop Sidebar — collapses to an icon rail; mobile uses a separate drawer/bottom-tab pattern below, entirely unaffected by this. */}
       <aside
         className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 border-r border-slate-200 bg-white z-20 transition-all duration-200 ${
-          isSidebarCollapsed ? "md:w-20" : "md:w-64"
+          isSidebarCollapsed ? "md:w-24" : "md:w-[180px]"
         }`}
       >
-        <div className="flex flex-col flex-grow pt-4 pb-4 overflow-y-auto overflow-x-hidden">
-          {/* Logo + collapse toggle */}
-          <div className={`flex items-center flex-shrink-0 mb-6 ${isSidebarCollapsed ? "justify-center px-2" : "justify-between px-6"}`}>
-            {!isSidebarCollapsed && (
-              <Link href="/home" className="flex items-center min-w-0">
-                <img
-                  src="/taskezy-logo-clean.png"
-                  alt="TASKEZY Logo"
-                  className="h-8 w-auto max-w-[130px] object-contain"
-                />
-              </Link>
-            )}
+        {isSidebarCollapsed ? (
+        /* Icon rail (design): Y logo + menu on top, then HRMS / CRM / Finance
+           with a chevron each. Opening a section lists its pages as icons. */
+        <div className="flex flex-col flex-grow pt-6 pb-4 overflow-y-auto overflow-x-hidden">
+          <div className="flex items-center justify-center gap-3 h-8 mb-10 flex-shrink-0">
+            <Link href="/home" title="Home" className="shrink-0">
+              <img src="/taskezy-mark.png" alt="TASKEZY" className="h-7 w-auto" />
+            </Link>
             <button
-              onClick={() => setIsSidebarCollapsed(v => !v)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-brand-700 hover:bg-slate-50 transition-colors shrink-0"
-              title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              type="button"
+              onClick={() => setIsSidebarCollapsed(false)}
+              className="text-slate-900 hover:text-[#0B1E6E] transition-colors"
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
             >
-              {isSidebarCollapsed ? <PanelLeftOpen className="h-6 w-6" /> : <PanelLeftClose className="h-6 w-6" />}
+              <BarsIcon className="h-[18px] w-[18px]" />
+            </button>
+          </div>
+
+          <nav className="flex flex-col items-center gap-1">
+            {[
+              { key: "HRMS" as SystemType, label: "HRMS", icon: Target as React.ElementType, soon: showComingSoonModules && !sidebarGroups.some(g => g.key === "HRMS") },
+              { key: "CRM" as SystemType, label: "CRM", icon: CrmGridIcon as React.ElementType, soon: false },
+              { key: "FINANCE" as SystemType, label: "Finance", icon: FinanceDocIcon as React.ElementType, soon: showFinanceComingSoon }
+            ].map(entry => {
+              const group = sidebarGroups.find(g => g.key === entry.key);
+              if (!group && !entry.soon) return null;
+              const isOpen = !!group && expandedGroups.has(entry.key);
+              const Icon = entry.icon;
+              return (
+                <div key={entry.key} className="flex flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => { if (group) toggleGroup(entry.key); }}
+                    title={entry.soon ? `${entry.label} (coming soon)` : entry.label}
+                    aria-expanded={group ? isOpen : undefined}
+                    aria-disabled={entry.soon || undefined}
+                    className={`flex items-center gap-1.5 rounded-lg px-1 py-2 transition-colors ${entry.soon ? "cursor-not-allowed opacity-35" : "hover:bg-slate-50"}`}
+                  >
+                    <Icon className="h-6 w-6 text-[#2E3A5C]" />
+                    <ChevronDown className={`h-3.5 w-3.5 text-slate-900 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} strokeWidth={2.5} />
+                  </button>
+                  {isOpen && group && (
+                    <div className="flex flex-col items-center gap-1 animate-fade-in">
+                      {group.items.map(item => {
+                        const isActive = item.activeCheck(pathname, activeTabParam);
+                        return (
+                          <Link
+                            key={item.name}
+                            href={item.href}
+                            title={item.name}
+                            aria-label={item.name}
+                            onClick={() => setActiveSystem(group.key)}
+                            className={`flex items-center justify-center h-9 w-9 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                              isActive ? NAV_ACTIVE : "hover:bg-slate-50"
+                            }`}
+                          >
+                            {(() => {
+                              const StripIcon = STRIP_LINE_ICONS[item.name] ?? item.icon;
+                              return <StripIcon className={`h-5 w-5 ${isActive ? "" : "text-slate-600"}`} strokeWidth={1.75} />;
+                            })()}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+        ) : (<>
+        <div className="flex flex-col flex-grow pt-6 pb-4 overflow-y-auto overflow-x-hidden">
+          {/* Logo + collapse toggle */}
+          <div className="flex items-center justify-between flex-shrink-0 h-8 mb-10 pl-6 pr-5">
+            <Link href="/home" className="flex items-center min-w-0">
+              <img src="/taskezy-logo-clean.png" alt="TASKEZY Logo" className="h-[26px] w-auto max-w-[100px] object-contain" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(true)}
+              className="text-slate-900 hover:text-[#0B1E6E] transition-colors shrink-0"
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+            >
+              <FoldBarsIcon className="h-5 w-5" />
             </button>
           </div>
 
           {/* Navigation Groups — HRMS/CRM/FINANCE always visible, each independently expandable */}
-          <nav className={`flex-1 space-y-1 ${isSidebarCollapsed ? "px-2" : "px-4"}`}>
+          <nav className="flex-1 space-y-1 px-4">
             {showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} collapsed={isSidebarCollapsed} />}
             {sidebarGroups.map((group) => {
               const isExpanded = !isSidebarCollapsed && expandedGroups.has(group.key);
@@ -541,21 +697,21 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                       }
                     }}
                     title={group.label}
-                    className={`w-full flex items-center text-xs font-extrabold text-slate-800 rounded-lg hover:bg-slate-50 transition-colors ${
-                      isSidebarCollapsed ? "justify-center py-2.5" : "justify-between px-4 py-2.5"
-                    }`}
+                    className={`w-full flex items-center text-sm font-extrabold text-slate-900 rounded-lg hover:bg-slate-50 transition-colors ${
+                      isSidebarCollapsed ? "justify-center py-2.5" : "justify-between px-2 py-2"
+                    } focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30`}
                   >
-                    <span className={`flex items-center ${isSidebarCollapsed ? "" : "gap-2.5"}`}>
-                      <group.icon className="h-4.5 w-4.5 text-brand-700" />
+                    <span className={`flex items-center ${isSidebarCollapsed ? "" : "gap-2"}`}>
+                      <group.icon className="h-6 w-6 text-[#2E3A5C]" />
                       {!isSidebarCollapsed && group.label}
                     </span>
                     {!isSidebarCollapsed && (
-                      <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
+                      <ChevronDown className={`h-4 w-4 text-slate-900 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} strokeWidth={2.5} />
                     )}
                   </button>
 
                   {isExpanded && (
-                    <div className="mt-1 ml-4 pl-3.5 border-l border-slate-150 space-y-0.5 animate-fade-in">
+                    <div className="mt-1 mb-1 ml-5 -mr-3 space-y-[3px] animate-fade-in">
                       {group.items.map((item) => {
                         const isActive = item.activeCheck(pathname, activeTabParam);
                         return (
@@ -563,13 +719,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             key={item.name}
                             href={item.href}
                             onClick={() => setActiveSystem(group.key)}
-                            className={`flex items-center px-3 py-2 text-xs font-bold rounded-lg transition-all duration-200 ${
-                              isActive
-                                ? "bg-[#0B1E6E] text-white shadow-sm"
-                                : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+                            className={`flex items-center gap-2 px-2.5 py-1.5 text-[12.5px] font-normal leading-none rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                              isActive ? NAV_ACTIVE : "text-slate-900 hover:bg-slate-50"
                             }`}
                           >
-                            <item.icon className={`mr-2 h-3.5 w-3.5 ${isActive ? "text-white" : "text-slate-400"}`} />
+                            <item.icon className="h-3.5 w-3.5" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
                             {item.name}
                           </Link>
                         );
@@ -580,28 +734,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               );
             })}
 
-            {showFinanceComingSoon && <ComingSoonNavRow label="FINANCE" icon={FileText} collapsed={isSidebarCollapsed} />}
+            {showFinanceComingSoon && <ComingSoonNavRow label="FINANCE" icon={FinanceDocIcon} collapsed={isSidebarCollapsed} />}
 
-            {/* Settings — right after FINANCE, styled like the group headers.
-                No page behind it yet, so it doesn't navigate anywhere.
-                Admin-only (2026-10-09): Manager/Member never had a real
-                Settings page to reach anyway (checkUserAccess already gates
-                /dashboard/settings to ADMIN), so this placeholder shouldn't
-                be visible to them either. */}
-            {currentUser?.role === "ADMIN" && (
-              <button
-                type="button"
-                title="Settings (coming soon)"
-                className={`w-full flex items-center text-xs font-extrabold text-slate-800 rounded-lg hover:bg-slate-50 transition-colors ${
-                  isSidebarCollapsed ? "justify-center py-2.5" : "px-4 py-2.5"
-                }`}
-              >
-                <span className={`flex items-center ${isSidebarCollapsed ? "" : "gap-2.5"}`}>
-                  <Settings className="h-4.5 w-4.5 text-brand-700" />
-                  {!isSidebarCollapsed && "SETTINGS"}
-                </span>
-              </button>
-            )}
 
             {/* Static links — Organization, then Help/Tutorials/Contact — always visible regardless of which group is expanded */}
             {SHOW_SIDEBAR_EXTRA_LINKS && (<>
@@ -644,18 +778,12 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
 
-        {/* Pinned sidebar footer: copyright/version */}
-        <div className={`flex-shrink-0 pb-4 ${isSidebarCollapsed ? "px-2" : "px-4"}`}>
-          <div className="text-center text-[10px] leading-4 text-slate-400">
-            {!isSidebarCollapsed && <p>{new Date().getFullYear()} © Taskezy</p>}
-            <p>{APP_VERSION}</p>
-          </div>
-        </div>
+        </>)}
       </aside>
 
       {/* Main content wrapper */}
       {/* h-screen, not min-h-screen — same reasoning as the outer wrapper above. */}
-      <div className={`flex flex-col flex-1 w-full h-screen transition-all duration-200 ${isSidebarCollapsed ? "md:pl-20" : "md:pl-64"}`}>
+      <div className={`flex flex-col flex-1 w-full h-screen transition-all duration-200 ${isSidebarCollapsed ? "md:pl-24" : "md:pl-[180px]"}`}>
         {/* Top Header Bar */}
         <header
           className="app-header sticky top-0 z-10 flex-shrink-0 h-14 md:h-16 border-b border-slate-200 bg-white/70 backdrop-blur-md flex items-center justify-between px-3 sm:px-6 lg:px-8 gap-2"
