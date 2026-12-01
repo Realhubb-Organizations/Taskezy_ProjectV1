@@ -44,6 +44,7 @@ export function BookingModal({
   const [leadId, setLeadId] = useState(booking?.lead_id ?? "");
   const [propertyId, setPropertyId] = useState(booking?.property_id ?? "");
   const [salespersonId, setSalespersonId] = useState(booking?.employee_id ?? "");
+  const [sharedWithId, setSharedWithId] = useState(booking?.shared_with_employee_id ?? "");
   const [bhkType, setBhkType] = useState(booking?.bhk_type ?? "");
   const [unitNumber, setUnitNumber] = useState(booking?.unit_number ?? "");
   const [propertyArea, setPropertyArea] = useState(booking?.property_area ? String(num(booking.property_area)) : "");
@@ -116,6 +117,7 @@ export function BookingModal({
     if (!leadId) e.lead = "Select the lead";
     if (!propertyId) e.property = "Select the property";
     if (!salespersonId) e.salesperson = "Select the salesperson";
+    if (sharedWithId && sharedWithId === salespersonId) e.sharedWith = "Pick a different salesperson";
     if (!bhkType.trim()) e.bhk = "Enter the property type";
     if (!unitNumber.trim()) e.unit = "Enter the unit number";
     if (propertyArea.trim() && !(area > 0)) e.area = "Enter the area in sq ft";
@@ -144,7 +146,7 @@ export function BookingModal({
     setSaving(true);
     setServerError(null);
     const input = {
-      leadId, propertyId, salespersonId,
+      leadId, propertyId, salespersonId, sharedWithId: sharedWithId || null,
       bhkType: bhkType.trim(), unitNumber: unitNumber.trim(),
       agreementValue: agreement, brokerageType: types,
       cashback, cashbackAmount: cashback ? cashbackNum : null,
@@ -214,6 +216,17 @@ export function BookingModal({
             options={lookups.users}
             value={salespersonId}
             onChange={setSalespersonId}
+            placeholder="Select salesperson"
+            searchPlaceholder="Search people..."
+            panelWidth={260}
+          />
+        </Field>
+        <Field label="Shared With (optional)" error={errors.sharedWith}>
+          <SearchableSelect
+            options={lookups.users.filter(u => u.value !== salespersonId)}
+            value={sharedWithId}
+            onChange={setSharedWithId}
+            clearable
             placeholder="Select salesperson"
             searchPlaceholder="Search people..."
             panelWidth={260}
@@ -418,6 +431,7 @@ export function AddBookingModal({
   const [source, setSource] = useState("");
   const [rows, setRows] = useState<TypeRow[]>([{ key: 1, type: "BASIC", percentage: "" }]);
   const [salespersonId, setSalespersonId] = useState("");
+  const [sharedWithId, setSharedWithId] = useState("");
   // Optional: empty = no cashback.
   const [cashbackAmount, setCashbackAmount] = useState("");
   // Row 2: the booking's total brokerage %, typed in; the types below must add up to it.
@@ -480,6 +494,7 @@ export function AddBookingModal({
     if (!unitNumber.trim()) e.unit = "Enter the unit number";
     if (propertyArea.trim() && !(area > 0)) e.area = "Enter the area in sq ft";
     if (!salespersonId) e.salesperson = "Select the salesperson";
+    if (sharedWithId && sharedWithId === salespersonId) e.sharedWith = "Pick a different salesperson";
     const cashback = parseNum(cashbackAmount);
     if (cashbackAmount.trim() && !(cashback > 0)) e.cashback = "Enter a valid amount, or leave it empty";
     if (rows.length === 0) e.types = "Add at least one brokerage type";
@@ -497,7 +512,7 @@ export function AddBookingModal({
     setServerError(null);
     try {
       let saved = await apiStCreateBooking({
-        leadId, propertyId, salespersonId,
+        leadId, propertyId, salespersonId, sharedWithId: sharedWithId || null,
         bhkType: bhkType.trim(), unitNumber: unitNumber.trim(),
         agreementValue: agreement,
         brokerageType: rows.map(r => r.type as StBrokerageType),
@@ -677,13 +692,25 @@ export function AddBookingModal({
           {errors.types && <p className="text-[11px] font-semibold text-red-600">{errors.types}</p>}
         </div>
 
-        {/* Last row: salesperson · Cancel / Create bottom right */}
+        {/* Last rows: salesperson · shared with · cashback, then Cancel / Create bottom right */}
         <F label="Select Salesperson" error={errors.salesperson}>
           <SearchableSelect
             variant="boxed"
             options={lookups.users}
             value={salespersonId}
             onChange={setSalespersonId}
+            placeholder="Search Salesperson"
+            searchPlaceholder="Search people..."
+            panelWidth={260}
+          />
+        </F>
+        <F label="Shared With (optional)" error={errors.sharedWith}>
+          <SearchableSelect
+            variant="boxed"
+            options={lookups.users.filter(u => u.value !== salespersonId)}
+            value={sharedWithId}
+            onChange={setSharedWithId}
+            clearable
             placeholder="Search Salesperson"
             searchPlaceholder="Search people..."
             panelWidth={260}
@@ -700,7 +727,7 @@ export function AddBookingModal({
             className={boxInput(!!errors.cashback)}
           />
         </F>
-        <div className="flex items-end justify-end gap-2">
+        <div className="flex items-end justify-end gap-2 md:col-span-3">
           <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary" style={{ paddingInline: 28 }}>Cancel</button>
           <button type="button" onClick={submit} disabled={saving} className="ui-btn ui-btn-primary" style={{ paddingInline: 28 }}>
             {saving ? "Creating…" : "Create"}

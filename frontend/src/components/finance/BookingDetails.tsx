@@ -176,6 +176,7 @@ export default function BookingDetails({
                 <Item label="Brokerage %age">{basic ? pctText(basic.percentage) : dash}</Item>
                 <Item label="Property Area">{detail.property_area ? `${amt(detail.property_area)} Sqft.` : dash}</Item>
                 <Item label="Salesperson">{detail.salesperson_name}</Item>
+                <Item label="Shared With">{detail.shared_with_name || "—"}</Item>
                 <Item label="Source">{detail.source || dash}</Item>
               </div>
             </section>

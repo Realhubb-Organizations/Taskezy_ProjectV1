@@ -2889,6 +2889,9 @@ export interface StBooking {
   property_name: string;
   employee_id: string | null;
   salesperson_name: string;
+  /** Optional second salesperson the booking is shared with. */
+  shared_with_employee_id: string | null;
+  shared_with_name: string | null;
   lead_name: string;
   lead_phone_number: string;
   brokerage_type: StBrokerageType[];
@@ -2998,6 +3001,7 @@ export interface StBookingInput {
   leadId: string;
   propertyId: string;
   salespersonId: string;
+  sharedWithId: string | null;
   bhkType: string;
   unitNumber: string;
   agreementValue: number;
