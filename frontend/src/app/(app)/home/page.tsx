@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/context/AppContext";
 import { apiGetLeadStats, apiListFollowupsPage } from "@/lib/apiClient";
-import { Activity, Users, TrendingUp, ArrowRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
@@ -25,6 +25,37 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 function Metric({ loading, className, children }: { loading: boolean; className: string; children: React.ReactNode }) {
   if (loading) return <LineSkeleton width={44} height={16} />;
   return <p className={className}>{children}</p>;
+}
+
+// Card styles from the home page design.
+const CARD = "relative bg-white rounded-[20px] shadow-[0_3px_8px_rgba(15,23,42,0.12)] p-6 min-h-[17rem] flex flex-col justify-between";
+const BIG = "mt-1 text-[22px] leading-7 font-bold text-slate-900";
+const SUB = "mt-1 text-xs font-bold text-slate-600";
+const VALUE = "mt-0.5 text-base font-bold text-slate-900";
+const KNOW_MORE = "mt-8 inline-flex items-center gap-0.5 text-[13px] text-[#2563EB]";
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-slate-500 truncate">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+// The module's logo from the design; its name in text until the image file is added.
+function ModuleLogo({ src, label, height }: { src: string; label: string; height: number }) {
+  const [missing, setMissing] = useState(false);
+  return (
+    <div className="h-12 flex items-center">
+      {missing ? (
+        <p className="text-2xl font-extrabold text-[#0B1E6E]">{label}</p>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={label} onError={() => setMissing(true)} style={{ height }} className="w-auto" />
+      )}
+    </div>
+  );
 }
 
 // "Coming soon" corner ribbon for modules that aren't open yet (HRMS,
@@ -118,112 +149,86 @@ export default function HomePage() {
   const bookingsCount = leads.filter(l => l.status === "Booked").length;
 
   return (
-    <div className="space-y-5 pb-8 animate-fade-in">
-      <div>
-        <h2 className="text-base font-bold text-slate-900">Hey, {currentUser?.name}!</h2>
-        <p className="text-xs text-slate-450">Are you ready to experience how the growth process work?</p>
+    <div className="pb-4 sm:-mt-2 lg:-mt-3.5 animate-fade-in">
+      <div className="pb-4 mb-6 border-b border-slate-200">
+        <h2 className="text-lg font-bold text-slate-900">Hey, {currentUser?.name}!</h2>
+        <p className="mt-0.5 text-[13px] text-slate-500">Are you ready to experience how the growth process work?</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-7">
         {/* CRM */}
-        <Link href="/crm/dashboard" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col justify-between hover:shadow-md hover:border-brand-200 transition-all cursor-pointer">
-          <div className="space-y-3.5">
-            <h3 className="text-sm font-extrabold text-brand-700 flex items-center gap-1.5">
-              <Activity className="h-4 w-4 text-brand-600" />
-              CRM
-            </h3>
-            <div>
-              <p className="text-xs text-slate-450">Leads in last 7 days</p>
-              <Metric loading={leadsLast7Days === null} className="text-xl font-black text-slate-900 mt-0.5">{leadsLast7Days}</Metric>
-              <Metric loading={isDataLoading} className="text-xs font-bold text-[#006AFF] mt-0.5">{activeCampaignsCount} Active Campaigns</Metric>
-            </div>
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-              <div>
-                <p className="text-[10px] text-slate-450">Spends</p>
-                <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{spendLast7Days >= 1000 ? `${(spendLast7Days / 1000).toFixed(1)}K` : spendLast7Days.toFixed(0)}</Metric>
-              </div>
-              <div>
-                <p className="text-[10px] text-slate-450">Avg CPL</p>
-                <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{avgCplLast7Days.toFixed(2)}</Metric>
-              </div>
-              <div>
-                <p className="text-[10px] text-slate-450">Follow Ups</p>
-                <Metric loading={pendingFollowUps === null} className="text-sm font-bold text-slate-900">{pendingFollowUps}</Metric>
-              </div>
+        <Link href="/crm/dashboard" className={`${CARD} hover:shadow-[0_6px_14px_rgba(15,23,42,0.14)] transition-shadow`}>
+          <div>
+            <ModuleLogo src="/module-crm.png" label="CRM" height={46} />
+            <p className="mt-5 text-xs text-slate-500">Leads in last 7 days</p>
+            <Metric loading={leadsLast7Days === null} className={BIG}>{leadsLast7Days}</Metric>
+            <Metric loading={isDataLoading} className={SUB}>
+              <span className="text-[#2563EB]">{activeCampaignsCount} Active</span> Campaigns
+            </Metric>
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              <Stat label="Spends">
+                <Metric loading={isDataLoading} className={VALUE}>{spendLast7Days >= 1000 ? `${(spendLast7Days / 1000).toFixed(1)}K` : spendLast7Days.toFixed(0)}</Metric>
+              </Stat>
+              <Stat label="Avg CPL">
+                <Metric loading={isDataLoading} className={VALUE}>{avgCplLast7Days.toFixed(2)}</Metric>
+              </Stat>
+              <Stat label="Follow Ups">
+                <Metric loading={pendingFollowUps === null} className={VALUE}>{pendingFollowUps}</Metric>
+              </Stat>
             </div>
           </div>
-          <span className="text-xs font-bold text-[#006AFF] mt-4 inline-flex items-center gap-1">
-            Know More <ArrowRight className="h-3 w-3" />
-          </span>
+          <span className={KNOW_MORE}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
         </Link>
 
         {/* HRMS */}
-        <div aria-disabled="true" className="relative bg-slate-50 rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col cursor-default">
+        <div aria-disabled="true" className={`${CARD} cursor-not-allowed`}>
           <ComingSoonRibbon />
-          <div className="flex flex-1 flex-col justify-between grayscale opacity-60 blur-[1.5px] select-none">
-            <div className="space-y-3.5">
-              <h3 className="text-sm font-extrabold text-brand-700 flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-brand-600" />
-                HRMS
-              </h3>
-              <div>
-                <p className="text-xs text-slate-450">Applied Leaves in last 7 days</p>
-                <p className="text-xl font-black text-slate-900 mt-0.5">{leavesAppliedLast7Days}</p>
-                <p className="text-xs font-bold text-[#006AFF] mt-0.5">{employeesOnLeave} Employees Applied</p>
-              </div>
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-                <div>
-                  <p className="text-[10px] text-slate-450">Present</p>
-                  <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{presentTodayCount}</Metric>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-450">Pending Info</p>
-                  <Metric loading={isDataLoading} className="text-sm font-bold text-red-600">{pendingRegularizations}</Metric>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-450">WFH</p>
-                  <p className="text-sm font-bold text-slate-900">{wfhCount}</p>
-                </div>
-              </div>
+          <div className="flex flex-1 flex-col justify-between blur-[1.5px] opacity-70 select-none pointer-events-none">
+          <div>
+            <ModuleLogo src="/module-hrms.png" label="HRMS" height={38} />
+            <p className="mt-5 text-xs text-slate-500">Applied Leaves in last 7 days</p>
+            <p className={BIG}>{leavesAppliedLast7Days}</p>
+            <p className={SUB}><span className="text-[#2563EB]">{employeesOnLeave} Employees</span> Applied</p>
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              <Stat label="Present">
+                <Metric loading={isDataLoading} className={VALUE}>{presentTodayCount}</Metric>
+              </Stat>
+              <Stat label="Pending Info">
+                <Metric loading={isDataLoading} className={`${VALUE} text-red-500`}>{pendingRegularizations}</Metric>
+              </Stat>
+              <Stat label="WFH">
+                <p className={VALUE}>{wfhCount}</p>
+              </Stat>
             </div>
-            <span className="text-xs font-bold text-slate-400 mt-4 inline-flex items-center gap-1">
-              Know More <ArrowRight className="h-3 w-3" />
-            </span>
+          </div>
+          <span className={`${KNOW_MORE} text-slate-400`}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
           </div>
         </div>
 
         {/* Finance */}
-        <div aria-disabled="true" className="relative bg-slate-50 rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col cursor-default">
+        <div aria-disabled="true" className={`${CARD} cursor-not-allowed`}>
           <ComingSoonRibbon />
-          <div className="flex flex-1 flex-col justify-between grayscale opacity-60 blur-[1.5px] select-none">
-            <div className="space-y-3.5">
-              <h3 className="text-sm font-extrabold text-brand-700 flex items-center gap-1.5">
-                <TrendingUp className="h-4 w-4 text-brand-600" />
-                Finance
-              </h3>
-              <div>
-                <p className="text-xs text-slate-450">Raised Invoices in last 7 days</p>
-                <Metric loading={isDataLoading} className="text-xl font-black text-slate-900 mt-0.5">{invoicesLast7Days.length}</Metric>
-                <Metric loading={isDataLoading} className="text-xs font-bold text-[#006AFF] mt-0.5">{propertiesInvoicedLast7Days} Properties Included</Metric>
-              </div>
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-                <div>
-                  <p className="text-[10px] text-slate-450">Bookings</p>
-                  <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{bookingsCount}</Metric>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-450">Transactions</p>
-                  <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{invoices.length}</Metric>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-450">Reimbursements</p>
-                  <Metric loading={isDataLoading} className="text-sm font-bold text-slate-900">{reimbursements.length}</Metric>
-                </div>
-              </div>
+          <div className="flex flex-1 flex-col justify-between blur-[1.5px] opacity-70 select-none pointer-events-none">
+          <div>
+            <ModuleLogo src="/module-finance.png" label="Finance" height={40} />
+            <p className="mt-5 text-xs text-slate-500">Raised Invoices in last 7 days</p>
+            <Metric loading={isDataLoading} className={BIG}>{invoicesLast7Days.length}</Metric>
+            <Metric loading={isDataLoading} className={SUB}>
+              <span className="text-[#2563EB]">{propertiesInvoicedLast7Days} Properties</span> Included
+            </Metric>
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              <Stat label="Bookings">
+                <Metric loading={isDataLoading} className={VALUE}>{bookingsCount}</Metric>
+              </Stat>
+              <Stat label="Transactions">
+                <Metric loading={isDataLoading} className={VALUE}>{invoices.length}</Metric>
+              </Stat>
+              <Stat label="Reimbursements">
+                <Metric loading={isDataLoading} className={VALUE}>{reimbursements.length}</Metric>
+              </Stat>
             </div>
-            <span className="text-xs font-bold text-slate-400 mt-4 inline-flex items-center gap-1">
-              Know More <ArrowRight className="h-3 w-3" />
-            </span>
+          </div>
+          <span className={`${KNOW_MORE} text-slate-400`}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
           </div>
         </div>
       </div>
