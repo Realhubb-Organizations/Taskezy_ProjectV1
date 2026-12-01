@@ -13,7 +13,7 @@ import {
 // The design's three — cancelled bookings still show in the list, just not as a filter option.
 const STAGES: StBookingStage[] = ["IN_PROGRESS", "CLOSED", "PENDING"];
 
-const COLS = 8;
+const COLS = 9;
 
 const missingTypes = (b: StBooking) => (b.is_cancelled ? [] : b.brokerage_type.filter(t => !b.brokerages.some(x => x.type === t)));
 
@@ -94,6 +94,7 @@ export default function BookingsTab({
               <tr className="border-b border-slate-200">
                 <th className={TH}>Lead Name</th>
                 <th className={TH}>Property</th>
+                <th className={TH}>Shared With</th>
                 <th className={TH}>Agreement Value</th>
                 <th className={TH}>
                   <StatusHeaderFilter
@@ -143,6 +144,7 @@ export default function BookingsTab({
                         {missing.length > 0 && <p className="text-[11px] font-semibold text-red-600 mt-0.5">Brokerage not added</p>}
                       </td>
                       <td className={TD}>{b.property_name}</td>
+                      <td className={TD}>{b.shared_with_name || "—"}</td>
                       <td className={TD}>{amt(b.agreement_value)}</td>
                       <td className={TD}><StageBadge stage={b.stage} /></td>
                       <td className={TD}>{basic ? pctText(basic.percentage) : "—"}</td>

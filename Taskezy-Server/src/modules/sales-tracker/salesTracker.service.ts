@@ -259,6 +259,7 @@ const STAGE_SQL = `
 
 const BOOKING_COLUMNS = `
   b.booking_id, b.lead_id, b.property_id, b.property_name, b.employee_id, b.salesperson_name,
+  b.shared_with_employee_id, b.shared_with_name,
   b.lead_name, b.lead_phone_number, b.brokerage_type, b.unit_number, b.bhk_type, b.agreement_value,
   b.property_area, b.source, b.cashback, b.cashback_amount, b.payment_status, b.booking_month, b.booking_date,
   b.is_cancelled, b.cancelled_at, b.created_at, b.updated_at,
@@ -370,6 +371,8 @@ export interface BookingInput {
   leadId: string;
   propertyId: string;
   salespersonId: string;
+  /** Optional second salesperson the booking is shared with. */
+  sharedWithId?: string | null;
   bhkType: string;
   unitNumber: string;
   agreementValue: number;
@@ -395,7 +398,17 @@ async function resolveBookingNames(client: PoolClient, input: BookingInput) {
     [input.salespersonId]
   );
   if (!user.rows[0]) throw ApiError.badRequest("That salesperson no longer exists.");
-  return { lead: lead.rows[0], propertyName: property.rows[0].name, salespersonName: user.rows[0].name };
+  let sharedWithName: string | null = null;
+  if (input.sharedWithId) {
+    if (input.sharedWithId === input.salespersonId) throw ApiError.badRequest("Shared With must be a different salesperson.");
+    const shared = await client.query<{ name: string }>(
+      `SELECT first_name || COALESCE(' ' || last_name, '') AS name FROM users WHERE id = $1`,
+      [input.sharedWithId]
+    );
+    if (!shared.rows[0]) throw ApiError.badRequest("The Shared With salesperson no longer exists.");
+    sharedWithName = shared.rows[0].name;
+  }
+  return { lead: lead.rows[0], propertyName: property.rows[0].name, salespersonName: user.rows[0].name, sharedWithName };
 }
 
 /** Every brokerage type must be Basic / NRI / AOP or one added in the tracker. */
@@ -429,14 +442,15 @@ export async function createBooking(input: BookingInput, userId: string) {
       `INSERT INTO booked_users (
          lead_id, property_id, property_name, employee_id, salesperson_name, lead_name, lead_phone_number,
          brokerage_type, unit_number, bhk_type, agreement_value, cashback, cashback_amount,
-         booking_month, booking_date, created_by, property_area, source
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, date_trunc('month', $14::date)::date, $14::date, $15, $16, $17)
+         booking_month, booking_date, created_by, property_area, source, shared_with_employee_id, shared_with_name
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, date_trunc('month', $14::date)::date, $14::date, $15, $16, $17, $18, $19)
        RETURNING booking_id`,
       [
         input.leadId, input.propertyId, names.propertyName, input.salespersonId, names.salespersonName,
         names.lead.name, names.lead.phone, input.brokerageType, input.unitNumber, input.bhkType,
         input.agreementValue, input.cashback, input.cashback ? input.cashbackAmount ?? null : null,
-        input.bookingDate, userId, input.propertyArea ?? null, input.source?.trim() || null
+        input.bookingDate, userId, input.propertyArea ?? null, input.source?.trim() || null,
+        input.sharedWithId || null, names.sharedWithName
       ]
     );
     return rows[0].booking_id;
@@ -478,13 +492,13 @@ export async function updateBooking(bookingId: string, input: BookingInput) {
          lead_name = $7, lead_phone_number = $8, brokerage_type = $9, unit_number = $10, bhk_type = $11,
          agreement_value = $12, cashback = $13, cashback_amount = $14,
          booking_month = date_trunc('month', $15::date)::date, booking_date = $15::date,
-         property_area = $16, source = $17, updated_at = now()
+         property_area = $16, source = $17, shared_with_employee_id = $18, shared_with_name = $19, updated_at = now()
        WHERE booking_id = $1`,
       [
         bookingId, input.leadId, input.propertyId, names.propertyName, input.salespersonId, names.salespersonName,
         names.lead.name, names.lead.phone, input.brokerageType, input.unitNumber, input.bhkType,
         input.agreementValue, input.cashback, input.cashback ? input.cashbackAmount ?? null : null, input.bookingDate,
-        input.propertyArea ?? null, input.source?.trim() || null
+        input.propertyArea ?? null, input.source?.trim() || null, input.sharedWithId || null, names.sharedWithName
       ]
     );
     // Brokerage rows keep the booking's property.

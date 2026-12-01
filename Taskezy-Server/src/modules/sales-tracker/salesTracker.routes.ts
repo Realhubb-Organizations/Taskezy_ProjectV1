@@ -115,6 +115,7 @@ const bookingSchema = z
     leadId: z.string().uuid(),
     propertyId: z.string().uuid(),
     salespersonId: z.string().uuid(),
+    sharedWithId: z.string().uuid().nullable().optional(),
     bhkType: z.string().trim().min(1).max(50),
     unitNumber: z.string().trim().min(1).max(50),
     agreementValue: money,
