@@ -394,9 +394,10 @@ export default function LeadDetailDrawer({
               always sees the real value. Calling still dials the real number
               (masking is display-only), and the copy buttons are Admin-only
               since copying would leak the real value despite the masked text. */}
-          <div className="mt-2 flex items-center gap-2">
-            <button type="button" onClick={handleWhatsApp} className="shrink-0 hover:opacity-80" title="WhatsApp message" aria-label="WhatsApp message">
-              <WhatsAppIcon className="h-4 w-4" />
+          {/* Phone view: bigger icons with a finger-sized tap area; desktop keeps the design sizes. */}
+          <div className="mt-2 flex items-center gap-3 md:gap-2">
+            <button type="button" onClick={handleWhatsApp} className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 hover:opacity-80" title="WhatsApp message" aria-label="WhatsApp message">
+              <WhatsAppIcon className="h-6 w-6 md:h-4 md:w-4" />
             </button>
             <button
               type="button"
@@ -404,14 +405,14 @@ export default function LeadDetailDrawer({
               disabled={!callAllowed}
               aria-label="Call"
               title={callAllowed ? "Call" : "Calling is only available on the mobile app for your role"}
-              className="flex text-black hover:text-[#0B0447] disabled:opacity-40"
+              className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 text-black hover:text-[#0B0447] disabled:opacity-40"
             >
-              <Phone className="h-3.5 w-3.5" fill="currentColor" strokeWidth={0} />
+              <Phone className="h-5 w-5 md:h-3.5 md:w-3.5" fill="currentColor" strokeWidth={0} />
             </button>
             <span className="text-[13px] text-black tabular-nums">{activeRole === "ADMIN" ? lead.phone : maskPhone(lead.phone)}</span>
             {activeRole === "ADMIN" && (
-              <button onClick={() => copyToClipboard("phone", lead.phone)} className="text-slate-400 hover:text-slate-700" title="Copy phone" aria-label="Copy phone">
-                {copiedField === "phone" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              <button onClick={() => copyToClipboard("phone", lead.phone)} className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 text-slate-400 hover:text-slate-700" title="Copy phone" aria-label="Copy phone">
+                {copiedField === "phone" ? <Check className="h-5 w-5 md:h-3 md:w-3 text-emerald-600" /> : <Copy className="h-5 w-5 md:h-3 md:w-3" />}
               </button>
             )}
             {adFields.length > 0 && (
@@ -439,16 +440,16 @@ export default function LeadDetailDrawer({
               </div>
             )}
           </div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <Mail className={`h-3.5 w-3.5 shrink-0 ${lead.email ? "text-black" : "text-slate-300"}`} fill={lead.email ? "currentColor" : "none"} stroke={lead.email ? "white" : "currentColor"} />
+          <div className="mt-1.5 flex items-center gap-3 md:gap-2">
+            <Mail className={`h-5 w-5 md:h-3.5 md:w-3.5 shrink-0 ${lead.email ? "text-black" : "text-slate-300"}`} fill={lead.email ? "currentColor" : "none"} stroke={lead.email ? "white" : "currentColor"} />
             {lead.email ? (
               <>
                 <a href={`mailto:${lead.email}`} className="text-[13px] text-black underline underline-offset-2 hover:text-[#0B0447] [overflow-wrap:anywhere]">
                   {activeRole === "ADMIN" ? lead.email : maskEmail(lead.email)}
                 </a>
                 {activeRole === "ADMIN" && (
-                  <button onClick={() => copyToClipboard("email", lead.email)} className="text-slate-400 hover:text-slate-700" title="Copy email" aria-label="Copy email">
-                    {copiedField === "email" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  <button onClick={() => copyToClipboard("email", lead.email)} className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 text-slate-400 hover:text-slate-700" title="Copy email" aria-label="Copy email">
+                    {copiedField === "email" ? <Check className="h-5 w-5 md:h-3 md:w-3 text-emerald-600" /> : <Copy className="h-5 w-5 md:h-3 md:w-3" />}
                   </button>
                 )}
               </>
