@@ -684,7 +684,7 @@ interface AppActions {
   setActiveSystem: (system: SystemType) => void;
 
   // CRM actions
-  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus }) => { success: boolean; error?: string };
+  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }) => { success: boolean; error?: string };
   updateLeadStatus: (
     leadId: string,
     status: LeadStatus,
@@ -2158,7 +2158,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // CRM State Rules
-  const addLead = ({ initialStatus, ...leadData }: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus }) => {
+  const addLead = ({ initialStatus, initialNote, ...leadData }: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }) => {
+    const note = initialNote?.trim() || "";
     const phoneRegex = /^([6-9]\d{9}|\+[1-9]\d{7,14})$/;
     if (!phoneRegex.test(leadData.phone)) {
       return { success: false, error: "Validation Error: Lead must contain a valid 10-digit Indian mobile number or a +country-code foreign number." };
@@ -2175,6 +2176,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: initialStatus || "New Lead",
       kycVerified: false,
       assignedAt: new Date().toISOString(),
+      ...(note ? { notes: note, notesUpdatedAt: new Date().toISOString(), notesUpdatedBy: currentUser?.name } : {}),
       logs: [{ timestamp: new Date().toISOString(), message: `Lead added manually. Assigned to ${leadData.assignedAgent}`, user: currentUser?.name || "System" }]
     };
 
@@ -2206,10 +2208,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // Admin's Status pick on Upload New Lead; blank = New Lead.
           statusCode: initialStatus && initialStatus !== "New Lead" ? frontendStatusToDbCode(initialStatus) : undefined
         })
-          .then((created) => {
+          .then(async (created) => {
             // Reconcile the optimistic mock id with the real database id so
             // later actions (status updates) on this lead can sync too.
             setAllLeads(prev => prev.map(l => (l.id === newLead.id ? mapApiLeadToFrontendLead(created) : l)));
+            // The Notes box on Upload New Lead — saved like any other lead note
+            // (lead's note + Activity History) once the lead exists.
+            if (note) {
+              try {
+                const withNote = mapApiLeadToFrontendLead(await apiUpdateLeadNote(created.id, note));
+                setAllLeads(prev => prev.map(l => (l.id === created.id ? { ...l, ...withNote } : l)));
+              } catch (err) {
+                console.warn("Lead created, but its note could not be saved:", err);
+              }
+            }
           })
           .catch((err) => console.warn("Could not persist new lead to the database:", err));
       } else {

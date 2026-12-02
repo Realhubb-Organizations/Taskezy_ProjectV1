@@ -239,6 +239,7 @@ export default function CrmDashboardPage() {
       campaign: data.source,
       property: data.property || undefined,
       initialStatus: data.status,
+      initialNote: data.note,
       leadScore: 85,
       createdAtStr: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     });
