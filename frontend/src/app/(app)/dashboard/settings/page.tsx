@@ -1476,7 +1476,7 @@ export default function SettingsPage() {
                 <button
                   type="submit"
                   disabled={hrmsSaving}
-                  className="w-full bg-[#0B1E6E] hover:bg-[#081650] text-white font-bold py-2.5 rounded-lg text-xs transition-all shadow-sm disabled:opacity-60"
+                  className="ui-btn ui-btn-primary w-full disabled:opacity-60"
                 >
                   {hrmsSaving ? "Saving…" : "Save HRMS Settings"}
                 </button>
@@ -1495,7 +1495,7 @@ export default function SettingsPage() {
               <StuckCallsButton />
               <button
                 onClick={() => { setQuickResetUserId(""); setQuickResetResult(null); setIsQuickResetOpen(true); }}
-                className="ui-btn ui-btn-secondary border"
+                className="ui-btn ui-btn-secondary"
               >
                 <KeyRound className="h-4 w-4" />
                 Reset Password
@@ -1504,7 +1504,7 @@ export default function SettingsPage() {
                 onClick={() => { setAddErrors({}); setIsAddOpen(true); }}
                 className="ui-btn ui-btn-primary"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-[12.5px] w-[12.5px]" />
                 Add User
               </button>
             </div>
@@ -2389,7 +2389,7 @@ export default function SettingsPage() {
                   type="button"
                   disabled={forceResetLoading}
                   onClick={handleForceReset}
-                  className="w-full flex items-center justify-center gap-1.5 bg-slate-50 border border-slate-200 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-[11px] font-bold py-2 rounded-lg"
+                  className="ui-btn ui-btn-secondary w-full"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   {forceResetLoading ? "Generating..." : "Force Reset Password"}

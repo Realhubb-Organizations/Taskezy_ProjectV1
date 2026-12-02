@@ -420,7 +420,7 @@ export function AdvancePaymentModal({
       onClose={onClose}
       footer={
         <>
-          <button type="button" onClick={reject} disabled={saving} className="ui-btn ui-btn-secondary border text-red-600 hover:bg-red-50 mr-auto">
+          <button type="button" onClick={reject} disabled={saving} className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50 mr-auto">
             Reject
           </button>
           <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">Cancel</button>

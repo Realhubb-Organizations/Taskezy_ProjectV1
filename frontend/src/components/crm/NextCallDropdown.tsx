@@ -101,7 +101,7 @@ export default function NextCallDropdown({
             )}
             {shownError && <p className="text-[11px] font-semibold text-red-600">{shownError}</p>}
             <div className="flex gap-2 pt-1">
-              <button type="button" onClick={close} disabled={saving} className="ui-btn ui-btn-secondary border flex-1 disabled:opacity-60">Cancel</button>
+              <button type="button" onClick={close} disabled={saving} className="ui-btn ui-btn-secondary flex-1 disabled:opacity-60">Cancel</button>
               <button type="button" onClick={save} disabled={saving} className="ui-btn ui-btn-primary flex-1 disabled:opacity-60">{saving ? "Saving..." : "Save"}</button>
             </div>
           </div>

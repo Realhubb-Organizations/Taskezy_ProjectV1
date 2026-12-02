@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { useApp, Lead, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
 import { useDialog } from "@/components/ui/DialogProvider";
 import AddLeadModal, { type BulkLeadUploadSubmitInput, type BulkLeadUploadSubmitResult } from "@/components/crm/AddLeadModal";
 import LeadDrillDownPanel, { useLeadStatusChange } from "@/components/crm/LeadDrillDownPanel";
@@ -16,7 +16,7 @@ import StuckCallsPanel from "@/components/dashboard/StuckCallsPanel";
 import { type LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { apiGetLeadStats, apiGetLead, type LeadListFilters } from "@/lib/apiClient";
 import { canUploadLeads, uploadAssignableUsers } from "@/lib/leadAssignment";
-import { ChevronDown, Plus, CheckCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, CheckCircle } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import DateRangeSelect from "@/components/ui/DateRangeSelect";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
@@ -230,7 +230,7 @@ export default function CrmDashboardPage() {
   // (e.g. a deactivated agent whose leads haven't been reassigned yet).
   const chartAgents = Array.from(new Set([...agentsList, ...scopedLeads.map(l => l.assignedAgent).filter(Boolean)])).sort();
 
-  const handleUploadManualLead = (data: { name: string; phone: string; email: string; agent: string; source: string; property: string; note: string }) => {
+  const handleUploadManualLead = (data: { name: string; phone: string; email: string; agent: string; source: string; property: string; note: string; status?: LeadStatus }) => {
     const res = addLead({
       name: data.name,
       phone: data.phone,
@@ -238,6 +238,7 @@ export default function CrmDashboardPage() {
       assignedAgent: data.agent,
       campaign: data.source,
       property: data.property || undefined,
+      initialStatus: data.status,
       leadScore: 85,
       createdAtStr: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     });
@@ -276,7 +277,7 @@ export default function CrmDashboardPage() {
           onClick={() => setIsUploadOpen(true)}
           className="ui-btn ui-btn-primary shrink-0"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-[12.5px] w-[12.5px]" />
           Upload Leads
         </button>
       </div>
@@ -293,11 +294,11 @@ export default function CrmDashboardPage() {
           drill-down link) sitting directly on top of the stat columns,
           separated by dividers rather than floating as separate shadowed
           cards with gaps between them. */}
-      <div className="bg-slate-100/70 border border-slate-200/60 rounded-2xl overflow-hidden shadow-sm">
+      <div className="rounded-t-2xl">
         {/* Header bar */}
-        <div className="flex justify-between items-center px-4 py-2.5 text-[11px] border-b border-slate-200/60">
-          <div className="flex items-center gap-1.5 font-bold text-slate-700">
-            <span className="font-normal text-slate-500">Date Range</span>
+        <div className="flex justify-between items-center px-4 py-2.5 text-[12.5px] bg-[#ECECEC] rounded-t-2xl">
+          <div className="flex items-center gap-1.5 font-bold text-slate-900">
+            <span className="font-normal text-slate-900">Date Range</span>
             <DateRangeSelect
               options={DATE_RANGE_OPTIONS}
               value={dateRange}
@@ -317,23 +318,21 @@ export default function CrmDashboardPage() {
         {/* Stat columns — the CRM funnel snapshot for the selected date range.
             Clicking a column drills into its real leads in the table below,
             instead of navigating away to the Leads page. */}
-        <div className="flex md:grid md:grid-cols-7 bg-white divide-x divide-slate-100 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-7 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {statCards.map((s) => {
             const isActive = selectedCategory === s.label;
             return (
               <button
                 key={s.label}
                 onClick={() => setSelectedCategory(prev => (prev === s.label ? null : s.label))}
-                className={`p-3 flex flex-col justify-between min-h-[70px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
-                  isActive ? "bg-blue-50/70" : "hover:bg-slate-50/50"
+                className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 flex flex-col justify-between min-h-[108px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
+                  isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                 }`}
               >
-                <span className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-                  {s.label}
-                  <ChevronDown className={`h-3 w-3 text-slate-300 shrink-0 transition-transform ${isActive ? "rotate-180 text-blue-500" : ""}`} />
-                </span>
-                <span className={`text-lg font-extrabold block mt-1.5 ${s.color}`}>
-                  {statsLoading ? <LineSkeleton width={32} height={18} /> : s.value}
+                <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
+                <span className="flex items-center justify-between mt-1.5">
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{statsLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
+                  <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
               </button>
             );
@@ -396,6 +395,7 @@ export default function CrmDashboardPage() {
         bulkAgentsList={uploadAssignableUsers(users, currentUser).map(u => ({ id: u.id, name: u.name }))}
         bulkPropertiesList={properties.map(p => ({ id: p.id, name: p.name }))}
         canUseBulkTab={currentUser?.role === "ADMIN" || !!currentUser?.canBulkUploadCrmLeads}
+        canSetStatus={currentUser?.role === "ADMIN"}
       />
 
       {/* Lead quick-view for the sales Pending Tasks table above (the

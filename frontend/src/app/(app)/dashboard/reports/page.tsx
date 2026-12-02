@@ -46,7 +46,7 @@ function ReportsPageContent() {
   // ManagerReports.tsx also independently scopes its own data server-role-side).
   const visibleTabs = isAdmin ? MAIN_TABS : MAIN_TABS.filter(t => t.key === "agent");
 
-  const requestedTab = (searchParams.get("tab") as (typeof MAIN_TABS)[number]["key"]) || "marketing";
+  const requestedTab = (searchParams.get("tab") as (typeof MAIN_TABS)[number]["key"]) || "agent"; // opens on Team Reports
   const activeTab = visibleTabs.some(t => t.key === requestedTab) ? requestedTab : visibleTabs[0].key;
   // Deep-linked from a MISSED_SLA escalation/digest notification naming one
   // specific agent (see Taskezy-Server/src/jobs/missedLeadScheduler.ts) —

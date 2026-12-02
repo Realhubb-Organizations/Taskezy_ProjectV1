@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, MinusSquare, Search, SlidersHorizontal, X } from "lucide-react";
+import { Download, Search, SlidersHorizontal, X, Minus } from "lucide-react";
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
 import { TableRowsSkeleton } from "@/components/ui/Skeletons";
 import { openOnRowClick, LEAD_ROW_CLASS } from "@/lib/rowClick";
@@ -122,11 +122,11 @@ export default function ProjectReportTable<R extends object>({
         <h3 className="ui-section-title">{title}</h3>
         <div className="flex items-center gap-2">
           {onDownload && (
-            <button type="button" onClick={onDownload} className="ui-btn ui-btn-secondary border !px-2.5" title="Download CSV" aria-label="Download CSV">
+            <button type="button" onClick={onDownload} className="ui-btn ui-btn-secondary !px-2.5 sm:min-w-0 w-[35px]" title="Download CSV" aria-label="Download CSV">
               <Download className="h-4 w-4 text-blue-600" />
             </button>
           )}
-          <button type="button" onClick={() => setColumnsOpen(true)} className="ui-btn ui-btn-secondary border">
+          <button type="button" onClick={() => setColumnsOpen(true)} className="ui-btn ui-btn-secondary">
             <SlidersHorizontal className="h-4 w-4 text-blue-600" />
             Columns
           </button>
@@ -204,36 +204,32 @@ export default function ProjectReportTable<R extends object>({
 
       {columnsOpen && createPortal(
         <div className="fixed inset-0 z-[100]">
-          <div className="fixed inset-0 bg-slate-900/25" onClick={() => setColumnsOpen(false)} />
-          <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl rounded-l-2xl flex flex-col animate-slide-in">
-            <div className="flex items-center justify-end px-5 py-3 border-b border-slate-100 shrink-0">
+          <div className="fixed inset-0 bg-black/20" onClick={() => setColumnsOpen(false)} />
+          <div className="ui-drawer">
+            <div className="ui-drawer-top">
               <button onClick={() => setColumnsOpen(false)} className="text-slate-400 hover:text-slate-700" aria-label="Close">
-                <X className="h-4.5 w-4.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="px-6 py-5 flex-1 overflow-y-auto">
-              <h3 className="ui-title">Manage Columns</h3>
-              <div className="flex items-center justify-between mt-5 mb-4">
-                <span className="text-xs font-extrabold text-slate-800">Columns</span>
-                <button type="button" onClick={toggleAll} className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-[#0B1E6E]">
-                  <MinusSquare className="h-4 w-4 text-slate-500" />
+            <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
+              <div className="flex items-center justify-between mb-8">
+                <span className="ui-drawer-label">Columns</span>
+                <button type="button" onClick={toggleAll} className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]">
+                  <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                   Select All
                 </button>
               </div>
               {/* Left: the report's usual columns. Right: extra ones (hidden at first). */}
-              <div className="grid grid-cols-2 gap-x-5">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                 {menuGroups.map((group, i) => (
-                  <div key={i} className="space-y-3.5">
+                  <div key={i} className="space-y-5">
                     {group.map(c => (
                       <button
                         key={c.key}
                         type="button"
                         onClick={() => toggleColumn(c.key)}
-                        className={`w-full text-left pl-3 pr-2.5 py-2 text-xs rounded-md border transition-colors truncate ${
-                          visible[c.key]
-                            ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-semibold text-slate-900"
-                            : "border-slate-200 font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-50"
-                        }`}
+                        className={`ui-drawer-chip ${visible[c.key] ? "ui-drawer-chip-on" : ""}`}
                       >
                         {c.menuLabel ?? c.label}
                       </button>

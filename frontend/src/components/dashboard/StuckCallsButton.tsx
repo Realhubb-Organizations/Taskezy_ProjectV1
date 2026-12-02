@@ -66,7 +66,7 @@ export default function StuckCallsButton() {
 
   return (
     <>
-      <button onClick={openModal} className="ui-btn ui-btn-secondary border">
+      <button onClick={openModal} className="ui-btn ui-btn-secondary">
         <AlertTriangle className="h-4 w-4" />
         Stuck Calls
       </button>

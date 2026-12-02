@@ -212,7 +212,7 @@ function DialogModal({ dialog, onClose }: { dialog: ActiveDialog; onClose: (resu
           <button
             type="button"
             onClick={cancel}
-            className="ui-btn ui-btn-secondary border"
+            className="ui-btn ui-btn-secondary"
           >
             {cancelLabel}
           </button>

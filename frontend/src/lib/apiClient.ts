@@ -685,6 +685,8 @@ export interface CreateLeadApiInput {
   campaign?: string;
   propertyId?: string;
   assignedAgentId: string;
+  /** Admin only — starting status code; omitted = New Lead. */
+  statusCode?: string;
 }
 
 export function apiCreateLead(input: CreateLeadApiInput): Promise<ApiLeadRow> {

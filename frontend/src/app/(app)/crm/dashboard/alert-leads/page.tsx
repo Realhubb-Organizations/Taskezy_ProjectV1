@@ -18,7 +18,7 @@ function AlertLeadsView() {
 
   return (
     <div className="space-y-4 pb-8 animate-fade-in">
-      <button type="button" onClick={backToDashboard} className="ui-btn ui-btn-secondary border">
+      <button type="button" onClick={backToDashboard} className="ui-btn ui-btn-secondary">
         <ArrowLeft className="h-4 w-4" />
         Back to Dashboard
       </button>

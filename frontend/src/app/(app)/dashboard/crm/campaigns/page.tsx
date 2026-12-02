@@ -18,7 +18,6 @@ import {
   Copy,
   Check,
   Building,
-  Sliders,
   Minus,
   Download,
   RefreshCw
@@ -59,6 +58,7 @@ import { DateSortButton } from "@/components/ui/DateSortButton";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import { QUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
+import SettingsButton from "@/components/ui/SettingsButton";
 
 // Same icon URLs the admin leads page uses for these platforms (LeadDashboard.tsx).
 const PLATFORM_ICON_URL: Partial<Record<CampaignItem["platform"], string>> = {
@@ -1202,11 +1202,11 @@ export default function AdminCampaignsPage() {
           layout: a header bar (date range) sitting directly on top of the
           stat columns, separated by a divider instead of floating as a
           separate padded/shadowed card. Shown on both tabs. */}
-          <div className="bg-slate-100/70 border border-slate-200/60 rounded-2xl overflow-hidden shadow-sm">
+          <div className="rounded-t-2xl">
             {/* Header bar */}
-            <div className="flex items-center px-4 py-2.5 text-[11px] border-b border-slate-200/60">
-              <div className="flex items-center gap-1.5 font-bold text-slate-700">
-                <span className="font-normal text-slate-500">Date Range</span>
+            <div className="flex items-center px-4 py-2.5 text-[12.5px] bg-[#ECECEC] rounded-t-2xl">
+              <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                <span className="font-normal text-slate-900">Date Range</span>
                 <DateRangeSelect
                   options={(["Today", "Yesterday", "This Week", "This Month", "All Time"] as const).map(v => ({ value: v, label: v }))}
                   value={dateRange}
@@ -1220,7 +1220,7 @@ export default function AdminCampaignsPage() {
 
             {/* Stat columns — click one to drill into the leads it counted,
                 same "open the respective card" pattern as the CRM Dashboard. */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 bg-white divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-[3px] pb-1">
               {([
                 { label: "Active Campaigns", value: summaryMetrics.activeCampaigns, color: "text-slate-900", subtitle: null as string | null },
                 // Headline = sum of the campaign rows' totalLeads (per
@@ -1238,22 +1238,25 @@ export default function AdminCampaignsPage() {
                     key={s.label}
                     type="button"
                     onClick={() => toggleCategory(s.label)}
-                    className={`p-3 flex items-center justify-between text-left group transition-colors ${
-                      isActive ? "bg-blue-50/70" : "hover:bg-slate-50/50"
+                    className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 min-h-[108px] flex flex-col justify-between text-left group transition-colors ${
+                      isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                     }`}
                   >
-                    <div>
-                      <span className="text-[11px] font-medium text-slate-500 block">{s.label}</span>
-                      <span className={`text-lg font-extrabold mt-1.5 block ${s.color}`}>
-                        {isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}
+                    {/* Same layout as the other pages' cards: label on top, number with › below. */}
+                    <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
+                    <span>
+                      <span className="flex items-center justify-between mt-1.5">
+                        <span className={`text-[20px] leading-7 font-bold ${s.color}`}>
+                          {isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}
+                        </span>
+                        <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                       </span>
                       {s.subtitle && (
                         <span className="text-[10px] text-slate-400 block mt-0.5" title="What Meta + Google themselves report for this Date Range. Total Leads above takes, per campaign and day, the bigger of this and the real leads in Taskezy.">
                           {isDataLoading ? <LineSkeleton width={48} height={10} /> : s.subtitle}
                         </span>
                       )}
-                    </div>
-                    <ChevronRight className={`h-3.5 w-3.5 text-slate-300 transition-transform ${isActive ? "rotate-90 text-blue-500" : "group-hover:translate-x-0.5"}`} />
+                    </span>
                   </button>
                 );
               })}
@@ -1429,7 +1432,7 @@ export default function AdminCampaignsPage() {
                       onClick={exportQualifiedLeadsCsv}
                       disabled={exportingQualifiedLeadsCsv}
                       title="Download CSV"
-                      className="inline-flex items-center justify-center h-9 w-9 border border-slate-300/80 rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-50"
+                      className="inline-flex items-center justify-center h-[35px] w-[35px] border border-slate-300/80 rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-50"
                     >
                       <Download className="h-4 w-4 text-blue-600" />
                     </button>
@@ -1657,7 +1660,7 @@ export default function AdminCampaignsPage() {
                   onClick={exportBreakdownCsv}
                   disabled={exportingBreakdownCsv}
                   title="Download CSV"
-                  className="inline-flex items-center justify-center h-9 w-9 border border-slate-300/80 rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-50"
+                  className="inline-flex items-center justify-center h-[35px] w-[35px] border border-slate-300/80 rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-50"
                 >
                   <Download className="h-4 w-4 text-blue-600" />
                 </button>
@@ -1680,14 +1683,7 @@ export default function AdminCampaignsPage() {
                   panelWidth={240}
                   align="right"
                 />
-                <button
-                  type="button"
-                  onClick={() => setIsBreakdownFilterOpen(true)}
-                  className="ui-btn ui-btn-secondary border"
-                >
-                  <Sliders className="h-4 w-4 text-blue-600" />
-                  Filter
-                </button>
+                <SettingsButton onClick={() => setIsBreakdownFilterOpen(true)} />
               </div>
             </div>
 
@@ -1917,27 +1913,27 @@ export default function AdminCampaignsPage() {
               pattern as the Campaigns tab's own Filter drawer. */}
           {isBreakdownFilterOpen && createPortal(
             <div className="fixed inset-0 z-[100]">
-              <div className="fixed inset-0" onClick={() => setIsBreakdownFilterOpen(false)} />
-              <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-                <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-                  <h3 className="ui-title">Filter</h3>
+              <div className="fixed inset-0 bg-black/20" onClick={() => setIsBreakdownFilterOpen(false)} />
+              <div className="ui-drawer">
+                <div className="ui-drawer-top">
                   <button onClick={() => setIsBreakdownFilterOpen(false)} className="text-slate-400 hover:text-slate-700">
                     <X className="h-4.5 w-4.5" />
                   </button>
                 </div>
-                <div className="px-5 py-5 flex-1 overflow-y-auto">
+                <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                    <span className="ui-drawer-label">Columns</span>
                     <button
                       type="button"
                       onClick={breakdownTab === "Property" ? toggleSelectAllBreakdownColumns : toggleSelectAllStatusColumns}
-                      className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                      className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                     >
-                      <Minus className="h-3 w-3" />
+                      <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                       Select All
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                     {breakdownTab === "Property" ? (
                       BREAKDOWN_COLUMNS.map(c => {
                         const isOn = breakdownVisibleColumns[c.key];
@@ -1946,11 +1942,7 @@ export default function AdminCampaignsPage() {
                             key={c.key}
                             type="button"
                             onClick={() => toggleBreakdownColumn(c.key)}
-                            className={`text-left pl-3 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors truncate ${
-                              isOn
-                                ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                                : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                            }`}
+                            className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                           >
                             {c.label}
                           </button>
@@ -1964,11 +1956,7 @@ export default function AdminCampaignsPage() {
                             key={c.key}
                             type="button"
                             onClick={() => toggleStatusColumn(c.key)}
-                            className={`text-left pl-3 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors truncate ${
-                              isOn
-                                ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                                : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                            }`}
+                            className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                           >
                             {c.label}
                           </button>
@@ -1997,7 +1985,7 @@ export default function AdminCampaignsPage() {
                 <button
                   onClick={handleAdSpendSync}
                   disabled={adSyncStatus === "syncing"}
-                  className="ui-btn ui-btn-secondary border disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="ui-btn ui-btn-secondary disabled:opacity-60 disabled:cursor-not-allowed"
                   title="Fetch the latest Ad Set Name/Ad creative Name/spend from Meta and Google now, instead of waiting for the automatic sync"
                 >
                   <RefreshCw size={16} className={adSyncStatus === "syncing" ? "animate-spin" : ""} />
@@ -2203,14 +2191,7 @@ export default function AdminCampaignsPage() {
               />
 
               {/* Filter Button → column-visibility Settings drawer */}
-              <button
-                type="button"
-                onClick={() => setIsColumnsSettingsOpen(true)}
-                className="ui-btn ui-btn-secondary border"
-              >
-                <Sliders className="h-4 w-4 text-blue-600" />
-                Filter
-              </button>
+              <SettingsButton onClick={() => setIsColumnsSettingsOpen(true)} />
             </div>
           </div>
 
@@ -2365,10 +2346,9 @@ export default function AdminCampaignsPage() {
           invisible click-outside catcher. */}
       {isColumnsSettingsOpen && createPortal(
         <div className="fixed inset-0 z-[100]">
-          <div className="fixed inset-0" onClick={() => setIsColumnsSettingsOpen(false)} />
-          <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-              <h3 className="ui-title">Filter</h3>
+          <div className="fixed inset-0 bg-black/20" onClick={() => setIsColumnsSettingsOpen(false)} />
+          <div className="ui-drawer">
+            <div className="ui-drawer-top">
               <button
                 onClick={() => setIsColumnsSettingsOpen(false)}
                 className="text-slate-400 hover:text-slate-700"
@@ -2376,19 +2356,20 @@ export default function AdminCampaignsPage() {
                 <X className="h-4.5 w-4.5" />
               </button>
             </div>
-            <div className="px-5 py-5 flex-1 overflow-y-auto">
+            <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                <span className="ui-drawer-label">Columns</span>
                 <button
                   type="button"
                   onClick={toggleSelectAllCampaignColumns}
-                  className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                  className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                 >
-                  <Minus className="h-3 w-3" />
+                  <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                   Select All
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                 {CAMPAIGN_COLUMNS.map(c => {
                   const isOn = campaignVisibleColumns[c.key];
                   return (
@@ -2396,11 +2377,7 @@ export default function AdminCampaignsPage() {
                       key={c.key}
                       type="button"
                       onClick={() => toggleCampaignColumn(c.key)}
-                      className={`text-left pl-3 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors truncate ${
-                        isOn
-                          ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                          : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                      }`}
+                      className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                     >
                       {c.label}
                     </button>

@@ -111,7 +111,7 @@ const SettingsNavIcon = navImageIcon("/nav-icons/settings.png", NAV_ICON_NAVY);
 const ReportsNavIcon = navImageIcon("/nav-icons/reports.png", NAV_ICON_NAVY);
 // Colour of a menu icon when its row isn't active.
 const navIconColor = (icon: unknown) => (icon as { defaultColor?: string }).defaultColor ?? "#334155";
-const NAV_ACTIVE = "bg-[#0A0444] text-white";
+const NAV_ACTIVE = "bg-[#0B0447] text-white";
 // The narrow icon strip uses plain line icons (same shapes as the design's
 // pictures) so the column stays light and even next to the other line icons.
 const STRIP_LINE_ICONS: Record<string, React.ElementType> = {
@@ -649,7 +649,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             title={item.name}
                             aria-label={item.name}
                             onClick={() => setActiveSystem(group.key)}
-                            className={`flex items-center justify-center h-8 w-8 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                            className={`flex items-center justify-center h-8 w-8 rounded-[6.5px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
                               isActive ? NAV_ACTIVE : "hover:bg-slate-50"
                             }`}
                           >
@@ -725,7 +725,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             key={item.name}
                             href={item.href}
                             onClick={() => setActiveSystem(group.key)}
-                            className={`flex items-center gap-3 px-3 py-[9px] text-[12.5px] font-normal leading-none rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+                            className={`flex items-center gap-3 px-3 h-[35px] text-[12.5px] font-normal leading-none rounded-[6.5px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
                               isActive ? NAV_ACTIVE : "text-slate-900 hover:bg-slate-50"
                             }`}
                           >
@@ -807,7 +807,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               <span className={`absolute h-0.5 w-5 rounded-full bg-slate-700 transition-all duration-300 ease-out ${isMobileMenuOpen ? "opacity-0 scale-x-0" : "opacity-100"}`} />
               <span className={`absolute h-0.5 w-5 rounded-full bg-slate-700 transition-all duration-300 ease-out ${isMobileMenuOpen ? "translate-y-0 -rotate-45" : "translate-y-1.5"}`} />
             </button>
-            <h1 className="text-sm font-bold text-slate-900 truncate">{getActiveTabName()}</h1>
+            <h1 className="text-sm font-bold text-black truncate">{getActiveTabName()}</h1>
           </div>
 
           <div className="flex items-center gap-3 sm:gap-4 shrink-0">

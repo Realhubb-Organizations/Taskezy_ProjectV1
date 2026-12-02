@@ -1,12 +1,14 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X, Upload, FileSpreadsheet, Info, Download, Plus, Trash2, CheckCircle2, AlertTriangle } from "lucide-react";
+import { X, UploadCloud, FileSpreadsheet, Download, Plus, Trash2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { PlatformLabel } from "@/components/icons/ContactIcons";
 import { SearchableSelect } from "@/components/ui/SearchableDropdown";
 import { useDialog } from "@/components/ui/DialogProvider";
 import FieldError, { fieldErrorClass } from "@/components/ui/FieldError";
 import { collectErrors, normalizeLeadPhone, phoneInputProps, sanitizePhoneInput, validateEmail, validateLeadPhone, validatePersonName } from "@/lib/validation";
 import ArchiveRestoreConfirm from "./ArchiveRestoreConfirm";
+import type { LeadStatus } from "@/context/AppContext";
+import { STATUS_OPTIONS, SYSTEM_ONLY_STATUSES } from "@/lib/leadStatusMapping";
 import { apiPrecheckBulkImportLeads, type BulkImportPrecheckResult } from "@/lib/apiClient";
 
 const BASE_LEAD_SOURCES = ["Meta Ads", "Google Ads", "Referral Code", "Offline Event", "Direct Walkin"];
@@ -23,6 +25,11 @@ async function loadExcelJS() {
   const mod = await import("exceljs");
   return mod.default;
 }
+
+// Design look (same as Add Property): bold black labels, white boxes with a light border and soft shadow.
+const LABEL = "block text-[12.5px] font-bold text-black";
+const INPUT = "w-full h-8 bg-white border border-[#ABABAB]/75 rounded-[4px] shadow-[0_2px_2px_rgba(0,0,0,0.15)] px-3 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B0447]";
+const SELECT = "!bg-white !border-[#ABABAB]/75 !rounded-[4px] !shadow-[0_2px_2px_rgba(0,0,0,0.15)] h-8 !py-0 [&_svg]:text-slate-900";
 
 const BULK_TEMPLATE_HEADERS = ["Name", "Phone", "Email"];
 
@@ -118,6 +125,8 @@ interface AddLeadModalProps {
     source: string;
     property: string;
     note: string;
+    /** Admin's starting status; omitted = New Lead. */
+    status?: LeadStatus;
   }) => void;
   onSubmitBulk: (input: BulkLeadUploadSubmitInput) => Promise<BulkLeadUploadSubmitResult>;
   agentsList: string[];
@@ -133,6 +142,8 @@ interface AddLeadModalProps {
   // hides the tab so a blocked manager doesn't fill out a form that can
   // only end in a 403.
   canUseBulkTab: boolean;
+  /** Admins only: shows the Status box (blank = New Lead). */
+  canSetStatus?: boolean;
 }
 
 export default function AddLeadModal({
@@ -144,7 +155,8 @@ export default function AddLeadModal({
   propertiesList,
   bulkAgentsList,
   bulkPropertiesList,
-  canUseBulkTab
+  canUseBulkTab,
+  canSetStatus = false
 }: AddLeadModalProps) {
   const { toast } = useDialog();
   const [activeTab, setActiveTab] = useState<"manual" | "bulk">("manual");
@@ -164,6 +176,7 @@ export default function AddLeadModal({
   const [newSourceInput, setNewSourceInput] = useState("");
   const [property, setProperty] = useState(propertiesList[0] || "");
   const [note, setNote] = useState("");
+  const [status, setStatus] = useState<LeadStatus | "">("");
 
   // Tab 2 Bulk Form State
   const [bulkMode, setBulkMode] = useState<"project" | "agent">("project");
@@ -268,12 +281,13 @@ export default function AddLeadModal({
     setManualErrors(errors);
     if (Object.keys(errors).length > 0) return;
     // "+91 98450 12345" → "9845012345" and "+971 55 422 3805" → "+971554223805", the formats the server stores.
-    onSubmitManual({ name: name.trim(), phone: normalizeLeadPhone(phone)!, email: email.trim(), agent, source, property, note });
+    onSubmitManual({ name: name.trim(), phone: normalizeLeadPhone(phone)!, email: email.trim(), agent, source, property, note, status: canSetStatus && status ? status : undefined });
     // Reset manual form fields
     setName("");
     setPhone("");
     setEmail("");
     setNote("");
+    setStatus("");
   };
 
   const handleBulkSubmit = async (e: React.FormEvent) => {
@@ -388,7 +402,7 @@ export default function AddLeadModal({
     <>
       {/* Backdrop — plain dim, no blur, so the dialog reads as clearly on top
           rather than the page behind looking like it half-rendered. */}
-      <div className="fixed inset-0 bg-slate-900/60 z-50 transition-opacity" onClick={onClose} />
+      <div className="fixed inset-0 bg-slate-900/40 z-50 transition-opacity" onClick={onClose} />
 
       {/* Modal Box — bottom sheet on mobile, centered dialog from sm: up.
           The wrapper itself scrolls (overflow-y-auto) as a safety net on very
@@ -396,11 +410,11 @@ export default function AddLeadModal({
           below) is what normally keeps the header/tabs/footer pinned while
           only the form fields scroll. */}
       <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center overflow-y-auto p-0 sm:p-4">
-        <div className="w-full sm:max-w-3xl h-[95vh] h-[95dvh] sm:h-auto sm:max-h-[90vh] my-0 sm:my-8 bg-white border-0 sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-fade-in">
+        <div className="w-full sm:max-w-3xl h-[95vh] h-[95dvh] sm:h-auto sm:max-h-[90vh] my-0 sm:my-8 bg-white rounded-t-[24px] sm:rounded-[24px] shadow-[0_4px_4px_rgba(0,0,0,0.25)] flex flex-col overflow-hidden animate-fade-in">
           {/* Header */}
-          <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 bg-slate-50/50 shrink-0">
-            <h3 className="ui-title">
-              {activeTab === "manual" ? "Upload Single Lead" : "Upload Bulk Leads"}
+          <div className="flex justify-between items-center px-8 pt-7 pb-3 shrink-0">
+            <h3 className="text-[20px] font-bold text-black">
+              Upload New Lead
             </h3>
             <button
               onClick={onClose}
@@ -411,36 +425,32 @@ export default function AddLeadModal({
           </div>
 
           {/* Tab Headers */}
-          <div className="flex border-b border-slate-150 text-xs font-bold text-slate-500 bg-white shrink-0">
-            <button
-              onClick={() => setActiveTab("manual")}
-              className={`flex-1 py-3 text-center border-b-2 transition-all ${
-                activeTab === "manual" ? "border-[#0B1E6E] text-[#0B1E6E] font-black" : "border-transparent hover:bg-slate-50/50"
-              }`}
-            >
-              Manual Single Entry
-            </button>
+          <p className="mx-8 pb-3 border-b border-slate-200 text-[13px] text-black shrink-0">
+            Enter a single new lead or upload multiple leads from an Excel file.
+          </p>
+          {/* Single / Bulk picker — radio buttons, as in the design. */}
+          <div className="mx-8 py-4 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-4 text-[12.5px] shrink-0">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="radio" checked={activeTab === "manual"} onChange={() => setActiveTab("manual")} className="h-4 w-4 accent-black cursor-pointer" />
+              <span className={activeTab === "manual" ? "text-black" : "text-slate-500"}>Single Entry</span>
+            </label>
             {canUseBulkTab && (
-              <button
-                onClick={() => setActiveTab("bulk")}
-                className={`flex-1 py-3 text-center border-b-2 transition-all ${
-                  activeTab === "bulk" ? "border-[#0B1E6E] text-[#0B1E6E] font-black" : "border-transparent hover:bg-slate-50/50"
-                }`}
-              >
-                Bulk Spreadsheet Upload
-              </button>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="radio" checked={activeTab === "bulk"} onChange={() => setActiveTab("bulk")} className="h-4 w-4 accent-black cursor-pointer" />
+                <span className={activeTab === "bulk" ? "text-black" : "text-slate-500"}>Bulk Upload</span>
+              </label>
             )}
           </div>
 
           {activeTab === "manual" ? (
             /* MANUAL TAB */
             <form onSubmit={handleManualSubmit} noValidate className="flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <div className="flex-1 overflow-y-auto px-8 py-5 space-y-5">
                 {/* Horizontal 3-across grid on wide/PC screens, single column
                     (naturally vertical) on narrower/mobile viewports. */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Buyer Full Name</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-6">
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Lead Full Name</label>
                     <input
                       type="text"
                       required
@@ -449,28 +459,14 @@ export default function AddLeadModal({
                       value={name}
                       onChange={(e) => { setName(e.target.value); clearError("name"); }}
                       onBlur={() => name && setManualErrors(prev => ({ ...prev, name: validatePersonName(name, { label: "Buyer name" }) ?? undefined }))}
-                      placeholder="e.g. Priyanth Kumar"
+                      placeholder="e.g. lead name"
                       aria-invalid={!!manualErrors.name}
-                      className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-[#0B1E6E] transition-all shadow-sm ${fieldErrorClass(!!manualErrors.name)}`}
+                      className={`${INPUT} ${fieldErrorClass(!!manualErrors.name)}`}
                     />
                     <FieldError message={manualErrors.name} />
                   </div>
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Contact Phone Number</label>
-                    <input
-                      {...phoneInputProps}
-                      required
-                      value={phone}
-                      onChange={(e) => { setPhone(sanitizePhoneInput(e.target.value)); clearError("phone"); }}
-                      onBlur={() => phone && setManualErrors(prev => ({ ...prev, phone: validateLeadPhone(phone) ?? undefined }))}
-                      placeholder="e.g. 9845012345 or +971 55 422 3805"
-                      aria-invalid={!!manualErrors.phone}
-                      className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-[#0B1E6E] transition-all shadow-sm ${fieldErrorClass(!!manualErrors.phone)}`}
-                    />
-                    <FieldError message={manualErrors.phone} />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Email Address</label>
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Email</label>
                     <input
                       type="email"
                       maxLength={254}
@@ -478,32 +474,53 @@ export default function AddLeadModal({
                       value={email}
                       onChange={(e) => { setEmail(e.target.value); clearError("email"); }}
                       onBlur={() => email && setManualErrors(prev => ({ ...prev, email: validateEmail(email) ?? undefined }))}
-                      placeholder="e.g. buyer@example.com"
+                      placeholder="e.g. enter email"
                       aria-invalid={!!manualErrors.email}
-                      className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-700 focus:outline-none focus:bg-white focus:border-[#0B1E6E] transition-all shadow-sm ${fieldErrorClass(!!manualErrors.email)}`}
+                      className={`${INPUT} ${fieldErrorClass(!!manualErrors.email)}`}
                     />
                     <FieldError message={manualErrors.email} />
                   </div>
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Assigned Agent</label>
-                    <SearchableSelect
-                      value={agent}
-                      onChange={setAgent}
-                      options={agentsList}
-                      placeholder="Select agent"
-                      searchPlaceholder="Search agents..."
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Phone Number</label>
+                    <input
+                      {...phoneInputProps}
+                      required
+                      value={phone}
+                      onChange={(e) => { setPhone(sanitizePhoneInput(e.target.value)); clearError("phone"); }}
+                      onBlur={() => phone && setManualErrors(prev => ({ ...prev, phone: validateLeadPhone(phone) ?? undefined }))}
+                      placeholder="e.g. phone number"
+                      aria-invalid={!!manualErrors.phone}
+                      className={`${INPUT} ${fieldErrorClass(!!manualErrors.phone)}`}
                     />
+                    <FieldError message={manualErrors.phone} />
                   </div>
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Lead Source</label>
+                  {canSetStatus && (
+                    <div className="space-y-1.5">
+                      <label className={LABEL}>Status</label>
+                      <SearchableSelect
+                        variant="boxed"
+                        className={SELECT}
+                        value={status}
+                        onChange={(v) => setStatus(v as LeadStatus | "")}
+                        options={STATUS_OPTIONS.filter(o => !SYSTEM_ONLY_STATUSES.includes(o))}
+                        placeholder="Select Status"
+                        searchPlaceholder="Search status..."
+                        clearable
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Source</label>
                     <div className="flex items-center gap-1.5">
                       <div className="flex-1 min-w-0">
                         <SearchableSelect
+                      variant="boxed"
+                      className={SELECT}
                           value={source}
                           onChange={setSource}
                           options={sourceOptions}
                           renderLabel={(l) => <PlatformLabel text={l} className="truncate" />}
-                          placeholder="Select source"
+                          placeholder="Select Source"
                           searchPlaceholder="Search sources..."
                         />
                       </div>
@@ -512,7 +529,7 @@ export default function AddLeadModal({
                         onClick={handleDeleteSource}
                         disabled={!customSources.includes(source)}
                         title={customSources.includes(source) ? "Delete this source" : "Built-in sources can't be deleted"}
-                        className="shrink-0 h-[34px] w-[34px] flex items-center justify-center bg-slate-50 border border-slate-200 rounded-xl text-red-500 hover:bg-red-50 hover:border-red-300 transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-slate-50 disabled:hover:border-slate-200"
+                        className="shrink-0 h-8 w-8 flex items-center justify-center bg-white border border-[#ABABAB]/75 rounded-[4px] text-red-500 hover:bg-red-50 hover:border-red-300 transition-all disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-slate-50 disabled:hover:border-slate-200"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -546,48 +563,63 @@ export default function AddLeadModal({
                       </button>
                     )}
                   </div>
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Property</label>
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Assigned To</label>
                     <SearchableSelect
+                      variant="boxed"
+                      className={SELECT}
+                      value={agent}
+                      onChange={setAgent}
+                      options={agentsList}
+                      placeholder="Select Member"
+                      searchPlaceholder="Search agents..."
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Property</label>
+                    <SearchableSelect
+                      variant="boxed"
+                      className={SELECT}
                       value={property}
                       onChange={setProperty}
                       options={[{ value: "", label: "Unassigned Project" }, ...propertiesList.map(p => ({ value: p, label: p }))]}
                       searchPlaceholder="Search properties..."
                     />
                   </div>
-                  <div className="space-y-1 sm:col-span-3">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Internal Telemetry Notes</label>
-                    <textarea
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Notes</label>
+                    <input
+                      type="text"
+                      maxLength={2000}
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
-                      placeholder="Include potential requirements (budget, BHK configuration, preferred site visit date)..."
-                      rows={3}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-[#0B1E6E] transition-all shadow-sm"
+                      placeholder="Add notes"
+                      className={INPUT}
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="shrink-0 flex gap-3 px-6 py-4 border-t border-slate-100">
+              <div className="shrink-0 flex gap-3 px-8 pt-2 pb-7">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="ui-btn ui-btn-secondary flex-1 sm:flex-none border"
+                  className="ui-btn ui-btn-secondary flex-1 sm:flex-none sm:ml-auto sm:min-w-[110px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:ml-auto shadow-[#0B1E6E]/10"
+                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:min-w-[110px]"
                 >
-                  Save Lead Profile
+                  Upload
                 </button>
               </div>
             </form>
           ) : bulkResult ? (
             /* BULK UPLOAD RESULT */
             <div className="flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <div className="flex-1 overflow-y-auto px-8 py-5 space-y-5">
                 <div className="flex items-center gap-3">
                   <CheckCircle2 className="h-8 w-8 text-emerald-500 shrink-0" />
                   <div>
@@ -611,11 +643,11 @@ export default function AddLeadModal({
                   </div>
                 )}
               </div>
-              <div className="shrink-0 flex gap-3 px-6 py-4 border-t border-slate-100">
+              <div className="shrink-0 flex gap-3 px-8 pt-2 pb-7">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:ml-auto shadow-[#0B1E6E]/10"
+                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:min-w-[110px]"
                 >
                   Close
                 </button>
@@ -635,15 +667,18 @@ export default function AddLeadModal({
           ) : (
             /* BULK UPLOAD TAB */
             <form onSubmit={handleBulkSubmit} className="flex-1 min-h-0 flex flex-col">
-              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              <div className="flex-1 overflow-y-auto px-8 py-5 flex gap-8">
+              <div className="flex-1 min-w-0 space-y-5">
                 {/* Lead Source + Property — batch-level fields, same
                     concepts as the Manual tab's, required here so every
                     bulk-imported lead carries real attribution instead of
                     landing with none. */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase">Lead Source</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6">
+                  <div className="space-y-1.5">
+                    <label className={LABEL}>Lead Source</label>
                     <SearchableSelect
+                      variant="boxed"
+                      className={SELECT}
                       value={bulkSource}
                       onChange={setBulkSource}
                       options={sourceOptions}
@@ -652,10 +687,12 @@ export default function AddLeadModal({
                       searchPlaceholder="Search sources..."
                     />
                   </div>
-                  {bulkMode === "agent" && (
-                    <div className="space-y-1">
-                      <label className="block text-[9px] font-bold text-slate-400 uppercase">Property</label>
+                  {(
+                    <div className="space-y-1.5">
+                      <label className={LABEL}>Property</label>
                       <SearchableSelect
+                      variant="boxed"
+                      className={SELECT}
                         value={bulkPropertyId}
                         onChange={setBulkPropertyId}
                         options={bulkPropertiesList.map(p => ({ value: p.id, label: p.name }))}
@@ -667,65 +704,42 @@ export default function AddLeadModal({
                 </div>
 
                 {/* Assignment Logic Toggle UI */}
-                <div className="space-y-2 p-4 bg-slate-50 border border-slate-200/80 rounded-2xl">
-                  <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">Assignment Router Logic</label>
+                <div className="space-y-2 p-4 bg-[#F7F8FE] rounded-[8px] shadow-[0_2px_4px_rgba(0,0,0,0.15)]">
+                  <label className={LABEL}>Assignment Router Logic</label>
                   <div className="grid grid-cols-2 gap-2 mt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setBulkMode("project");
-                        setBulkPropertyId(bulkPropertiesList[0]?.id || "");
+                        setBulkPropertyId(prev => prev || bulkPropertiesList[0]?.id || "");
                       }}
-                      className={`py-2 text-[10px] font-extrabold border rounded-xl transition-all ${
+                      className={`h-8 text-[12px] border rounded-[4px] transition-all ${
                         bulkMode === "project"
-                          ? "bg-[#0B1E6E] border-[#0B1E6E] text-white shadow-sm"
-                          : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"
+                          ? "bg-[#0B0447] border-[#0B0447] text-white"
+                          : "bg-white border-[#ABABAB]/75 text-slate-600 hover:bg-slate-50"
                       }`}
                     >
                       Select Project (Round-Robin)
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBulkMode("agent");
-                        setBulkAgentId(bulkAgentsList[0]?.id || "");
-                      }}
-                      className={`py-2 text-[10px] font-extrabold border rounded-xl transition-all ${
+                    {/* The Individual Agent button is itself the agent picker:
+                        picking a name switches to agent mode; clearing goes back to Round-Robin. */}
+                    <SearchableSelect
+                      variant="boxed"
+                      className={`!h-8 !py-0 !rounded-[4px] !shadow-none !justify-center text-[12px] ${
                         bulkMode === "agent"
-                          ? "bg-[#0B1E6E] border-[#0B1E6E] text-white shadow-sm"
-                          : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"
+                          ? "!bg-[#0B0447] !border-[#0B0447] !text-white [&_span]:!text-white [&_svg]:!text-white"
+                          : "!bg-white !border-[#ABABAB]/75 !text-slate-600 [&_span]:!text-slate-600 [&_svg]:!text-slate-600 hover:!bg-slate-50"
                       }`}
-                    >
-                      Select Individual Agent
-                    </button>
-                  </div>
-
-                  <div className="space-y-1 mt-3">
-                    <label className="block text-[8px] font-bold text-slate-400 uppercase">
-                      {bulkMode === "project" ? "Target Property Project" : "Target Sales Rep"}
-                    </label>
-                    {bulkMode === "project" ? (
-                      <SearchableSelect
-                        value={bulkPropertyId}
-                        onChange={setBulkPropertyId}
-                        options={bulkPropertiesList.map(p => ({ value: p.id, label: `${p.name} Project Team` }))}
-                        placeholder="Select property"
-                        searchPlaceholder="Search properties..."
-                      />
-                    ) : (
-                      <SearchableSelect
-                        value={bulkAgentId}
-                        onChange={setBulkAgentId}
-                        options={bulkAgentsList.map(a => ({ value: a.id, label: `${a.name} (Dedicated Agent)` }))}
-                        placeholder="Select agent"
-                        searchPlaceholder="Search agents..."
-                      />
-                    )}
-                    <p className="text-[8px] text-slate-400 italic font-medium leading-relaxed mt-1">
-                      {bulkMode === "project"
-                        ? "Round-robin distribution distributes imported leads evenly across active agents assigned to this property. This is also the batch's Property."
-                        : "All imported leads in the spreadsheet will be assigned strictly to the selected agent."}
-                    </p>
+                      value={bulkMode === "agent" ? bulkAgentId : ""}
+                      onChange={(id) => {
+                        if (id) { setBulkMode("agent"); setBulkAgentId(id); }
+                        else { setBulkMode("project"); setBulkPropertyId(prev => prev || bulkPropertiesList[0]?.id || ""); }
+                      }}
+                      options={bulkAgentsList.map(a => ({ value: a.id, label: a.name }))}
+                      placeholder="Select Individual Agent"
+                      searchPlaceholder="Search agents..."
+                      clearable
+                    />
                   </div>
                 </div>
 
@@ -735,12 +749,12 @@ export default function AddLeadModal({
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
                   onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer flex flex-col items-center justify-center space-y-2 ${
+                  className={`border border-dashed rounded-[8px] px-6 py-8 text-center transition-all cursor-pointer flex flex-col items-center justify-center space-y-2 ${
                     dragOver
-                      ? "border-[#0B1E6E] bg-[#0B1E6E]/5"
+                      ? "border-[#2F5BEA] bg-[#E3EBFD]"
                       : bulkFile
-                        ? "border-emerald-500 bg-emerald-50/25"
-                        : "border-slate-300 hover:border-slate-400 bg-white"
+                        ? "border-emerald-500 bg-emerald-50/40"
+                        : "border-[#B9C8F5] bg-[#EEF3FD] hover:border-[#2F5BEA]"
                   }`}
                 >
                   <input
@@ -762,12 +776,10 @@ export default function AddLeadModal({
                     </>
                   ) : (
                     <>
-                      <div className="h-10 w-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-400">
-                        <Upload className="h-5 w-5" />
-                      </div>
+                      <UploadCloud className="h-6 w-6 text-[#2F5BEA]" />
                       <div>
-                        <p className="text-xs font-bold text-slate-700">Drag &amp; drop an Excel sheet here</p>
-                        <p className="text-[9px] text-slate-400 font-semibold mt-0.5">or click to browse local files (.xlsx/.xls)</p>
+                        <p className="text-[14px] font-medium text-[#2F5BEA]">Drag &amp; drop an Excel sheet here</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">or click to browse local files (.xlsx/.xls)</p>
                       </div>
                     </>
                   )}
@@ -775,48 +787,39 @@ export default function AddLeadModal({
 
                 {bulkErrorMsg && <p className="text-[11px] text-red-600 font-semibold">{bulkErrorMsg}</p>}
 
-                {/* Template Download & Instructions */}
-                <div className="flex flex-wrap justify-between items-center gap-2 text-xs py-2 bg-slate-50 border border-slate-200 rounded-xl px-4">
-                  <div className="flex items-center gap-1.5 text-[9px] text-slate-500 font-bold">
-                    <Info className="h-3.5 w-3.5 text-[#0B1E6E] shrink-0" />
-                    <span>Sheet must contain: Name, Phone, Email</span>
-                  </div>
+                {/* Template download, centred under the drop area as in the design. */}
+                <div className="flex justify-center">
                   <button
                     type="button"
                     onClick={() => { downloadBulkLeadsTemplate().catch(() => setBulkErrorMsg("Could not generate the template file — please try again.")); }}
-                    className="inline-flex items-center gap-1 text-[9px] font-extrabold text-[#0B1E6E] hover:underline shrink-0"
+                    className="inline-flex items-center gap-2 h-8 px-5 bg-white border border-slate-400 rounded-[4px] text-[12px] font-bold text-black hover:bg-slate-50"
                   >
-                    <Download className="h-3 w-3" />
+                    <Download className="h-3.5 w-3.5" />
                     Download Template
                   </button>
                 </div>
-
-                {/* Guidelines Box */}
-                <div className="bg-amber-50/50 border border-amber-200/80 rounded-xl p-3 text-[9px] text-amber-850 leading-relaxed font-semibold">
-                  <p className="font-extrabold flex items-center gap-1 mb-0.5">
-                    <Info className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                    Import Guidelines:
-                  </p>
-                  - Numbers must include country code (e.g. +91).<br />
-                  - Duplicates matching existing phone numbers in database will be skipped.<br />
-                  - Column headers must match the downloaded Excel template exactly.
-                </div>
+              </div>
+              {/* Illustration from the design — wide screens only. */}
+              <div className="hidden md:flex w-[230px] shrink-0 items-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/illustrations/bulk-upload.png" alt="" className="w-full h-auto select-none pointer-events-none" />
+              </div>
               </div>
 
-              <div className="shrink-0 flex gap-3 px-6 py-4 border-t border-slate-100">
+              <div className="shrink-0 flex gap-3 px-8 pt-2 pb-7">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="ui-btn ui-btn-secondary flex-1 sm:flex-none border"
+                  className="ui-btn ui-btn-secondary flex-1 sm:flex-none sm:ml-auto sm:min-w-[110px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={bulkSubmitting}
-                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:ml-auto disabled:opacity-60 shadow-[#0B1E6E]/10"
+                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:min-w-[110px] disabled:opacity-60"
                 >
-                  {bulkSubmitting ? "Importing…" : "Import Leads Database"}
+                  {bulkSubmitting ? "Uploading…" : "Upload"}
                 </button>
               </div>
             </form>

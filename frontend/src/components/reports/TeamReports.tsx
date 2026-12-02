@@ -89,7 +89,7 @@ const leadNameCell = (name: string, phone: string | null, missedTaskCount?: numb
 );
 
 const DownloadButton = ({ onClick }: { onClick: () => void }) => (
-  <button type="button" onClick={onClick} className="ui-btn ui-btn-secondary border !px-2.5" title="Download CSV" aria-label="Download CSV">
+  <button type="button" onClick={onClick} className="ui-btn ui-btn-secondary !px-2.5 sm:min-w-0 w-[35px]" title="Download CSV" aria-label="Download CSV">
     <Download className="h-4 w-4 text-blue-600" />
   </button>
 );

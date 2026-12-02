@@ -2,7 +2,7 @@
 
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Filter, Search } from "lucide-react";
 import { useCloseOnScroll } from "@/lib/useCloseOnScroll";
 
 // The one dropdown used across CRM (every role): a trigger + a body-portaled
@@ -63,10 +63,10 @@ const TRIGGER_BASE: Record<DropdownVariant, string> = {
   field:
     "w-full flex items-center justify-between gap-2 bg-slate-50 border rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-700 focus:outline-none transition-all",
   pill:
-    "inline-flex items-center gap-1.5 bg-white border rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors max-w-[220px]",
+    "inline-flex items-center gap-1.5 bg-white h-[35px] sm:min-w-[177px] rounded-[6.5px] px-3 text-[12.5px] font-normal text-slate-900 hover:bg-slate-50 transition-colors max-w-[220px]",
   inline: "inline-flex items-center gap-1 font-bold hover:text-brand-700 whitespace-nowrap",
   toolbar:
-    "inline-flex items-center gap-2 bg-white border h-9 px-3.5 rounded-xl text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors max-w-[240px]",
+    "inline-flex items-center gap-2 bg-white h-[35px] sm:min-w-[177px] px-3.5 rounded-[6.5px] text-[12.5px] font-normal text-slate-900 hover:bg-slate-50 transition-colors max-w-[240px]",
   boxed:
     "w-full flex items-center justify-between gap-2 bg-white border rounded-md shadow-md px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none transition-all"
 };
@@ -122,6 +122,27 @@ function useDropdownPanel(align: "left" | "right", minWidth: number) {
   return { open, close, toggle, query, setQuery, pos, triggerRef, panelRef };
 }
 
+/** 🔍 that opens into an underlined search box (same as the filter panels). */
+function PanelSearch({ query, onQuery, placeholder }: { query: string; onQuery: (q: string) => void; placeholder: string }) {
+  const [searching, setSearching] = useState(query !== "");
+  return searching ? (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <Search className="h-3.5 w-3.5 shrink-0 text-slate-600" />
+      <input
+        autoFocus={finePointer()}
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        placeholder={placeholder}
+        className="min-w-0 flex-1 border-0 border-b border-slate-400 bg-transparent px-0.5 py-0.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-0 focus:border-[#0B1E6E]"
+      />
+    </div>
+  ) : (
+    <button type="button" onClick={() => setSearching(true)} title="Search" className="flex py-0.5 text-slate-600 hover:text-[#0B1E6E]">
+      <Search className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 function Panel({
   state,
   options,
@@ -153,20 +174,11 @@ function Panel({
       <div
         ref={panelRef}
         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}
-        className="fixed z-[210] bg-white border border-slate-200 rounded-xl shadow-lg flex flex-col overflow-hidden text-left normal-case tracking-normal"
+        className="fixed z-[210] bg-white border border-slate-900 rounded-xl shadow-md flex flex-col overflow-hidden text-left normal-case tracking-normal font-normal"
         style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
       >
-        <div className="p-1.5 border-b border-slate-100 shrink-0">
-          <div className="relative">
-            <Search className="h-3 w-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
-            <input
-              autoFocus={finePointer()}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-6 pr-2 py-1.5 text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-[#0B1E6E]"
-            />
-          </div>
+        <div className="px-3 pt-3 pb-1 shrink-0">
+          <PanelSearch query={query} onQuery={setQuery} placeholder={searchPlaceholder} />
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto py-1">
           {filtered.length === 0 ? (
@@ -217,8 +229,10 @@ function Trigger({
     variant === "inline"
       ? active ? "text-blue-700" : ""
       : state.open
-        ? "border-[#0B1E6E] bg-white"
-        : active && (variant === "pill" || variant === "toolbar") ? "border-blue-300 text-blue-700" : variant === "toolbar" ? "border-slate-300" : "border-slate-200";
+        ? (variant === "pill" || variant === "toolbar" ? "border-[0.5px] border-[#0B0447] bg-white" : "border border-[#0B1E6E] bg-white")
+        : variant === "pill" || variant === "toolbar"
+          ? (active ? "border-[0.5px] border-black text-blue-700" : "border-[0.5px] border-black")
+          : "border border-slate-200";
   return (
     <button
       type="button"
@@ -230,8 +244,150 @@ function Trigger({
     >
       {icon}
       {children}
-      <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${state.open ? "rotate-180" : ""}`} />
+      <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${state.open ? "rotate-180" : ""}`} />
     </button>
+  );
+}
+
+/**
+ * Top row of a column-header filter panel: a 🔍 on the left that opens into an
+ * underlined search box, and "Select All" + checkbox on the right.
+ */
+export function FilterPanelTopRow({
+  query,
+  onQuery,
+  allOn,
+  onToggleAll,
+  boxClass
+}: {
+  query: string;
+  onQuery: (q: string) => void;
+  allOn: boolean;
+  onToggleAll: () => void;
+  boxClass: string;
+}) {
+  return (
+    <div className="flex items-center gap-2 pb-2">
+      <div className="min-w-0 flex-1">
+        <PanelSearch query={query} onQuery={onQuery} placeholder="Search..." />
+      </div>
+      <label className="ml-auto flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer whitespace-nowrap">
+        Select All
+        <input type="checkbox" className={boxClass} checked={allOn} onChange={onToggleAll} />
+      </label>
+    </div>
+  );
+}
+
+/** Bottom-right broom (under the Select All checkbox) — shown only while something is selected. */
+export function FilterPanelClear({ onClear }: { onClear?: () => void }) {
+  if (!onClear) return null;
+  return (
+    <div className="flex justify-end pt-2.5 mt-2 border-t border-slate-100 shrink-0">
+      <button type="button" onClick={onClear} title="Clear filter" className="flex w-4 justify-center opacity-70 hover:opacity-100">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/icons/clear-filter.png" alt="Clear filter" className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+const headerBox = "h-4 w-4 shrink-0 rounded border-slate-400 text-[#0B1E6E] accent-[#0B1E6E] focus:ring-0 cursor-pointer";
+
+/** The bordered checkbox panel (🔍 · Select All ☐ · options · 🧹) every multi-pick dropdown opens. */
+function CheckboxFilterPanel({
+  state,
+  opts,
+  selected,
+  onChange,
+  render
+}: {
+  state: ReturnType<typeof useDropdownPanel>;
+  opts: DropdownOption[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  render: (l: string) => React.ReactNode;
+}) {
+  const { pos, panelRef, query, setQuery, close } = state;
+  const q = query.trim().toLowerCase();
+  const filtered = opts.filter(o => !q || o.label.toLowerCase().includes(q));
+  const allOn = opts.length > 0 && opts.every(o => selected.includes(o.value));
+  const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v]);
+  if (!pos) return null;
+  return createPortal(
+
+        <>
+          <div className="fixed inset-0 z-[200]" onClick={close} />
+          <div
+            ref={panelRef}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}
+            className="fixed z-[210] flex flex-col rounded-xl border border-slate-900 bg-white p-3 shadow-md text-left normal-case tracking-normal font-normal"
+            style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+          >
+            <FilterPanelTopRow
+              query={query}
+              onQuery={setQuery}
+              allOn={allOn}
+              onToggleAll={() => onChange(allOn ? [] : opts.map(o => o.value))}
+              boxClass={headerBox}
+            />
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pt-1">
+              {filtered.length === 0 ? (
+                <p className="text-[11px] text-slate-400 italic">{opts.length === 0 ? "No options yet" : "No matches found"}</p>
+              ) : (
+                filtered.map(o => (
+                  <label key={o.value} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-800">
+                    <input type="checkbox" className={headerBox} checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
+                    <span className="truncate">{render(o.label)}</span>
+                  </label>
+                ))
+              )}
+            </div>
+            <FilterPanelClear onClear={selected.length > 0 ? () => onChange([]) : undefined} />
+          </div>
+        </>,
+        document.body
+        );
+}
+
+/** Column-header filter: "Label ⏷" (solid funnel, blue while filtering) with the bordered checkbox panel. */
+function HeaderFilter({
+  state,
+  label,
+  opts,
+  selected,
+  onChange,
+  render,
+  disabled,
+  className,
+  title
+}: {
+  state: ReturnType<typeof useDropdownPanel>;
+  label: string;
+  opts: DropdownOption[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  render: (l: string) => React.ReactNode;
+  disabled?: boolean;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        ref={state.triggerRef}
+        onClick={state.toggle}
+        disabled={disabled}
+        title={title}
+        aria-expanded={state.open}
+        className={`inline-flex items-center gap-1.5 font-bold whitespace-nowrap focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${className ?? ""}`}
+      >
+        <span className="truncate">{label}</span>
+        <Filter fill="currentColor" className={`h-3.5 w-3.5 shrink-0 ${selected.length ? "text-blue-600" : "text-slate-500"}`} />
+      </button>
+      {state.open && <CheckboxFilterPanel state={state} opts={opts} selected={selected} onChange={onChange} render={render} />}
+    </>
   );
 }
 
@@ -259,8 +415,23 @@ export function SearchableMultiSelect({
   const labelOf = (v: string) => opts.find(o => o.value === v)?.label ?? v;
   const render = (l: string) => (renderLabel ? renderLabel(l) : l);
 
-  const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v]);
-  const allSelected = opts.length > 0 && opts.every(o => selected.includes(o.value));
+
+  // A column-header filter ("Assigned To", "Property"...): funnel + bordered panel.
+  if (variant === "inline" && label) {
+    return (
+      <HeaderFilter
+        state={state}
+        label={label}
+        opts={opts}
+        selected={selected}
+        onChange={onChange}
+        render={render}
+        disabled={disabled}
+        className={className}
+        title={title}
+      />
+    );
+  }
 
   let triggerContent: React.ReactNode;
   if (label) {
@@ -283,38 +454,7 @@ export function SearchableMultiSelect({
       <Trigger state={state} variant={variant} active={selected.length > 0} disabled={disabled} className={className} title={title} icon={icon}>
         {triggerContent}
       </Trigger>
-      {state.open && (
-        <Panel
-          state={state}
-          options={opts}
-          searchPlaceholder={searchPlaceholder}
-          renderRow={(o) => (
-            <label key={o.value} className={rowClass}>
-              <input type="checkbox" className={checkboxClass} checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
-              <span className="truncate">{render(o.label)}</span>
-            </label>
-          )}
-          footer={
-            opts.length > 0 && (
-              <div className="shrink-0 border-t border-slate-100 px-3 py-1.5 flex justify-between items-center text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => onChange(allSelected ? [] : opts.map(o => o.value))}
-                  className="font-bold text-slate-500 hover:text-[#0B1E6E]"
-                >
-                  {allSelected ? "Deselect all" : "Select all"}
-                </button>
-                {selected.length > 0 && (
-                  <span className="flex items-center gap-2">
-                    <span className="text-slate-500 font-semibold">{selected.length} selected</span>
-                    <button type="button" onClick={() => onChange([])} className="font-bold text-blue-600 hover:underline">Clear</button>
-                  </span>
-                )}
-              </div>
-            )
-          }
-        />
-      )}
+      {state.open && <CheckboxFilterPanel state={state} opts={opts} selected={selected} onChange={onChange} render={render} />}
     </>
   );
 }
@@ -389,8 +529,8 @@ export function SearchableSelect({
           )}
           footer={
             clearable && value !== "" && (
-              <div className="shrink-0 border-t border-slate-100 px-3 py-1.5 text-[11px]">
-                <button type="button" onClick={() => pick("")} className="font-bold text-blue-600 hover:underline">Clear selection</button>
+              <div className="px-3 pb-3">
+                <FilterPanelClear onClear={() => pick("")} />
               </div>
             )
           }

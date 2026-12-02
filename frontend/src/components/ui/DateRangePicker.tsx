@@ -11,7 +11,7 @@ import { useCloseOnScroll } from "@/lib/useCloseOnScroll";
 //   ‹        September 2026        ›
 //   Su Mo Tu We Th Fr Sa                ← ends solid blue, days between light blue
 //   [Close]                  [Apply]
-// Deliberately no preset shortcuts (Today / Last 7 days / ...).
+// Both pickers show the same quick ranges beside it (Today … All Time).
 //   DateRangePicker — a from/to range (filters). `value` null = no range.
 //   DatePicker      — a single date (form fields).
 // All values are local-date strings, YYYY-MM-DD.
@@ -233,7 +233,27 @@ function HeaderDateInput({
 }
 
 export const triggerClass =
-  "inline-flex items-center justify-center gap-2 h-9 bg-white border border-slate-300/80 rounded-xl px-3.5 text-xs text-slate-700 font-medium shadow-2xs hover:bg-slate-50 transition-colors";
+  "inline-flex items-center justify-center gap-2 h-[35px] min-w-[105px] bg-white border-[0.5px] border-black rounded-[6.5px] px-3.5 text-[12.5px] text-slate-900 font-normal hover:bg-slate-50 transition-colors";
+
+const ALL_TIME = "All Time";
+
+// The quick ranges beside every range calendar, worked out the way the CRM
+// pages filter: "This Week" is the last 7 days, "This Month" is the 1st to
+// today. All Time (no range) only where the range can be cleared.
+function quickRanges(clearable: boolean): { label: string; range: DateRangeValue | null }[] {
+  const today = new Date();
+  const daysAgo = (n: number) => toIsoDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - n));
+  const ranges: { label: string; range: DateRangeValue | null }[] = [
+    { label: "Today", range: { start: daysAgo(0), end: daysAgo(0) } },
+    { label: "Yesterday", range: { start: daysAgo(1), end: daysAgo(1) } },
+    { label: "This Week", range: { start: daysAgo(6), end: daysAgo(0) } },
+    { label: "This Month", range: { start: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)), end: daysAgo(0) } }
+  ];
+  return clearable ? [...ranges, { label: ALL_TIME, range: null }] : ranges;
+}
+
+const sameRange = (a: DateRangeValue | null, b: DateRangeValue | null) =>
+  a === b || (!!a && !!b && a.start === b.start && a.end === b.end);
 
 export default function DateRangePicker({
   value,
@@ -264,6 +284,9 @@ export default function DateRangePicker({
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
+  const quick = quickRanges(clearable);
+  const matched = quick.find(q => sameRange(q.range, value));
+  const shown = label ?? (value ? matched?.label ?? `${formatDisplayDate(value.start)} To ${formatDisplayDate(value.end)}` : emptyLabel);
 
   return (
     <>
@@ -275,10 +298,8 @@ export default function DateRangePicker({
           className={`${triggerClass} ${triggerClassName ?? ""}`}
           title={label && value ? `${formatDisplayDate(value.start)} To ${formatDisplayDate(value.end)}` : undefined}
         >
-          <Calendar className="h-4 w-4 text-blue-600" />
-          <span className="tabular-nums">
-            {label ?? (value ? `${formatDisplayDate(value.start)} To ${formatDisplayDate(value.end)}` : emptyLabel)}
-          </span>
+          <Calendar className="h-[12.5px] w-[12.5px] shrink-0 text-blue-600" />
+          <span className="tabular-nums whitespace-nowrap">{shown}</span>
           {clearable && value && (
             <span
               role="button"
@@ -299,6 +320,9 @@ export default function DateRangePicker({
           initial={value}
           maxDate={maxDate}
           minDate={minDate}
+          presets={quick.map(q => ({ value: q.label, label: q.label }))}
+          activePreset={matched?.label}
+          onPreset={(picked) => { onChange(quick.find(q => q.label === picked)?.range ?? null); setOpen(false); }}
           onApply={(v) => { onChange(v); setOpen(false); }}
           onClose={() => setOpen(false)}
         />

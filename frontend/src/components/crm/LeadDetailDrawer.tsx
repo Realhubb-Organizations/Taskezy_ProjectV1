@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { X, Phone, Mail, ArrowRight, Copy, Check, User, Pencil, ChevronDown } from "lucide-react";
+import { X, Phone, Mail, ArrowRight, Copy, Check, ChevronDown } from "lucide-react";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { SearchableSelect } from "@/components/ui/SearchableDropdown";
@@ -269,8 +269,8 @@ export default function LeadDetailDrawer({
       className={nextCall.overdue ? "text-red-600" : nextCall.due ? "text-amber-600" : undefined}
       title={nextCall.overdue ? "This follow-up's time has passed and it isn't completed" : nextCall.due ? "This call is due now — it becomes overdue if not done within 10 minutes" : undefined}
     >
-      {nextCall.overdue && <span className="text-[10px] font-bold uppercase tracking-wide mr-1">Overdue</span>}
-      {nextCall.due && <span className="text-[10px] font-bold uppercase tracking-wide mr-1">Due now</span>}
+      {nextCall.overdue && <span className="text-[12.5px] font-bold uppercase tracking-wide mr-1">Overdue</span>}
+      {nextCall.due && <span className="text-[12.5px] font-bold uppercase tracking-wide mr-1">Due now</span>}
       {formatFollowupDate(nextCall.at)}, {formatFollowupTime(nextCall.at)}
     </span>
   ) : "—";
@@ -279,7 +279,7 @@ export default function LeadDetailDrawer({
       label: "Assigned To",
       value: (
         <span className="flex items-center gap-1">
-          <User className="h-3 w-3 text-slate-400" /> {lead.previousAgent || lead.assignedAgent || "Unassigned"}
+          {/* eslint-disable-next-line @next/next/no-img-element */}<img src="/icons/agent-avatar.png" alt="" className="h-4 w-3.5 object-contain shrink-0" /> {lead.previousAgent || lead.assignedAgent || "Unassigned"}
         </span>
       )
     },
@@ -287,7 +287,7 @@ export default function LeadDetailDrawer({
       label: "Property",
       labelExtra: (
         <span
-          className={`shrink-0 border rounded-lg px-1.5 py-0.5 text-[10px] font-semibold ${shownProperty ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-50 text-slate-500 border-slate-200"}`}
+          className={`shrink-0 border rounded-lg px-1.5 py-0.5 text-[12.5px] font-semibold ${shownProperty ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-50 text-slate-500 border-slate-200"}`}
           title={shownProperty ? "This lead has a property linked" : "No property linked yet"}
         >
           {shownProperty ? "Assigned" : "Unassigned"}
@@ -303,7 +303,7 @@ export default function LeadDetailDrawer({
           searchPlaceholder="Search property..."
           panelWidth={220}
           disabled={savingProperty}
-          className="max-w-full text-xs font-semibold text-slate-800"
+          className="max-w-full text-[12.5px] text-black"
         />
       ) : (
         <span title={shownProperty || undefined}>{shownProperty || "Not set"}</span>
@@ -321,11 +321,11 @@ export default function LeadDetailDrawer({
           searchPlaceholder="Search team members..."
           panelWidth={220}
           disabled={reassigning}
-          className="max-w-full text-xs font-semibold text-slate-800"
+          className="max-w-full text-[12.5px] text-black"
         />
       ) : (
         <span className="flex items-center gap-1">
-          {reassignedToLabel !== "—" && <User className="h-3 w-3 text-slate-400" />} {reassignedToLabel}
+          {reassignedToLabel !== "—" && <>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/icons/agent-avatar.png" alt="" className="h-4 w-3.5 object-contain shrink-0" /></>} {reassignedToLabel}
         </span>
       )
     },
@@ -374,74 +374,45 @@ export default function LeadDetailDrawer({
       {createPortal(
     <div className="fixed inset-0 z-50" data-lead-drawer>
       {/* Backdrop */}
-      <div className="fixed inset-0 bg-slate-900/60 transition-opacity" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/20 transition-opacity" onClick={onClose} />
 
-      {/* Drawer Panel (Right slide-out) */}
-      <div className="fixed inset-y-0 right-0 w-full max-w-md bg-white border-l border-slate-200 shadow-2xl z-[60] flex flex-col animate-slide-in">
-        {/* Header — name, contact row (WhatsApp, call, copy), email */}
-        <div className="px-6 pt-6 pb-4 shrink-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="ui-title truncate">{lead.name}</h3>
-              <MissedCountBadge count={lead.missedTaskCount} />
-            </div>
-            <button onClick={onClose} className="text-slate-400 hover:text-slate-700 -mt-1 shrink-0" aria-label="Close">
-              <X className="h-4.5 w-4.5" />
-            </button>
+      {/* Drawer Panel — opens below the top bar, like the Settings drawer (Figma, 2×). */}
+      <div className="fixed top-14 md:top-16 bottom-1 right-0 w-full max-w-[400px] bg-white rounded-l-[13px] border border-r-0 border-slate-700 shadow-2xl z-[60] flex flex-col animate-slide-in">
+        <div className="flex items-center justify-end px-6 py-4 border-b border-slate-200 shrink-0">
+          <button onClick={onClose} className="text-slate-500 hover:text-slate-800" aria-label="Close">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Header — name, phone row (WhatsApp, call, number, copy), email row */}
+        <div className="px-6 pt-6 pb-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-[22px] font-bold text-black truncate">{lead.name}</h3>
+            <MissedCountBadge count={lead.missedTaskCount} />
           </div>
           {/* Phone/email text is masked for Manager/sales agent — Admin
               always sees the real value. Calling still dials the real number
               (masking is display-only), and the copy buttons are Admin-only
               since copying would leak the real value despite the masked text. */}
-          <div className="mt-3 flex items-center gap-4">
-            {/* contact icons, then Campaign ▾ pushed to the right */}
+          <div className="mt-2 flex items-center gap-2">
             <button type="button" onClick={handleWhatsApp} className="shrink-0 hover:opacity-80" title="WhatsApp message" aria-label="WhatsApp message">
-              <WhatsAppIcon className="h-6 w-6" />
+              <WhatsAppIcon className="h-4 w-4" />
             </button>
-            {/* Phone — the number shows on hover (stays open while the pointer
-                is on it, so it can be copied); clicking the icon calls. */}
-            <div className="relative group">
-              <button
-                type="button"
-                onClick={() => callAllowed && handleCall()}
-                disabled={!callAllowed}
-                aria-label="Call"
-                title={callAllowed ? undefined : "Calling is only available on the mobile app for your role"}
-                className="flex text-slate-600 hover:text-[#0B1E6E] disabled:opacity-40 disabled:hover:text-slate-600"
-              >
-                <Phone className="h-5 w-5" />
+            <button
+              type="button"
+              onClick={() => callAllowed && handleCall()}
+              disabled={!callAllowed}
+              aria-label="Call"
+              title={callAllowed ? "Call" : "Calling is only available on the mobile app for your role"}
+              className="flex text-black hover:text-[#0B0447] disabled:opacity-40"
+            >
+              <Phone className="h-3.5 w-3.5" fill="currentColor" strokeWidth={0} />
+            </button>
+            <span className="text-[13px] text-black tabular-nums">{activeRole === "ADMIN" ? lead.phone : maskPhone(lead.phone)}</span>
+            {activeRole === "ADMIN" && (
+              <button onClick={() => copyToClipboard("phone", lead.phone)} className="text-slate-400 hover:text-slate-700" title="Copy phone" aria-label="Copy phone">
+                {copiedField === "phone" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
               </button>
-              <div className="absolute left-0 top-full z-20 pt-2 hidden group-hover:block group-focus-within:block">
-                <div className="inline-flex items-center gap-2 whitespace-nowrap bg-white border border-slate-200 rounded-xl shadow-lg px-3 py-2 text-sm text-slate-800">
-                  {activeRole === "ADMIN" ? lead.phone : maskPhone(lead.phone)}
-                  {activeRole === "ADMIN" && (
-                    <button onClick={() => copyToClipboard("phone", lead.phone)} className="text-slate-400 hover:text-brand-700" title="Copy phone">
-                      {copiedField === "phone" ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-            {!lead.email ? (
-              <span className="flex text-slate-300 cursor-default" title="No email" aria-label="No email">
-                <Mail className="h-6 w-6" />
-              </span>
-            ) : (
-              <div className="relative group">
-                <a href={`mailto:${lead.email}`} aria-label="Email" className="flex text-slate-600 hover:text-[#0B1E6E]">
-                  <Mail className="h-6 w-6" />
-                </a>
-                <div className="absolute left-0 top-full z-20 pt-2 hidden group-hover:block group-focus-within:block">
-                  <div className="inline-flex items-center gap-2 whitespace-nowrap bg-white border border-slate-200 rounded-xl shadow-lg px-3 py-2 text-sm text-slate-800">
-                    {activeRole === "ADMIN" ? lead.email : maskEmail(lead.email)}
-                    {activeRole === "ADMIN" && (
-                      <button onClick={() => copyToClipboard("email", lead.email)} className="text-slate-400 hover:text-brand-700" title="Copy email">
-                        {copiedField === "email" ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
             )}
             {adFields.length > 0 && (
               <div ref={campaignRef} className="relative ml-auto">
@@ -450,24 +421,39 @@ export default function LeadDetailDrawer({
                   onClick={() => setCampaignOpen(o => !o)}
                   aria-expanded={campaignOpen}
                   title={lead.campaign || undefined}
-                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-[#0B1E6E]"
+                  className="flex items-center gap-1 text-[14px] text-black hover:text-[#0B0447]"
                 >
                   Campaign
                   <ChevronDown className={`h-3.5 w-3.5 transition-transform ${campaignOpen ? "rotate-180" : ""}`} />
                 </button>
                 {campaignOpen && (
-                  <>
-                    <div className="absolute right-0 top-full mt-2 z-30 w-64 bg-white border border-slate-200 rounded-xl shadow-lg px-3 py-2.5 space-y-2">
-                      {adFields.map(f => (
-                        <div key={f.label}>
-                          <span className="text-slate-500 font-bold text-[11px] block">{f.label} :</span>
-                          <span className="text-xs text-slate-800 font-medium [overflow-wrap:anywhere]">{f.value}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
+                  <div className="absolute right-0 top-full mt-2 z-30 w-64 bg-white border border-slate-200 rounded-xl shadow-lg px-3 py-2.5 space-y-2">
+                    {adFields.map(f => (
+                      <div key={f.label}>
+                        <span className="text-slate-500 font-bold text-[14px] block">{f.label} :</span>
+                        <span className="text-xs text-slate-800 font-medium [overflow-wrap:anywhere]">{f.value}</span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
+            )}
+          </div>
+          <div className="mt-1.5 flex items-center gap-2">
+            <Mail className={`h-3.5 w-3.5 shrink-0 ${lead.email ? "text-black" : "text-slate-300"}`} fill={lead.email ? "currentColor" : "none"} stroke={lead.email ? "white" : "currentColor"} />
+            {lead.email ? (
+              <>
+                <a href={`mailto:${lead.email}`} className="text-[13px] text-black underline underline-offset-2 hover:text-[#0B0447] [overflow-wrap:anywhere]">
+                  {activeRole === "ADMIN" ? lead.email : maskEmail(lead.email)}
+                </a>
+                {activeRole === "ADMIN" && (
+                  <button onClick={() => copyToClipboard("email", lead.email)} className="text-slate-400 hover:text-slate-700" title="Copy email" aria-label="Copy email">
+                    {copiedField === "email" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-[14px] text-slate-400">No email</span>
             )}
           </div>
         </div>
@@ -475,13 +461,13 @@ export default function LeadDetailDrawer({
         {/* Body — scrolls as one; Activity History takes the rest of the height. */}
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
         {/* Current Status (+ Notes ▾) */}
-        <div className="px-6 py-3 border-b border-slate-200 space-y-2">
+        <div className="mx-3 px-3 pt-4 pb-3 border-b border-slate-200 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-extrabold text-slate-800">Current Status :</span>
+              <span className="text-[14px] font-bold text-black">Current Status :</span>
               {callSubStatusOf(lead) && (
                 <span
-                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-lg border ${
+                  className={`text-[12.5px] font-extrabold px-2 py-0.5 rounded-lg border ${
                     callSubStatusOf(lead) === "Qualified"
                       ? "text-emerald-700 bg-emerald-50 border-emerald-200"
                       : "text-red-600 bg-red-50 border-red-200"
@@ -499,10 +485,10 @@ export default function LeadDetailDrawer({
                   options={statusOptionsList}
                   searchPlaceholder="Search status..."
                   panelWidth={224}
-                  className={`border rounded-lg px-2 py-0.5 text-[11px] transition-colors focus:outline-none ${statusBadgeClasses(localStatus)}`}
+                  className={`border rounded-full px-3 py-0.5 text-[12.5px] font-semibold transition-colors focus:outline-none ${statusBadgeClasses(localStatus)}`}
                 />
               ) : (
-                <span className={`border rounded-lg px-2 py-0.5 text-[11px] ${statusBadgeClasses(localStatus)}`} title={STATUS_LOCKED_HINT}>
+                <span className={`border rounded-full px-3 py-0.5 text-[12.5px] font-semibold ${statusBadgeClasses(localStatus)}`} title={STATUS_LOCKED_HINT}>
                   {localStatus}
                 </span>
               )}
@@ -511,15 +497,16 @@ export default function LeadDetailDrawer({
               type="button"
               onClick={() => setNotesOpen(o => !o)}
               aria-expanded={notesOpen}
-              className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-[#0B1E6E]"
+              className="flex items-center gap-1 text-[12.5px] text-black hover:text-[#0B0447]"
             >
-              <Pencil className="h-3.5 w-3.5" />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/icons/notes-add.png" alt="" className="h-4 w-4" />
               Notes
               <ChevronDown className={`h-3.5 w-3.5 transition-transform ${notesOpen ? "rotate-180" : ""}`} />
             </button>
           </div>
-          <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium">
-            <span>Last Updated : {lastActivityTime(lead)}</span>
+          <div className="flex items-center justify-between text-[13px] text-black">
+            <span>Last Updated : <span className="text-slate-500">{lastActivityTime(lead)}</span></span>
             {/* Ad-source attribution — Admin-only. */}
             {activeRole === "ADMIN" && (
               <span className="flex items-center gap-1.5">Source : <PlatformLabel text={lead.source || lead.campaign || "Direct / Manual Entry"} iconOnly /></span>
@@ -541,7 +528,7 @@ export default function LeadDetailDrawer({
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 resize-y focus:outline-none focus:border-brand-500"
                   />
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-[12.5px] text-slate-400">
                       {lead.notesUpdatedBy && savedNote === (lead.notes ?? "") ? `Last edited by ${lead.notesUpdatedBy}` : ""}
                     </span>
                     <button
@@ -563,11 +550,11 @@ export default function LeadDetailDrawer({
 
         {/* Assigned To / Property / Reassigned To / Captured at (+ ad
             footprint for Admin — see metaFields above) */}
-        <div className="px-6 py-4 border-b border-slate-200 grid grid-cols-2 gap-x-4 gap-y-4 text-xs">
+        <div className="px-6 pt-5 pb-4 grid grid-cols-2 gap-x-6 gap-y-5 text-[12.5px]">
           {metaFields.map(f => (
             <div key={f.label} className="min-w-0">
-              <span className="text-slate-800 font-extrabold text-xs flex items-center gap-1.5 mb-1">{f.label} :{f.labelExtra}</span>
-              <span className={`text-slate-700 font-medium block ${f.wrap ? "" : "truncate"}`}>{f.value}</span>
+              <span className="text-black font-bold text-[14px] flex items-center gap-1.5 mb-1.5">{f.label} :{f.labelExtra}</span>
+              <span className={`text-black block ${f.wrap ? "" : "truncate"}`}>{f.value}</span>
             </div>
           ))}
         </div>
@@ -577,8 +564,8 @@ export default function LeadDetailDrawer({
             fresh enquiry). Its calls and notes from then are in the
             Activity History below. */}
         {lead.subSource && (
-          <div className="px-6 py-4 border-b border-slate-200 text-xs">
-            <span className="text-slate-800 font-extrabold text-xs block mb-3">Data Calling History :</span>
+          <div className="px-6 py-4 text-[12.5px]">
+            <span className="text-black font-bold text-[14px] block mb-3">Data Calling History :</span>
             <div className="grid grid-cols-2 gap-x-4 gap-y-4">
               {[
                 { label: "Batch", value: lead.subSource },
@@ -592,8 +579,8 @@ export default function LeadDetailDrawer({
                 ...(lead.revivedAt ? [{ label: "Revived on", value: formatLogTimestamp(lead.revivedAt) }] : [])
               ].map(f => (
                 <div key={f.label} className="min-w-0">
-                  <span className="text-slate-800 font-extrabold text-xs block mb-1">{f.label} :</span>
-                  <span className="text-slate-700 font-medium block truncate" title={f.value}>{f.value}</span>
+                  <span className="text-black font-bold text-[14px] block mb-1.5">{f.label} :</span>
+                  <span className="text-black block truncate" title={f.value}>{f.value}</span>
                 </div>
               ))}
             </div>
@@ -605,35 +592,35 @@ export default function LeadDetailDrawer({
             the rest of the drawer. Transition labels (e.g. "Call Back →
             Follow Up") are parsed from the lead's real log messages via
             deriveActivityTimeline — never invented. */}
-        <div className="px-6 py-4 flex-1 min-h-[28rem] flex flex-col">
-          <span className="text-xs font-extrabold text-slate-800 block mb-3 shrink-0">Activity History :</span>
-          <div className="bg-[#F5F9FF] border border-slate-300 rounded-2xl shadow-sm flex-1 min-h-0 overflow-y-auto p-4">
+        <div className="px-6 pt-3 pb-5 flex-1 min-h-[28rem] flex flex-col">
+          <span className="text-[14px] font-bold text-black block mb-4 shrink-0">Activity History :</span>
+          <div className="bg-[#F7F8FE] border border-slate-700 rounded-[13px] shadow-[0_2px_2px_rgba(0,0,0,0.25)] flex-1 min-h-0 overflow-y-auto px-4 py-5">
             {lead.logs.length === 0 ? (
-              <p className="text-[12px] text-slate-400 italic">No activity recorded yet.</p>
+              <p className="text-[13px] text-slate-400 italic">No activity recorded yet.</p>
             ) : (
-              <div className="relative pl-5">
-                <div className="absolute left-[5px] top-2 bottom-2 w-0.5 bg-blue-400" />
+              <div className="relative pl-6">
+                <div className="absolute left-[6px] top-2 bottom-0 w-px bg-black" />
                 {deriveActivityTimeline(lead.logs).map((entry, idx) => (
                   <div key={idx} className="relative pb-4 last:pb-0">
-                    <span className="absolute -left-5 top-1.5 h-3 w-3 rounded-full bg-blue-100 border-2 border-blue-500 z-10" />
-                    <div className="inline-block bg-[#0B1E6E] text-white text-[11px] font-bold px-2.5 py-1 rounded-lg mb-1.5">
+                    <span className="absolute -left-6 top-1 h-3.5 w-3.5 rounded-full bg-[#C9CDF6] border border-[#4B5578] z-10" />
+                    <div className="inline-block bg-[#0B2A55] text-white text-[12.5px] px-4 py-1 rounded-[3px] mb-1.5">
                       {formatLogTimestamp(entry.log.timestamp)}
                     </div>
-                    <div className="bg-[#EAF3FF] rounded-xl px-3.5 py-3">
-                      <p className="text-[13px] text-slate-700 leading-relaxed [overflow-wrap:anywhere]">{entry.log.message}</p>
+                    <div className="bg-[#EFFAFD] border border-slate-500 rounded-[3px] px-3 pt-3 pb-1.5">
+                      <p className="text-[13px] text-black leading-snug [overflow-wrap:anywhere]">{entry.log.message}</p>
                       {entry.toLabel || entry.fromLabel ? (
-                        <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-blue-100 text-[11px]">
-                          <span className="text-slate-500 font-bold flex items-center gap-1">
+                        <div className="flex items-center justify-between gap-2 mt-3 pt-1.5 border-t border-slate-200 text-[12.5px]">
+                          <span className="text-black flex items-center gap-1">
                             {entry.fromLabel && entry.toLabel && entry.fromLabel !== entry.toLabel ? (
                               <>{entry.fromLabel} <ArrowRight className="h-2.5 w-2.5 shrink-0" /> {entry.toLabel}</>
                             ) : (
                               entry.toLabel || entry.fromLabel
                             )}
                           </span>
-                          <span className="text-slate-500 font-bold shrink-0">{entry.log.user}</span>
+                          <span className="text-slate-500 shrink-0">{entry.log.user}</span>
                         </div>
                       ) : (
-                        <p className="text-[11px] text-slate-500 font-bold mt-2 pt-2 border-t border-blue-100 text-right">by {entry.log.user}</p>
+                        <p className="text-[12.5px] text-slate-500 mt-3 pt-1.5 border-t border-slate-200 text-right">{entry.log.user}</p>
                       )}
                     </div>
                   </div>

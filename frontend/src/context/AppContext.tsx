@@ -684,7 +684,7 @@ interface AppActions {
   setActiveSystem: (system: SystemType) => void;
 
   // CRM actions
-  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs">) => { success: boolean; error?: string };
+  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus }) => { success: boolean; error?: string };
   updateLeadStatus: (
     leadId: string,
     status: LeadStatus,
@@ -2158,7 +2158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // CRM State Rules
-  const addLead = (leadData: Omit<Lead, "id" | "status" | "kycVerified" | "logs">) => {
+  const addLead = ({ initialStatus, ...leadData }: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus }) => {
     const phoneRegex = /^([6-9]\d{9}|\+[1-9]\d{7,14})$/;
     if (!phoneRegex.test(leadData.phone)) {
       return { success: false, error: "Validation Error: Lead must contain a valid 10-digit Indian mobile number or a +country-code foreign number." };
@@ -2172,7 +2172,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newLead: Lead = {
       ...leadData,
       id: `lead-${Date.now()}`,
-      status: "New Lead",
+      status: initialStatus || "New Lead",
       kycVerified: false,
       assignedAt: new Date().toISOString(),
       logs: [{ timestamp: new Date().toISOString(), message: `Lead added manually. Assigned to ${leadData.assignedAgent}`, user: currentUser?.name || "System" }]
@@ -2202,7 +2202,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           source: newLead.source,
           campaign: newLead.campaign,
           propertyId: realProperty?.id,
-          assignedAgentId: realAgent.id
+          assignedAgentId: realAgent.id,
+          // Admin's Status pick on Upload New Lead; blank = New Lead.
+          statusCode: initialStatus && initialStatus !== "New Lead" ? frontendStatusToDbCode(initialStatus) : undefined
         })
           .then((created) => {
             // Reconcile the optimistic mock id with the real database id so

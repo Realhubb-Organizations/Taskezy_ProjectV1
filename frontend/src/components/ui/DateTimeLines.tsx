@@ -2,11 +2,12 @@ import React from "react";
 
 // Table cells show the date and time on two lines so neither gets cut off
 // in narrow Date / Next Call Date columns.
-export function DateTimeLines({ date, time }: { date: string; time?: string }) {
+/** sizeClass: the time line's text size (default 11px; the Leads table passes its own). */
+export function DateTimeLines({ date, time, sizeClass = "text-[11px]" }: { date: string; time?: string; sizeClass?: string }) {
   return (
     <>
       <span className="block whitespace-nowrap">{date}</span>
-      {time && <span className="block whitespace-nowrap text-[11px] text-slate-400">{time}</span>}
+      {time && <span className={`block whitespace-nowrap ${sizeClass} text-slate-400`}>{time}</span>}
     </>
   );
 }
