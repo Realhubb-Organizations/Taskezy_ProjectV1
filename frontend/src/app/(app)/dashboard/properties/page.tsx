@@ -54,7 +54,7 @@ function IconAction({ label, onClick, children }: { label: string; onClick: () =
         type="button"
         onClick={onClick}
         aria-label={label}
-        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition-colors"
+        className="h-[35px] w-[35px] inline-flex items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition-colors"
       >
         {children}
       </button>
@@ -602,7 +602,7 @@ export default function PropertiesPage() {
             onClick={() => { setDuplicateSource(null); setIsAddOpen(true); }}
             className="ui-btn ui-btn-primary"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             Add Property
           </button>
         )}
@@ -898,7 +898,7 @@ export default function PropertiesPage() {
                     </div>
 
                     {editTeamAssignmentMode === "CUSTOM_MEMBERS" && (
-                      <div className="space-y-3 animate-fade-in">
+                      <div className="space-y-4 animate-fade-in">
                         <div className="grid grid-cols-2 gap-2">
                           <button type="button" onClick={() => setEditLeadAssignmentMode("ROUND_ROBIN")} className={`p-2 rounded-lg text-[10px] font-bold border transition-all ${editLeadAssignmentMode === "ROUND_ROBIN" ? "bg-brand-50 border-brand-300 text-brand-700" : "bg-white border-slate-200 text-slate-500"}`}>
                             Round Robin
@@ -1106,7 +1106,7 @@ export default function PropertiesPage() {
                             onClick={handleSavePopup}
                             disabled={!popupDirty || savingLinkers}
                             title={popupDirty ? "Save connected campaigns and sheets" : "No changes to save"}
-                            className="ui-btn ui-btn-secondary border disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="ui-btn ui-btn-secondary disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             {savingLinkers ? "Saving..." : "Save"}
                           </button>

@@ -205,7 +205,7 @@ export default function AdminPage() {
             onClick={() => { setAddErrors({}); setIsAddOpen(true); }}
             className="inline-flex items-center gap-1.5 bg-[#0B1E6E] hover:bg-[#081650] text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-md"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             Add Account
           </button>
         </div>

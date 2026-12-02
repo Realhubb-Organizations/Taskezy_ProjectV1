@@ -225,7 +225,7 @@ export function useCallStatusUpdate() {
                 type="button"
                 disabled={callUpdateSaving}
                 onClick={() => setCallUpdate(null)}
-                className="ui-btn ui-btn-secondary border disabled:opacity-60"
+                className="ui-btn ui-btn-secondary disabled:opacity-60"
               >
                 Cancel
               </button>

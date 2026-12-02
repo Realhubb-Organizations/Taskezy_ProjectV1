@@ -67,7 +67,7 @@ export default function ReportDownloadHistory() {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="ui-btn ui-btn-secondary border shrink-0">
+      <button type="button" onClick={() => setOpen(true)} className="ui-btn ui-btn-secondary shrink-0">
         <History className="h-4 w-4 text-blue-600" />
         Download History
       </button>

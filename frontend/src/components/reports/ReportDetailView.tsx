@@ -78,7 +78,7 @@ export default function ReportDetailView({ detail, onBack }: { detail: ReportDet
   return (
     <div className="space-y-4 animate-fade-in">
       {/* The list below carries the title. */}
-      <button type="button" onClick={onBack} className="ui-btn ui-btn-secondary border">
+      <button type="button" onClick={onBack} className="ui-btn ui-btn-secondary">
         <ArrowLeft className="h-4 w-4" />
         Back to Reports
       </button>

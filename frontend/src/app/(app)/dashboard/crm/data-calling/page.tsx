@@ -4,7 +4,7 @@ import React, { Suspense, useState, useRef, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
 import { useApp, Lead } from "@/context/AppContext";
-import { ArrowLeft, ChevronRight, ChevronDown, Search, Sliders, Minus, X, Copy, Users, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, ChevronDown, Search, Minus, X, Copy, Users, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from "recharts";
 import UploadLeadsModal from "@/components/crm/UploadLeadsModal";
 import LeadDetailDrawer from "@/components/crm/LeadDetailDrawer";
@@ -34,6 +34,7 @@ import { DateSortButton, sortByDate, type SortDir } from "@/components/ui/DateSo
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
 import { StatusHeaderFilter } from "@/components/finance/stShared";
+import SettingsButton from "@/components/ui/SettingsButton";
 
 
 function formatDateTime(iso?: string): string {
@@ -1404,7 +1405,7 @@ function DataCallingPageContent() {
     <div className="space-y-4 pb-8 animate-fade-in text-slate-800">
       {perf && (
         <div className="space-y-4">
-          <button type="button" onClick={closePerfDetail} className="ui-btn ui-btn-secondary border">
+          <button type="button" onClick={closePerfDetail} className="ui-btn ui-btn-secondary">
             <ArrowLeft className="h-4 w-4" />
             Back to Data Calling Analytics
           </button>
@@ -1436,7 +1437,7 @@ function DataCallingPageContent() {
             onClick={() => setIsUploadLeadsOpen(true)}
             className="ui-btn ui-btn-primary cursor-pointer shrink-0 ml-auto"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             Upload Leads
           </button>
         )}
@@ -1453,10 +1454,10 @@ function DataCallingPageContent() {
           Dashboard/Campaigns pages: a header bar (date range) sitting
           directly on the stat columns, no separate padded/shadowed cards. */}
       {activeTab === "DataCalling" && (
-      <div className="bg-slate-100/70 border border-slate-200/60 rounded-2xl overflow-hidden shadow-sm">
-        <div className="flex items-center px-4 py-2.5 text-[11px] border-b border-slate-200/60">
-          <div className="flex items-center gap-1.5 font-bold text-slate-700">
-            <span className="font-normal text-slate-500">Date Range</span>
+      <div className="rounded-t-2xl">
+        <div className="flex items-center px-4 py-2.5 text-[12.5px] bg-[#ECECEC] rounded-t-2xl">
+          <div className="flex items-center gap-1.5 font-bold text-slate-900">
+            <span className="font-normal text-slate-900">Date Range</span>
             <DateRangeSelect
               value={dateRange}
               customValue="Custom"
@@ -1468,7 +1469,7 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-5 bg-white divide-x divide-slate-100 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-5 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: summaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: summaryMetrics.callsMade, color: "text-slate-900" },
@@ -1482,16 +1483,14 @@ function DataCallingPageContent() {
                 key={s.label}
                 type="button"
                 onClick={() => toggleCategory(s.label)}
-                className={`p-3 flex flex-col justify-between min-h-[70px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
-                  isActive ? "bg-blue-50/70" : "hover:bg-slate-50/50"
+                className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 flex flex-col justify-between min-h-[108px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
+                  isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                 }`}
               >
-                <span className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500">
-                  {s.label}
-                  <ChevronDown className={`h-3 w-3 text-slate-300 shrink-0 transition-transform ${isActive ? "rotate-180 text-blue-500" : ""}`} />
-                </span>
-                <span className={`text-lg font-extrabold block mt-1.5 ${s.color}`}>
-                  {isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}
+                <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
+                <span className="flex items-center justify-between mt-1.5">
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
+                  <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
               </button>
             );
@@ -1505,9 +1504,9 @@ function DataCallingPageContent() {
           scoped by data-call source instead of a date preset (the shared
           calendar in the toolbar below covers the "when"). */}
       {activeTab === "Analytics" && (
-      <div className="bg-slate-100/70 border border-slate-200/60 rounded-2xl overflow-hidden shadow-sm">
-        <div className="flex items-center px-4 py-2.5 text-[11px] border-b border-slate-200/60">
-          <div className="flex items-center gap-1.5 font-bold text-slate-700">
+      <div className="rounded-t-2xl">
+        <div className="flex items-center px-4 py-2.5 text-[12.5px] bg-[#ECECEC] rounded-t-2xl">
+          <div className="flex items-center gap-1.5 font-bold text-slate-900">
             <span className="font-normal text-slate-500">Sub-Source</span>
             <SearchableMultiSelect
               selected={analyticsSubSources}
@@ -1520,7 +1519,7 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-5 bg-white divide-x divide-slate-100 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-5 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: analyticsSummaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: analyticsSummaryMetrics.callsMade, color: "text-slate-900" },
@@ -1534,16 +1533,14 @@ function DataCallingPageContent() {
                 key={s.label}
                 type="button"
                 onClick={() => toggleAnalyticsCategory(s.label)}
-                className={`p-3 flex flex-col justify-between min-h-[70px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
-                  isActive ? "bg-blue-50/70" : "hover:bg-slate-50/50"
+                className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 flex flex-col justify-between min-h-[108px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
+                  isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                 }`}
               >
-                <span className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500">
-                  {s.label}
-                  <ChevronDown className={`h-3 w-3 text-slate-300 shrink-0 transition-transform ${isActive ? "rotate-180 text-blue-500" : ""}`} />
-                </span>
-                <span className={`text-lg font-extrabold block mt-1.5 ${s.color}`}>
-                  {isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}
+                <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
+                <span className="flex items-center justify-between mt-1.5">
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
+                  <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
               </button>
             );
@@ -1684,7 +1681,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={() => openAssignFlow("assign")}
-                  className="ui-btn ui-btn-secondary border"
+                  className="ui-btn ui-btn-secondary"
                 >
                   <Users className="h-4 w-4 text-blue-600" />
                   Assign
@@ -1694,7 +1691,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={() => openAssignFlow("reshuffle")}
-                  className="ui-btn ui-btn-secondary border"
+                  className="ui-btn ui-btn-secondary"
                 >
                   <Users className="h-4 w-4 text-blue-600" />
                   Reshuffle
@@ -1704,7 +1701,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={openSetProperty}
-                  className="ui-btn ui-btn-secondary border"
+                  className="ui-btn ui-btn-secondary"
                 >
                   <Building2 className="h-4 w-4 text-blue-600" />
                   Set Property
@@ -1714,7 +1711,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={() => { setDeleteError(""); setDeleteTarget({ ids: Array.from(selectedIds) }); }}
-                  className="ui-btn ui-btn-secondary border text-red-600 hover:bg-red-50"
+                  className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-4 w-4 text-red-600" />
                   Delete ({selectedIds.size})
@@ -1724,7 +1721,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="ui-btn ui-btn-secondary border"
+                  className="ui-btn ui-btn-secondary"
                 >
                   Clear all
                 </button>
@@ -1735,7 +1732,7 @@ function DataCallingPageContent() {
                 <button
                   type="button"
                   onClick={() => { setDeleteError(""); setDeleteTarget({ ids: filteredLeads.map(l => l.id), isAll: true }); }}
-                  className="ui-btn ui-btn-secondary border text-red-600 hover:bg-red-50"
+                  className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-4 w-4 text-red-600" />
                   Delete All ({filteredLeads.length})
@@ -1752,14 +1749,7 @@ function DataCallingPageContent() {
                 emptyLabel="All Time"
               />
 
-              <button
-                type="button"
-                onClick={() => (activeTab === "DataCalling" ? setIsFilterOpen(true) : setIsAnalyticsFilterOpen(true))}
-                className="ui-btn ui-btn-secondary border"
-              >
-                <Sliders className="h-4 w-4 text-blue-600" />
-                Filter
-              </button>
+              <SettingsButton onClick={() => (activeTab === "DataCalling" ? setIsFilterOpen(true) : setIsAnalyticsFilterOpen(true))} />
             </div>
           </div>
 
@@ -2401,54 +2391,41 @@ function DataCallingPageContent() {
           drawer, same pattern as the Campaigns page's Filter drawer. */}
       {isFilterOpen && createPortal(
         <div className="fixed inset-0 z-[100]">
-          <div className="fixed inset-0" onClick={() => setIsFilterOpen(false)} />
-          <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-              <h3 className="ui-title">Filter</h3>
+          <div className="fixed inset-0 bg-black/20" onClick={() => setIsFilterOpen(false)} />
+          <div className="ui-drawer">
+            <div className="ui-drawer-top">
               <button onClick={() => setIsFilterOpen(false)} className="text-slate-400 hover:text-slate-700">
                 <X className="h-4.5 w-4.5" />
               </button>
             </div>
-            <div className="px-5 py-5 flex-1 overflow-y-auto">
+            <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                <span className="ui-drawer-label">Columns</span>
                 <button
                   type="button"
                   onClick={toggleSelectAllColumns}
-                  className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                  className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                 >
-                  <Minus className="h-3 w-3" />
+                  <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                   Select All
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                 {[...pickableColumns].sort((a, b) => columnOrder.indexOf(a.key) - columnOrder.indexOf(b.key)).map(c => {
                   const isOn = visibleColumns[c.key];
                   return (
                     <button
+                        draggable
+                        onDragStart={handleColumnDragStart(c.key)}
+                        onDragEnd={handleColumnDragEnd}
                       key={c.key}
                       type="button"
                       onClick={() => toggleColumn(c.key)}
                       onDragOver={handleColumnDragOver}
                       onDrop={handleColumnDrop(c.key)}
-                      className={`flex items-center gap-1 text-left pl-1.5 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors ${
-                        draggedColumnKey === c.key ? "opacity-40" : ""
-                      } ${
-                        isOn
-                          ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                          : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                      }`}
+                      className={`ui-drawer-chip cursor-grab active:cursor-grabbing ${draggedColumnKey === c.key ? "opacity-40" : ""} ${isOn ? "ui-drawer-chip-on" : ""}`}
                     >
-                      <span
-                        draggable
-                        onDragStart={handleColumnDragStart(c.key)}
-                        onDragEnd={handleColumnDragEnd}
-                        onClick={(e) => e.stopPropagation()}
-                        title="Drag to reorder"
-                        className="shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500"
-                      >
-                        <GripVertical className="h-3.5 w-3.5" />
-                      </span>
                       <span className="truncate">{c.label}</span>
                     </button>
                   );
@@ -2465,27 +2442,27 @@ function DataCallingPageContent() {
           Campaigns page's Campaign Name table Filter drawer. */}
       {isAnalyticsFilterOpen && createPortal(
         <div className="fixed inset-0 z-[100]">
-          <div className="fixed inset-0" onClick={() => setIsAnalyticsFilterOpen(false)} />
-          <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-              <h3 className="ui-title">Filter</h3>
+          <div className="fixed inset-0 bg-black/20" onClick={() => setIsAnalyticsFilterOpen(false)} />
+          <div className="ui-drawer">
+            <div className="ui-drawer-top">
               <button onClick={() => setIsAnalyticsFilterOpen(false)} className="text-slate-400 hover:text-slate-700">
                 <X className="h-4.5 w-4.5" />
               </button>
             </div>
-            <div className="px-5 py-5 flex-1 overflow-y-auto">
+            <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                <span className="ui-drawer-label">Columns</span>
                 <button
                   type="button"
                   onClick={toggleSelectAllAnalyticsColumns}
-                  className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                  className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                 >
-                  <Minus className="h-3 w-3" />
+                  <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                   Select All
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                 {pickableAnalyticsColumns.map(c => {
                   const isOn = analyticsVisibleColumns[c.key];
                   return (
@@ -2493,11 +2470,7 @@ function DataCallingPageContent() {
                       key={c.key}
                       type="button"
                       onClick={() => toggleAnalyticsColumn(c.key)}
-                      className={`text-left pl-3 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors truncate ${
-                        isOn
-                          ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                          : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                      }`}
+                      className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                     >
                       {c.label}
                     </button>
@@ -2516,13 +2489,13 @@ function DataCallingPageContent() {
       {isAdmin && assignFlowMode && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-slate-900/40" onClick={closeAssignFlow} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md">
-            <div className="px-6 pt-6 pb-4 border-b border-slate-100">
-              <h3 className="ui-title">
+          <div className="relative bg-white rounded-[24px] shadow-[0_4px_4px_rgba(0,0,0,0.25)] w-full max-w-[400px] px-6 pt-8 pb-7">
+            <div className="px-6 pb-3 border-b border-slate-200">
+              <h3 className="text-[20px] font-bold text-black">
                 {assignFlowMode === "reshuffle" ? "Reshuffle Leads" : "Assign Leads"}
               </h3>
             </div>
-            <div className="px-6 py-5 space-y-5">
+            <div className="px-6 pt-6 space-y-6">
               <p className="text-xs text-slate-500">
                 {assignFlowMode === "reshuffle"
                   ? `Reshuffling ${flowTargetIds.length} assigned lead${flowTargetIds.length > 1 ? "s" : ""}.`
@@ -2530,12 +2503,13 @@ function DataCallingPageContent() {
               </p>
 
               {/* Select Assignee */}
-              <div className="space-y-1.5">
-                <label className="block text-sm font-bold text-slate-800">
+              <div className="space-y-2">
+                <label className="block text-[12.5px] font-bold text-black">
                   {assignFlowMode === "reshuffle" ? "Select Reshuffle Assignee" : "Select Assignee"}
                 </label>
                 <SearchableMultiSelect
-                  variant="field"
+                  variant="boxed"
+                    className="disabled:!bg-[#E5E5E5] disabled:!opacity-100 [&_svg]:text-slate-900"
                   selected={assignSelectedAssigneeIds}
                   onChange={setAssignSelectedAssigneeIds}
                   options={eligibleAssignees.map(u => ({ value: u.id, label: u.name }))}
@@ -2548,8 +2522,8 @@ function DataCallingPageContent() {
               </div>
 
               {!adminReshuffle && (
-              <div className="space-y-1.5">
-                <label htmlFor="dc-assign-note" className="block text-sm font-bold text-slate-800">
+              <div className="space-y-2">
+                <label htmlFor="dc-assign-note" className="block text-[12.5px] font-bold text-black">
                   Note <span className="text-red-600">*</span>
                 </label>
                 <textarea
@@ -2559,19 +2533,19 @@ function DataCallingPageContent() {
                   rows={3}
                   maxLength={2000}
                   placeholder={assignFlowMode === "reshuffle" ? "Why are these leads being reshuffled? e.g. Agent on leave this week" : "Anything the agent should know? e.g. Call in the evening"}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 resize-y focus:outline-none focus:border-brand-500"
+                  className="w-full bg-white border border-slate-200 rounded-md shadow-md px-3 py-2 text-xs text-slate-800 resize-y focus:outline-none focus:border-[#0B1E6E]"
                 />
                 <p className="text-[11px] text-slate-400">Required. Saved as the lead&apos;s note and in its activity history.</p>
               </div>
               )}
               {assignError && <p className="text-[11px] text-red-600 font-semibold">{assignError}</p>}
             </div>
-            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-3 px-6 pt-8">
               <button
                 type="button"
                 disabled={assignSubmitting}
                 onClick={closeAssignFlow}
-                className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                className="ui-btn ui-btn-secondary sm:min-w-[110px] disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2579,8 +2553,8 @@ function DataCallingPageContent() {
                 type="button"
                 disabled={!canConfirmAssign || assignSubmitting}
                 onClick={confirmBulkAssign}
-                className={`ui-btn ui-btn-primary ${
- canConfirmAssign && !assignSubmitting ? " " : "bg-slate-300 cursor-not-allowed"
+                className={`ui-btn ui-btn-primary sm:min-w-[110px] ${
+ canConfirmAssign && !assignSubmitting ? " " : "!bg-[#B3B3B3] cursor-not-allowed"
  }`}
               >
                 {assignSubmitting ? "Working…" : assignFlowMode === "reshuffle" ? "Reshuffle" : "Assign"}
@@ -2625,7 +2599,7 @@ function DataCallingPageContent() {
                 type="button"
                 disabled={setPropertySubmitting}
                 onClick={() => setSetPropertyOpen(false)}
-                className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                className="ui-btn ui-btn-secondary disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2694,7 +2668,7 @@ function DataCallingPageContent() {
                 type="button"
                 disabled={deleteSubmitting}
                 onClick={closeDeleteDialog}
-                className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                className="ui-btn ui-btn-secondary disabled:opacity-50"
               >
                 Cancel
               </button>

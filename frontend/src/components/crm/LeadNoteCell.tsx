@@ -12,9 +12,12 @@ import { canChangeLeadStatus } from "@/lib/leadAssignment";
 export default function LeadNoteCell({
   lead,
   onSaved,
-  compact = false
+  compact = false,
+  sizeClass = "text-[11px]"
 }: {
   lead: Lead;
+  /** The note's text size (default 11px; the Leads table passes its own). */
+  sizeClass?: string;
   /** Phone layout: a document icon + the note text, the whole cell taps to edit. */
   compact?: boolean;
   /** Called with the saved note so a table holding its own copy of the rows can update. */
@@ -53,7 +56,7 @@ export default function LeadNoteCell({
     const body = (
       <>
         <FileText className="h-4 w-4 shrink-0 mt-0.5 text-slate-500" aria-hidden="true" />
-        <span className={`line-clamp-2 [overflow-wrap:anywhere] min-w-0 text-left text-[11px] leading-snug ${lead.notes ? "text-slate-700" : "text-slate-400"}`}>
+        <span className={`line-clamp-2 [overflow-wrap:anywhere] min-w-0 text-left ${sizeClass} leading-snug ${lead.notes ? "text-slate-700" : "text-slate-400"}`}>
           {lead.notes || (canEdit ? "Add note" : "—")}
         </span>
       </>

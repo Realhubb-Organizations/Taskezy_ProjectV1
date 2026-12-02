@@ -4,13 +4,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
-import { Minus, Sliders, X } from "lucide-react";
+import { Minus, X } from "lucide-react";
 import { ApiPendingTaskRow } from "@/lib/apiClient";
 import { applyTaskBuckets, TaskBucket } from "@/lib/salesPendingTasks";
 import { TableRowsSkeleton } from "@/components/ui/Skeletons";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import TablePagination from "@/components/ui/TablePagination";
 import { DateSortButton, sortByDate, type SortDir } from "@/components/ui/DateSortButton";
+import SettingsButton from "@/components/ui/SettingsButton";
 
 export type TeamTaskTab = "all" | "pending";
 type Tab = TeamTaskTab;
@@ -151,40 +152,33 @@ export default function TeamTasksTable({
           {rangeLabel && <span className="pb-2 ui-desc whitespace-nowrap">({rangeLabel})</span>}
         </div>
         {/* Filter button → column-visibility drawer, same as the Campaigns page */}
-        <button
-          type="button"
-          onClick={() => setIsFilterOpen(true)}
-          className="ui-btn ui-btn-secondary mb-1 border"
-        >
-          <Sliders className="h-4 w-4 text-blue-600" />
-          Filter
-        </button>
+        <SettingsButton onClick={() => setIsFilterOpen(true)} className="mb-1" />
         {/* Full-height right-docked drawer: no dark backdrop, closes on an
             invisible click-outside catcher (Campaigns page pattern). */}
         {isFilterOpen && createPortal(
           <div className="fixed inset-0 z-[100]">
-            <div className="fixed inset-0" onClick={() => setIsFilterOpen(false)} />
-            <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-              <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-                <h3 className="ui-title">Filter</h3>
+            <div className="fixed inset-0 bg-black/20" onClick={() => setIsFilterOpen(false)} />
+            <div className="ui-drawer">
+              <div className="ui-drawer-top">
                 <button onClick={() => setIsFilterOpen(false)} className="text-slate-400 hover:text-slate-700">
                   <X className="h-4.5 w-4.5" />
                 </button>
               </div>
-              <div className="px-5 py-5 flex-1 overflow-y-auto space-y-6">
+              <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto space-y-6">
+              <h3 className="ui-drawer-title mb-10">Settings</h3>
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                    <span className="ui-drawer-label">Columns</span>
                     <button
                       type="button"
                       onClick={toggleSelectAllColumns}
-                      className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                      className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                     >
-                      <Minus className="h-3 w-3" />
+                      <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                       Select All
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                     {COLUMN_KEYS.map(key => {
                       const isOn = visibleColumns[key];
                       return (
@@ -192,11 +186,7 @@ export default function TeamTasksTable({
                           key={key}
                           type="button"
                           onClick={() => toggleColumn(key)}
-                          className={`text-left pl-3 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors truncate ${
-                            isOn
-                              ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                              : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                          }`}
+                          className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                         >
                           {columnLabel(key, tab)}
                         </button>

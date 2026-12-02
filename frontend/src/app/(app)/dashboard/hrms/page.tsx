@@ -322,7 +322,7 @@ export default function HRMSPage() {
             onClick={() => setIsAddOpen(true)}
             className="inline-flex items-center gap-1.5 bg-[#0B1E6E] hover:bg-[#081650] text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-md"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             Add Team Member
           </button>
         )}
@@ -332,7 +332,7 @@ export default function HRMSPage() {
             onClick={() => setIsAddEventOpen(true)}
             className="inline-flex items-center gap-1.5 bg-[#0B1E6E] hover:bg-[#081650] text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-md"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             Add Event
           </button>
         )}

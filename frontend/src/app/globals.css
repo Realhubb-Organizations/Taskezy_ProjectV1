@@ -70,17 +70,31 @@ td [data-table-footer] {
   .ui-subheading { @apply text-sm font-semibold text-slate-800; }
   .ui-desc { @apply text-[13px] font-normal text-slate-500 leading-snug; }
 
+  /* Every table's column headings: one size on every page (25 in the Figma,
+     which is drawn at 2×). !important because tables set their own text-xs,
+     text-[10px], ... on the header row. */
+  thead th, thead th * { font-size: 12.5px !important; }
+
   /* One size for every action button; colour by role. */
-  .ui-btn { @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-xl text-[13px] font-semibold whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed; }
-  .ui-btn-primary { @apply bg-[#0B1E6E] text-white hover:bg-[#081650]; }
-  .ui-btn-secondary { @apply bg-white border border-slate-300 text-slate-700 hover:bg-slate-50; }
+  /* Side drawer (e.g. Leads → Settings), from the Figma design at 2×. */
+  .ui-drawer { @apply fixed top-14 md:top-16 bottom-1 right-0 w-full max-w-[360px] bg-white rounded-l-[13px] border border-r-0 border-slate-700 shadow-2xl flex flex-col animate-slide-in; }
+  .ui-drawer-top { @apply flex items-center justify-end px-6 py-4 border-b border-slate-200 shrink-0; }
+  .ui-drawer-title { @apply text-[17.5px] font-bold text-black; }
+  .ui-drawer-label { @apply text-[12.5px] font-bold text-black; }
+  .ui-drawer-chip { @apply h-8 w-full flex items-center px-3 text-left text-[12.5px] text-black bg-white border border-[#E5E5E5] rounded-[4px] truncate transition-colors hover:bg-slate-50; }
+  .ui-drawer-chip-on { @apply shadow-[inset_3px_0_0_#0B0447]; }
+
+  .ui-btn { @apply inline-flex items-center justify-center gap-2 h-[35px] sm:min-w-[177px] px-4 rounded-[6.5px] text-[12.5px] font-normal whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed; }
+  .ui-btn-primary { @apply bg-[#0B0447] text-white hover:bg-[#080333]; }
+  .ui-btn-secondary { @apply bg-white border-[0.5px] border-black text-slate-900 hover:bg-slate-50; }
   .ui-btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
 
   /* Segmented toggle (e.g. Leads | Leads Analytics): grey track, white pill
      for the selected option. 36px tall, same as .ui-btn. */
-  .ui-toggle { @apply inline-flex items-center gap-1 h-9 p-1 rounded-xl bg-slate-200/70; }
-  .ui-toggle-item { @apply inline-flex items-center justify-center gap-1.5 h-7 px-4 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-colors text-slate-500 hover:text-slate-800; }
-  .ui-toggle-item-active { @apply bg-white text-slate-900 shadow-sm hover:text-slate-900; }
+  /* Tab switch (e.g. Leads | Leads Analytics), Figma at 2×: bar 451×63 #CACACA, selected tab 200×55 white, corners 13, drop shadow Y4 B4, text Regular 25. */
+  .ui-toggle { @apply inline-flex items-center h-[31.5px] p-[2px] rounded-[6.5px] bg-[#CACACA] shadow-[0_2px_2px_rgba(0,0,0,0.25)]; }
+  .ui-toggle-item { @apply inline-flex items-center justify-center gap-1.5 h-[27.5px] min-w-[100px] px-4 rounded-[6.5px] text-[12.5px] font-normal whitespace-nowrap transition-colors text-[#5B5B5B] hover:text-black; }
+  .ui-toggle-item-active { @apply bg-white text-black shadow-[0_2px_2px_rgba(0,0,0,0.25)] hover:text-black; }
 }
 
 @layer utilities {

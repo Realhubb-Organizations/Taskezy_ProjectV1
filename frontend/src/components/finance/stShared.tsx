@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, Check, Filter, Home, Search, X } from "lucide-react";
-import { DropdownOption, SearchableMultiSelect, SearchableSelect } from "@/components/ui/SearchableDropdown";
+import { DropdownOption, FilterPanelClear, FilterPanelTopRow, SearchableMultiSelect, SearchableSelect } from "@/components/ui/SearchableDropdown";
 import { useCloseOnScroll } from "@/lib/useCloseOnScroll";
 import DateRangePicker, { DateRangeValue, formatDisplayDate } from "@/components/ui/DateRangePicker";
 import { apiStAddOption, apiStLookups, StBookingStage, StBrokerageStatus, StBrokerageType, StFilters, StLookups, StPaymentStatus } from "@/lib/apiClient";
@@ -464,7 +464,7 @@ export function AddableSelect({
           <button type="button" onClick={save} disabled={!text.trim() || saving} className="ui-btn ui-btn-primary shrink-0 disabled:bg-slate-300">
             {saving ? "Saving…" : "Save"}
           </button>
-          <button type="button" onClick={() => { setAdding(false); setError(null); }} className="ui-btn ui-btn-secondary border shrink-0">
+          <button type="button" onClick={() => { setAdding(false); setError(null); }} className="ui-btn ui-btn-secondary shrink-0">
             Cancel
           </button>
         </div>
@@ -645,11 +645,15 @@ export function StatusHeaderFilter<T extends string>({
 
   const open = () => {
     if (pos) return close();
+    setQuery("");
     const r = triggerRef.current!.getBoundingClientRect();
     const width = 200;
     setPos({ top: r.bottom + 6, left: Math.min(Math.max(8, r.right - width + 24), window.innerWidth - width - 8) });
   };
 
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const shown = options.filter(o => !q || o.replace(/_/g, " ").toLowerCase().includes(q));
   const allOn = options.length > 0 && options.every(o => selected.includes(o));
   const toggle = (v: T) => onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v]);
   const box = "h-4 w-4 rounded border-slate-400 text-[#0B1E6E] focus:ring-0 cursor-pointer";
@@ -674,18 +678,23 @@ export function StatusHeaderFilter<T extends string>({
             style={{ top: pos.top, left: pos.left, width: 200 }}
             className="fixed z-[210] rounded-xl border border-slate-900 bg-white p-3 shadow-md normal-case tracking-normal"
           >
-            <label className="flex items-center justify-end gap-2 pb-2 text-xs font-medium text-slate-600 cursor-pointer">
-              Select All
-              <input type="checkbox" className={box} checked={allOn} onChange={() => onChange(allOn ? [] : [...options])} />
-            </label>
+            <FilterPanelTopRow
+              query={query}
+              onQuery={setQuery}
+              allOn={allOn}
+              onToggleAll={() => onChange(allOn ? [] : [...options])}
+              boxClass={box}
+            />
             <div className="space-y-2.5 pt-1">
-              {options.map(o => (
+              {shown.length === 0 && <p className="text-[11px] text-slate-400 italic">No matches found</p>}
+              {shown.map(o => (
                 <label key={o} className="flex items-center gap-2.5 cursor-pointer">
                   <input type="checkbox" className={box} checked={selected.includes(o)} onChange={() => toggle(o)} />
                   {renderBadge(o)}
                 </label>
               ))}
             </div>
+            <FilterPanelClear onClear={selected.length > 0 ? () => onChange([]) : undefined} />
           </div>,
           document.body
         )}

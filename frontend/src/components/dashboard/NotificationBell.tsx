@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Bell, UserPlus, AlarmClock, Briefcase, DollarSign, ChevronLeft, ChevronDown, Repeat, AlertTriangle } from "lucide-react";
+import { Bell, UserPlus, AlarmClock, Briefcase, DollarSign, ChevronDown, Repeat, AlertTriangle, X } from "lucide-react";
 import { useApp, getAvailableSystems, mapApiNotificationToFrontend, Notification, NotificationCategory, SystemType } from "@/context/AppContext";
 import { apiGetNotificationCounts, apiListNotificationsPage, type NotificationCounts, type NotificationListFilters } from "@/lib/apiClient";
 import { CardListSkeleton } from "@/components/ui/Skeletons";
@@ -298,24 +298,18 @@ export default function NotificationBell() {
       <button
         key={n.id}
         onClick={() => handleItemClick(n)}
-        className={`w-full flex items-start gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-b-0 ${
-          !n.read ? "bg-brand-50/30" : ""
+        className={`w-full flex items-start gap-3 px-6 py-3.5 text-left hover:bg-slate-50 transition-colors border-b border-slate-200 last:border-b-0 ${
+          !n.read ? "bg-[#F7F8FE]" : ""
         }`}
       >
-        <div
-          className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border ${
-            !n.read ? "bg-brand-50 border-brand-100 text-brand-600" : "bg-slate-50 border-slate-200 text-slate-400"
-          }`}
-        >
-          <Icon className="h-4 w-4" />
-        </div>
+        <Icon className={`h-4 w-4 mt-0.5 shrink-0 ${!n.read ? "text-[#0B0447]" : "text-slate-400"}`} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <p className={`text-xs font-bold truncate ${!n.read ? "text-slate-850" : "text-slate-600"}`}>{n.title}</p>
-            {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-brand-600 shrink-0" />}
+            <p className={`text-[12.5px] font-bold truncate ${!n.read ? "text-black" : "text-slate-600"}`}>{n.title}</p>
+            {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-[#0B0447] shrink-0" />}
           </div>
-          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{n.message}</p>
-          <p className="text-[9px] text-slate-400 font-semibold mt-1">{timeAgo(n.timestamp)}</p>
+          <p className="text-[12px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</p>
+          <p className="text-[10.5px] text-slate-400 mt-1">{timeAgo(n.timestamp)}</p>
         </div>
       </button>
     );
@@ -343,16 +337,17 @@ export default function NotificationBell() {
           small anchored dropdown. */}
       {isOpen && createPortal(
         <div className="fixed inset-0 z-[100]">
-          <div className="fixed inset-0 bg-slate-900/20" onClick={() => setIsOpen(false)} />
-          <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
+          <div className="fixed inset-0 bg-black/20" onClick={() => setIsOpen(false)} />
+          {/* Same frame as the lead detail and Settings drawers. */}
+          <div className="ui-drawer max-w-[400px]">
+            <div className="ui-drawer-top">
+              <button onClick={() => setIsOpen(false)} className="text-slate-400 hover:text-slate-700" title="Close">
+                <X className="h-4.5 w-4.5" />
+              </button>
+            </div>
             {/* Header */}
-            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0 gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <button onClick={() => setIsOpen(false)} className="text-slate-500 hover:text-slate-800 -ml-1.5 p-1 shrink-0">
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <h3 className="ui-section-title shrink-0">Notifications</h3>
-              </div>
+            <div className="flex items-center justify-between px-6 pt-6 pb-3 shrink-0 gap-2">
+              <h3 className="ui-drawer-title shrink-0">Notifications</h3>
               {/* System scope picker — anyone with more than one system
                   (admins across CRM/HRMS/Finance, SALES agents/managers
                   across CRM/HRMS) gets it here; a single-system user does
@@ -362,10 +357,10 @@ export default function NotificationBell() {
                   <button
                     type="button"
                     onClick={() => setScopeDropdownOpen(o => !o)}
-                    className="flex items-center gap-1 bg-slate-100 hover:bg-slate-200 rounded-lg pl-2 pr-1.5 py-1 text-[11px] font-bold text-slate-700 transition-colors"
+                    className="flex items-center gap-1 bg-white border-[0.5px] border-black hover:bg-slate-50 rounded-[6.5px] pl-2.5 pr-2 h-7 text-[12.5px] text-black transition-colors"
                   >
                     {scopeLabel(systemScope)}
-                    <ChevronDown className={`h-3 w-3 text-slate-400 transition-transform ${scopeDropdownOpen ? "rotate-180" : ""}`} />
+                    <ChevronDown className={`h-3.5 w-3.5 text-slate-900 transition-transform ${scopeDropdownOpen ? "rotate-180" : ""}`} />
                   </button>
                   {scopeDropdownOpen && (
                     <>
@@ -376,8 +371,8 @@ export default function NotificationBell() {
                             key={s}
                             type="button"
                             onClick={() => { setSystemScope(s); setScopeDropdownOpen(false); }}
-                            className={`w-full text-left px-3 py-1.5 text-xs font-bold transition-colors ${
-                              systemScope === s ? "bg-[#0B1E6E] text-white" : "text-slate-700 hover:bg-slate-50"
+                            className={`w-full text-left px-3 py-1.5 text-[12.5px] transition-colors ${
+                              systemScope === s ? "bg-[#0B0447] text-white" : "text-black hover:bg-slate-50"
                             }`}
                           >
                             {scopeLabel(s)}
@@ -394,13 +389,13 @@ export default function NotificationBell() {
                 segmented pill tabs, same toggle-switcher style as the Data
                 Calling page's tab bar, instead of a native select. */}
             {groups.length > 1 && (
-              <div className="px-5 pt-3 pb-1 shrink-0">
-                <div className="ui-toggle overflow-x-auto max-w-full">
+              <div className="px-6 pt-2 pb-3 border-b border-slate-200 shrink-0">
+                <div className="ui-toggle flex w-full">
                   {groups.map(g => (
                     <button
                       key={g.key}
                       onClick={() => setActiveGroupKey(g.key)}
-                      className={`ui-toggle-item flex-none ${activeGroupKey === g.key ? "ui-toggle-item-active" : ""}`}
+                      className={`ui-toggle-item flex-auto min-w-0 px-3 text-[12px] whitespace-nowrap truncate ${activeGroupKey === g.key ? "ui-toggle-item-active" : ""}`}
                     >
                       {g.label}{g.count > 0 ? ` (${g.count})` : ""}
                     </button>
@@ -438,11 +433,11 @@ export default function NotificationBell() {
             </div>
 
             {pagedItems.length > 0 && (
-              <div className="px-5 py-3 border-t border-slate-100 shrink-0 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]">
+              <div className="px-6 py-3 border-t border-slate-200 shrink-0 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setClearConfirmOpen(true)}
-                  className="w-full py-2 rounded-lg text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                  className="ui-btn w-full bg-white border-[0.5px] border-red-500 text-red-600 hover:bg-red-50"
                 >
                   Clear all
                 </button>
@@ -474,7 +469,7 @@ export default function NotificationBell() {
                     type="button"
                     disabled={clearing}
                     onClick={closeClearConfirm}
-                    className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                    className="ui-btn ui-btn-secondary disabled:opacity-50"
                   >
                     Cancel
                   </button>

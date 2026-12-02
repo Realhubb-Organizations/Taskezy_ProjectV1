@@ -508,7 +508,7 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
               <button
                 type="button"
                 onClick={onClose}
-                className="ui-btn ui-btn-secondary border"
+                className="ui-btn ui-btn-secondary"
               >
                 {result ? "Close" : "Cancel"}
               </button>

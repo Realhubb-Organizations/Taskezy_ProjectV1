@@ -527,6 +527,10 @@ export async function getLead(caller: AccessTokenPayload, id: string) {
 export async function createLead(caller: AccessTokenPayload, input: CreateLeadInput) {
   // A manager adds leads for themselves or their own direct reports only.
   if (caller.role !== "ADMIN") await assertUploadAssigneeAllowed(caller, input.assignedAgentId);
+  // Only an admin may start a lead on a status other than New Lead.
+  if (caller.role !== "ADMIN" && input.statusCode && input.statusCode !== "NEW_LEAD") {
+    throw ApiError.forbidden("Only an admin can set a new lead's status.");
+  }
   await assertActiveAssignees([input.assignedAgentId]);
   // Mirrors addLead()'s duplicate-phone rule in AppContext.tsx — the leads.phone
   // UNIQUE constraint would also catch this, but checking first gives a clean

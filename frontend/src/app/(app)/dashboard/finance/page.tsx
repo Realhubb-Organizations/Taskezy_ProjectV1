@@ -98,7 +98,7 @@ export default function SalesTrackerPage() {
             onClick={() => (onPayments ? setCreatingPayment(true) : setAdding(true))}
             className="ui-btn ui-btn-primary shrink-0"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-[12.5px] w-[12.5px]" />
             <span className="hidden sm:inline">{onPayments ? "Create Payment" : "Add Booking"}</span>
             <span className="sm:hidden">{onPayments ? "Payment" : "Add"}</span>
           </button>

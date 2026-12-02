@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useApp, Property, LeadAssignmentMode, PropertyTeamAssignmentMode, PropertyTeamMember } from "@/context/AppContext";
 import { CardListSkeleton } from "@/components/ui/Skeletons";
 import { SearchableMultiSelect, SearchableSelect } from "@/components/ui/SearchableDropdown";
@@ -56,6 +56,12 @@ export const joinPropertyTypes = (picked: string[]): string =>
 export const propertyTypeOptions = (value: string): string[] =>
   Array.from(new Set([...PROPERTY_TYPES, ...splitPropertyTypes(value)]));
 
+// Design look: bold black labels, white boxes with a light grey border and soft shadow.
+const LABEL = "block text-[12.5px] font-bold text-black mb-1.5";
+const INPUT = "w-full h-8 bg-white border border-[#ABABAB]/75 rounded-[4px] shadow-[0_2px_2px_rgba(0,0,0,0.15)] px-3 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B0447]";
+const SELECT = "!bg-[#F5F5F5] !border-[#ABABAB]/75 !rounded-[4px] !shadow-[0_2px_2px_rgba(0,0,0,0.15)] h-8 !py-0 [&_svg]:text-slate-900";
+const RADIO = "h-4 w-4 accent-black cursor-pointer";
+
 // One consistent 3-column grid on tablet/desktop, collapsing to a single
 // stacked column on mobile — every field below just declares how many of
 // those 3 columns it takes (col-span-1 by default, col-span-2 for the two
@@ -68,11 +74,11 @@ function Field({
 }: { label: string; span?: 1 | 2; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div className={span === 2 ? "sm:col-span-2" : undefined}>
-      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">{label}</label>
+      <label className={LABEL}>{label}</label>
       <input
         {...props}
         aria-invalid={!!error}
-        className={`w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-brand-500 ${fieldErrorClass(!!error)}`}
+        className={`${INPUT} ${fieldErrorClass(!!error)}`}
       />
       <FieldError message={error} />
     </div>
@@ -166,6 +172,7 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
   };
 
   const selectedPercentageTotal = selectedMemberIds.reduce((sum, id) => sum + (memberPercentages[id] || 0), 0);
+  const showSplitLeft = leadAssignmentMode === "PERCENTAGE" && selectedMemberIds.length > 0;
 
   const validateDetailsTab = (): boolean => {
     const errors = validatePropertyDetails({ developer, name, propertyType, price, leadRegistrationUrl, contactNumber, location, mapUrl });
@@ -247,24 +254,24 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
     <>
       <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50" onClick={handleClose} />
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-        <div className="w-full sm:max-w-3xl h-[95vh] sm:h-auto sm:max-h-[90vh] bg-white border-0 sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="w-full sm:max-w-[780px] h-[95vh] sm:h-auto sm:max-h-[90vh] bg-white rounded-t-[24px] sm:rounded-[24px] shadow-[0_4px_4px_rgba(0,0,0,0.25)] flex flex-col overflow-hidden">
           {/* Header */}
-          <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 shrink-0">
+          <div className="flex justify-between items-start px-8 pt-7 pb-2 shrink-0">
             <div className="min-w-0">
-              <h3 className="ui-title">Add Property details</h3>
+              <h3 className="text-[20px] font-bold text-black">Add Property details</h3>
               <p className="ui-desc mt-0.5">Added to both Leads Properties and Data Calling Properties.</p>
             </div>
             <button onClick={handleClose} className="text-slate-400 hover:text-slate-600">
-              <X className="h-5 w-5" />
+              <X className="h-4.5 w-4.5" />
             </button>
           </div>
 
           {/* Tabs */}
-          <div className="flex gap-6 px-6 border-b border-slate-100 shrink-0">
+          <div className="flex gap-10 mx-8 mt-3 border-b border-slate-200 shrink-0">
             <button
               onClick={() => setActiveTab("details")}
-              className={`py-3 text-xs font-bold border-b-2 transition-all ${
-                activeTab === "details" ? "border-brand-600 text-brand-700" : "border-transparent text-slate-450 hover:text-slate-600"
+              className={`pb-2 text-[15px] font-bold border-b-2 transition-all ${
+                activeTab === "details" ? "border-[#0B0447] text-[#0B0447]" : "border-transparent text-black hover:text-[#0B0447]"
               }`}
             >
               Property Details
@@ -273,8 +280,8 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
             {!isDataCalling && (
               <button
                 onClick={() => setActiveTab("team")}
-                className={`py-3 text-xs font-bold border-b-2 transition-all ${
-                  activeTab === "team" ? "border-brand-600 text-brand-700" : "border-transparent text-slate-450 hover:text-slate-600"
+                className={`pb-2 text-[15px] font-bold border-b-2 transition-all ${
+                  activeTab === "team" ? "border-[#0B0447] text-[#0B0447]" : "border-transparent text-black hover:text-[#0B0447]"
                 }`}
               >
                 Team Access Settings
@@ -283,15 +290,16 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
           </div>
 
           {/* Scrollable body */}
-          <div className="flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex-1 overflow-y-auto px-8 py-6">
             {activeTab === "details" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 animate-fade-in">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-6 animate-fade-in">
                 <Field label="Builder Name" type="text" maxLength={200} value={developer} onChange={(e) => { setDeveloper(e.target.value); clearDetailError("developer"); }} placeholder="e.g. developer name" error={detailErrors.developer} />
                 <Field label="Property Name" type="text" maxLength={200} value={name} onChange={(e) => { setName(e.target.value); clearDetailError("name"); }} placeholder="e.g. property name" error={detailErrors.name} />
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Property Type</label>
+                  <label className={LABEL}>Property Type</label>
                   <SearchableMultiSelect
-                    variant="field"
+                    variant="boxed"
+                    className={SELECT}
                     options={propertyTypeOptions(propertyType)}
                     selected={splitPropertyTypes(propertyType)}
                     onChange={(next) => { setPropertyType(joinPropertyTypes(next)); clearDetailError("propertyType"); }}
@@ -302,8 +310,10 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Property Status</label>
+                  <label className={LABEL}>Property Status</label>
                   <SearchableSelect
+                    variant="boxed"
+                    className={SELECT}
                     options={PROPERTY_STATUSES}
                     value={propertyStatus}
                     onChange={setPropertyStatus}
@@ -313,91 +323,110 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Possession Date</label>
-                  <DatePicker value={possessionDate} onChange={setPossessionDate} />
+                  <label className={LABEL}>Possession Date</label>
+                  <DatePicker value={possessionDate} onChange={setPossessionDate} className={`${INPUT} text-left`} />
                 </div>
                 <Field label="Quoted Price" type="text" maxLength={40} value={price} onChange={(e) => { setPrice(e.target.value); clearDetailError("price"); }} placeholder="e.g. 1.91 Cr or 85 Lakh" error={detailErrors.price} />
 
                 <Field label="Lead Registration URL" type="url" inputMode="url" maxLength={1000} value={leadRegistrationUrl} onChange={(e) => { setLeadRegistrationUrl(e.target.value); clearDetailError("leadRegistrationUrl"); }} placeholder="e.g. https://landing-page.com/form" error={detailErrors.leadRegistrationUrl} />
-                <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Description</label>
+                <div className="sm:col-span-2 sm:row-span-2 flex flex-col">
+                  <label className={LABEL}>Description</label>
                   <textarea
                     value={description}
                     maxLength={5000}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="e.g. project description"
                     rows={3}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-brand-500"
+                    className={`${INPUT} h-auto flex-1 min-h-[80px] py-2 resize-none`}
                   />
                 </div>
 
                 <Field label="Contact Number" {...phoneInputProps} value={contactNumber} onChange={(e) => { setContactNumber(sanitizePhoneInput(e.target.value)); clearDetailError("contactNumber"); }} placeholder="e.g. 9845012345" error={detailErrors.contactNumber} />
 
                 <Field label="Location" type="text" maxLength={300} value={location} onChange={(e) => { setLocation(e.target.value); clearDetailError("location"); }} placeholder="e.g. enter location" error={detailErrors.location} />
-                <Field label="Map URL" type="url" inputMode="url" maxLength={1000} value={mapUrl} onChange={(e) => { setMapUrl(e.target.value); clearDetailError("mapUrl"); }} placeholder="e.g. https://maps.google.com/..." error={detailErrors.mapUrl} />
+                <Field label="Map URL" span={2} type="url" inputMode="url" maxLength={1000} value={mapUrl} onChange={(e) => { setMapUrl(e.target.value); clearDetailError("mapUrl"); }} placeholder="e.g. https://maps.google.com/..." error={detailErrors.mapUrl} />
               </div>
             )}
 
             {activeTab === "team" && (
               <div className="space-y-4 animate-fade-in">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                  <span className="block text-[10px] font-bold text-slate-500 uppercase">Select Team Members</span>
-                  <div className="flex items-center gap-6">
+                <div className={`rounded-[13px] px-6 py-6 space-y-5 ${
+                  teamAssignmentMode === "CUSTOM_MEMBERS"
+                    ? "border border-slate-700 bg-gradient-to-b from-white to-[#A9CFFB] shadow-[0_2px_2px_rgba(0,0,0,0.25)]"
+                    : "bg-[#F7F8FE] shadow-[0_2px_4px_rgba(0,0,0,0.25)]"
+                }`}>
+                  <span className="block text-[13px] font-bold text-black">Select Team Members</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="radio"
                         checked={teamAssignmentMode === "ALL_MEMBERS"}
                         onChange={() => setTeamAssignmentMode("ALL_MEMBERS")}
-                        className="h-3.5 w-3.5 text-brand-600 focus:ring-brand-500"
+                        className={RADIO}
                       />
-                      <span className="text-xs font-semibold text-slate-700">All Members</span>
+                      <span className={`text-[12.5px] ${teamAssignmentMode === "ALL_MEMBERS" ? "text-black" : "text-slate-500"}`}>All Members</span>
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="radio"
                         checked={teamAssignmentMode === "CUSTOM_MEMBERS"}
                         onChange={() => setTeamAssignmentMode("CUSTOM_MEMBERS")}
-                        className="h-3.5 w-3.5 text-brand-600 focus:ring-brand-500"
+                        className={RADIO}
                       />
-                      <span className="text-xs font-semibold text-slate-700">Custom Members</span>
+                      <span className={`text-[12.5px] ${teamAssignmentMode === "CUSTOM_MEMBERS" ? "text-black" : "text-slate-500"}`}>Custom Members</span>
                     </label>
                   </div>
 
                   {teamAssignmentMode === "CUSTOM_MEMBERS" && (
-                    <div className="space-y-3 pt-3 border-t border-slate-200 animate-fade-in">
-                      <div>
-                        <span className="block text-[10px] font-bold text-slate-500 uppercase mb-2">Select Distribution</span>
-                        <div className="flex items-center gap-6">
+                    <div className="space-y-5 animate-fade-in">
+                      <div className="pt-5 pb-5 border-y border-slate-300/70">
+                        <span className="block text-[13px] font-bold text-black mb-4">Select Distribution</span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                           <label className="flex items-center gap-2 cursor-pointer">
                             <input
                               type="radio"
                               checked={leadAssignmentMode === "ROUND_ROBIN"}
                               onChange={() => setLeadAssignmentMode("ROUND_ROBIN")}
-                              className="h-3.5 w-3.5 text-brand-600 focus:ring-brand-500"
+                              className={RADIO}
                             />
-                            <span className="text-xs font-semibold text-slate-700">Round Robin</span>
+                            <span className={`text-[12.5px] ${leadAssignmentMode === "ROUND_ROBIN" ? "text-black" : "text-slate-500"}`}>Round Robin</span>
                           </label>
                           <label className="flex items-center gap-2 cursor-pointer">
                             <input
                               type="radio"
                               checked={leadAssignmentMode === "PERCENTAGE"}
                               onChange={() => setLeadAssignmentMode("PERCENTAGE")}
-                              className="h-3.5 w-3.5 text-brand-600 focus:ring-brand-500"
+                              className={RADIO}
                             />
-                            <span className="text-xs font-semibold text-slate-700">Percentage Split</span>
+                            <span className={`text-[12.5px] ${leadAssignmentMode === "PERCENTAGE" ? "text-black" : "text-slate-500"}`}>Percentage Split</span>
                           </label>
                         </div>
                       </div>
 
-                      <input
-                        type="text"
-                        value={memberSearch}
-                        onChange={(e) => setMemberSearch(e.target.value)}
-                        placeholder="Looking for your team members?"
-                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-brand-500"
-                      />
+                      <div className="relative sm:w-[60%]">
+                        <Search className="h-4 w-4 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={memberSearch}
+                          onChange={(e) => setMemberSearch(e.target.value)}
+                          placeholder="Looking for your team members?"
+                          className={`w-full h-8 bg-white border border-black rounded-[4px] pl-8 ${showSplitLeft ? "pr-24" : "pr-3"} text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none`}
+                        />
+                        {/* Percentage Split: how much is still left to give out (or how much over). */}
+                        {showSplitLeft && (
+                          <span className={`absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-medium tabular-nums ${
+                            selectedPercentageTotal === 100 ? "text-emerald-600" : selectedPercentageTotal > 100 ? "text-red-600" : "text-amber-600"
+                          }`}>
+                            {selectedPercentageTotal === 100
+                              ? "100% done"
+                              : selectedPercentageTotal > 100
+                                ? `${selectedPercentageTotal - 100}% over`
+                                : `${100 - selectedPercentageTotal}% left`}
+                          </span>
+                        )}
+                      </div>
 
-                      <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-48 overflow-y-auto bg-white">
+                      <div className="sm:w-[60%] border border-black rounded-[4px] max-h-48 overflow-y-auto bg-white px-2 py-1 [&>div]:border-b [&>div]:border-slate-200 [&>div:last-child]:border-b-0">
                         {isDataLoading && visibleTeam.length === 0 ? (
                           <div className="p-2">
                             <CardListSkeleton count={3} />
@@ -408,29 +437,29 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
                           visibleTeam.map(member => {
                             const isChecked = selectedMemberIds.includes(member.id);
                             return (
-                              <div key={member.id} className="flex items-center justify-between p-2.5 hover:bg-slate-50">
+                              <div key={member.id} className="flex items-center justify-between px-1.5 py-2 hover:bg-slate-50">
                                 <label className="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
                                     onChange={() => toggleMember(member.id)}
-                                    className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                                    className="h-3.5 w-3.5 rounded-[3px] accent-black cursor-pointer"
                                   />
-                                  <span className="text-xs font-semibold text-slate-800 truncate">{member.name}</span>
+                                  <span className="text-[12.5px] text-black truncate">{member.name}</span>
                                 </label>
                                 {isChecked && leadAssignmentMode === "PERCENTAGE" && (
-                                  <div className="flex items-center gap-1 shrink-0">
+                                  <div className="flex items-center gap-2 shrink-0 pr-2">
                                     <input
                                       type="number"
                                       min={0}
                                       max={100}
-                                      value={memberPercentages[member.id] ?? 0}
+                                      value={memberPercentages[member.id] || ""}
                                       onChange={(e) =>
                                         setMemberPercentages(prev => ({ ...prev, [member.id]: Number(e.target.value) }))
                                       }
-                                      className="w-14 bg-slate-50 border border-slate-200 rounded px-2 py-1 text-[10px] text-right font-mono focus:outline-none"
+                                      className="w-10 bg-transparent border-0 border-b border-slate-300 px-0.5 py-0 text-[12.5px] text-black text-center tabular-nums focus:outline-none focus:ring-0 focus:border-black [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                     />
-                                    <span className="text-[10px] text-slate-400 font-bold">%</span>
+                                    <span className="text-[12.5px] text-black">%</span>
                                   </div>
                                 )}
                               </div>
@@ -439,11 +468,6 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
                         )}
                       </div>
 
-                      {leadAssignmentMode === "PERCENTAGE" && selectedMemberIds.length > 0 && (
-                        <p className={`text-[10px] font-bold ${selectedPercentageTotal === 100 ? "text-emerald-600" : "text-amber-600"}`}>
-                          Total: {selectedPercentageTotal}%
-                        </p>
-                      )}
                     </div>
                   )}
                 </div>
@@ -452,17 +476,17 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
           </div>
 
           {/* Footer */}
-          <div className="flex justify-end items-center gap-2 px-6 py-4 border-t border-slate-100 shrink-0">
+          <div className="flex justify-end items-center gap-3 px-8 pt-2 pb-7 shrink-0">
             <button
               onClick={handleClose}
-              className="ui-btn ui-btn-secondary border"
+              className="ui-btn ui-btn-secondary sm:min-w-[110px]"
             >
               Cancel
             </button>
             {activeTab === "details" && !isDataCalling ? (
               <button
                 onClick={handleSaveAndNext}
-                className="ui-btn ui-btn-primary"
+                className="ui-btn ui-btn-primary sm:min-w-[110px]"
               >
                 Save &amp; Next
               </button>
@@ -470,7 +494,7 @@ export default function AddPropertyModal({ isOpen, onClose, onSuccess, duplicate
               <button
                 onClick={handleCreateProperty}
                 disabled={isSubmitting}
-                className="ui-btn ui-btn-primary disabled:opacity-60"
+                className="ui-btn ui-btn-primary sm:min-w-[110px] disabled:opacity-60"
               >
                 {isSubmitting ? "Creating..." : "Create Property"}
               </button>

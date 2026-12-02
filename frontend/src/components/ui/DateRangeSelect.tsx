@@ -47,10 +47,10 @@ export default function DateRangeSelect<T extends string>({
 
   return (
     <span className={`inline-flex ${className ?? ""}`}>
-      <button ref={anchorRef} type="button" onClick={() => setOpen(o => !o)} className={triggerClass}>
-        <Calendar className="h-4 w-4 text-blue-600" />
+      {/* Plain bold text with an arrow inside the summary bar ("Date Range  Today ⌄"), as in the design. */}
+      <button ref={anchorRef} type="button" onClick={() => setOpen(o => !o)} className="inline-flex items-center gap-1 font-bold text-slate-900 hover:text-[#0A0444] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0444]/30">
         <span className="tabular-nums whitespace-nowrap">{label}</span>
-        <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} strokeWidth={2.5} />
       </button>
       {open && (
         <RangeCalendarPanel

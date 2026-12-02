@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { isSuperAdminUser } from "@/lib/superAdmin";
-import { Sliders, Sparkles, Plus, Check, ChevronDown, Search, X, Minus, Download, RotateCcw, Users, Trash2, AlertTriangle, Building2, ClipboardList, Upload, GripVertical, CirclePlus, CircleMinus, ArrowLeft } from "lucide-react";
+import { Sliders, Sparkles, Plus, Check, ChevronDown, ChevronRight, Search, X, Minus, Download, RotateCcw, Users, Trash2, AlertTriangle, Building2, ClipboardList, Upload, GripVertical, CirclePlus, CircleMinus, ArrowLeft } from "lucide-react";
 import { STATUS_OPTIONS, PICKABLE_STATUS_OPTIONS, frontendStatusToDbCode, withDeadLeadGate, nextStatusOptions } from "@/lib/leadStatusMapping";
 import { type LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { FROM_NOTIFICATIONS_PARAM, FROM_NOTIFICATIONS_VALUE } from "@/lib/reportDetail";
@@ -41,6 +41,7 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
+import SettingsButton from "@/components/ui/SettingsButton";
 
 // The admin leads table's togglable columns (beyond the always-shown Lead
 // Name/Email/Assigned To) — driven by the Filter panel's Settings modal.
@@ -350,6 +351,7 @@ export default function LeadDashboard() {
     source: string;
     property: string;
     note: string;
+    status?: LeadStatus;
   }) => {
     const res = addLead({
       name: data.name,
@@ -358,6 +360,7 @@ export default function LeadDashboard() {
       assignedAgent: data.agent,
       campaign: data.source,
       property: data.property || undefined,
+      initialStatus: data.status,
       leadScore: 85,
       createdAtStr: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     });
@@ -911,6 +914,8 @@ export default function LeadDashboard() {
   // entire header draggable would fight with clicking/typing into those.
   // onDragOver/onDrop stay on the <th> itself (added per-column below) so
   // dropping anywhere on that header's width still works.
+  // Pulled into the heading's left padding (-ml-4 = 16px: the 12px icon + 4px gap),
+  // so the heading text lines up with the column's values below it.
   const ColumnDragHandle = ({ columnKey }: { columnKey: AdminColumnKey }) => (
     <span
       draggable
@@ -918,7 +923,7 @@ export default function LeadDashboard() {
       onDragEnd={handleColumnDragEnd}
       onClick={(e) => e.stopPropagation()}
       title="Drag to reorder"
-      className="shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500"
+      className="-ml-4 shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500"
     >
       <GripVertical className="h-3 w-3" />
     </span>
@@ -1547,7 +1552,7 @@ export default function LeadDashboard() {
                   disabled
                   aria-disabled="true"
                   title="Export as CSV — coming soon"
-                  className="h-9 w-9 shrink-0 flex items-center justify-center bg-white border border-slate-200 rounded-xl text-[#0B1E6E] hover:bg-slate-50 shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+                  className="h-[35px] w-[35px] shrink-0 flex items-center justify-center bg-white border border-slate-200 rounded-xl text-[#0B1E6E] hover:bg-slate-50 shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
                 >
                   <Download className="h-4 w-4" />
                 </button>
@@ -1555,7 +1560,7 @@ export default function LeadDashboard() {
                   type="button"
                   onClick={() => setIsColumnsSettingsOpen(true)}
                   title="Filter"
-                  className="h-9 w-9 shrink-0 flex items-center justify-center bg-white border border-slate-200 rounded-xl text-[#0B1E6E] hover:bg-slate-50 shadow-sm transition-colors"
+                  className="h-[35px] w-[35px] shrink-0 flex items-center justify-center bg-white border border-slate-200 rounded-xl text-[#0B1E6E] hover:bg-slate-50 shadow-sm transition-colors"
                 >
                   <Sliders className="h-4 w-4" />
                 </button>
@@ -1664,7 +1669,7 @@ export default function LeadDashboard() {
                   onClick={() => setIsAddOpen(true)}
                   className="ui-btn ui-btn-primary cursor-pointer"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-[12.5px] w-[12.5px]" />
                   Upload Leads
                 </button>
               )}
@@ -1682,10 +1687,10 @@ export default function LeadDashboard() {
         {!canViewLeadsAnalytics || adminTab === "leads" ? (
           <>
             {/* Date Filter & Metrics — one unified card */}
-            <div className="bg-slate-100/70 border border-slate-200/60 rounded-2xl overflow-hidden shadow-sm">
-              <div className="flex flex-wrap justify-between items-center gap-2 px-4 py-2.5 text-[11px] border-b border-slate-200/60">
-                <div className="flex items-center gap-1.5 font-bold text-slate-700">
-                  <span className="font-normal text-slate-500">Date Range</span>
+            <div className="rounded-t-2xl">
+              <div className="flex flex-wrap justify-between items-center gap-2 px-4 py-2.5 text-[12.5px] bg-[#ECECEC] rounded-t-2xl">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                  <span className="font-normal text-slate-900">Date Range</span>
                   {/* Presets + "Custom" (opens the shared calendar). Shares
                       state with the date badge below, so both stay in sync. */}
                   <DateRangeSelect
@@ -1712,7 +1717,7 @@ export default function LeadDashboard() {
                 )}
               </div>
 
-              <div className="flex md:grid md:grid-cols-9 bg-white divide-x divide-slate-100 overflow-x-auto min-w-full">
+              <div className="flex md:grid md:grid-cols-9 gap-[3px] pb-1 overflow-x-auto min-w-full">
                 {adminStatCards.map((s) => {
                   const isActive = (isAdmin ? adminDrillMetric : adminMetric) === s.key;
                   return (
@@ -1726,17 +1731,15 @@ export default function LeadDashboard() {
                           setAdminPage(1);
                         }
                       }}
-                      className={`p-3 flex flex-col justify-between min-h-[70px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
-                        isActive ? "bg-blue-50/70" : "hover:bg-slate-50/50"
+                      className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 flex flex-col justify-between min-h-[108px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
+                        isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                       }`}
                     >
-                      <span className="flex items-center justify-between text-[11px] font-medium text-slate-500">
-                        {s.label}
-                        <ChevronDown className={`h-3 w-3 text-slate-300 shrink-0 transition-transform ${isActive ? "rotate-180 text-blue-500" : ""}`} />
-                      </span>
-                      <span className={`text-lg font-extrabold block mt-1.5 ${s.color}`}>
-                        {isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}
-                      </span>
+                      <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
+                <span className="flex items-center justify-between mt-1.5">
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}</span>
+                  <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
+                </span>
                     </button>
                   );
                 })}
@@ -1792,7 +1795,7 @@ export default function LeadDashboard() {
                   <button
                     type="button"
                     onClick={() => openAssignFlow("assign")}
-                    className="ui-btn ui-btn-secondary border"
+                    className="ui-btn ui-btn-secondary"
                   >
                     <Users className="h-4 w-4 text-blue-600" />
                     Assign ({selectedUnassignedLeads.length})
@@ -1802,7 +1805,7 @@ export default function LeadDashboard() {
                   <button
                     type="button"
                     onClick={() => openAssignFlow("reshuffle")}
-                    className="ui-btn ui-btn-secondary border"
+                    className="ui-btn ui-btn-secondary"
                   >
                     <Users className="h-4 w-4 text-blue-600" />
                     Reshuffle ({selectedAssignedLeads.length})
@@ -1812,7 +1815,7 @@ export default function LeadDashboard() {
                   <button
                     type="button"
                     onClick={openBulkDelete}
-                    className="ui-btn ui-btn-secondary border text-red-600 hover:bg-red-50"
+                    className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50"
                   >
                     <Trash2 className="h-4 w-4 text-red-600" />
                     Delete ({selectedLeads.size})
@@ -1822,7 +1825,7 @@ export default function LeadDashboard() {
                   <button
                     type="button"
                     onClick={openPropertyFlow}
-                    className="ui-btn ui-btn-secondary border"
+                    className="ui-btn ui-btn-secondary"
                   >
                     <Building2 className="h-4 w-4 text-blue-600" />
                     Change Property ({selectedLeads.size})
@@ -1837,14 +1840,7 @@ export default function LeadDashboard() {
                   }}
                   emptyLabel={DATE_RANGE_OPTIONS.find(o => o.value === adminDateRange)?.label ?? todayStr}
                 />
-                <button
-                  type="button"
-                  onClick={() => setIsColumnsSettingsOpen(true)}
-                  className="ui-btn ui-btn-secondary border"
-                >
-                  <Sliders className="h-4 w-4 text-blue-600" />
-                  Filter
-                </button>
+                <SettingsButton onClick={() => setIsColumnsSettingsOpen(true)} />
               </div>
             </div>
 
@@ -1904,7 +1900,7 @@ export default function LeadDashboard() {
                   {/* z-30: above the sticky first-column body cells (z-10), so
                       rows scrolling up pass under the header, never over it. */}
                   <thead className="sticky top-0 z-30 bg-white">
-                    <tr className="border-b border-slate-200 text-xs font-bold text-slate-800">
+                    <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-800">
                       {showBulkSelect && (
                         <th className="pl-4 pr-1 py-3 whitespace-nowrap sticky left-0 z-20 bg-white">
                           <input
@@ -2135,7 +2131,7 @@ export default function LeadDashboard() {
                         ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
+                  <tbody className="divide-y divide-slate-100 text-[12px]">
                     {serverLeadsLoading && adminFilteredLeads.length === 0 ? (
                       <TableRowsSkeleton rows={8} columns={(showBulkSelect ? 2 : 1) + adminVisibleColumnList.length} />
                     ) : adminFilteredLeads.length === 0 ? (
@@ -2165,12 +2161,12 @@ export default function LeadDashboard() {
                           <td className={`px-4 py-3 align-top overflow-hidden sticky z-10 transition-[background-color,box-shadow] ${selectedLeads.has(l.id) ? "bg-blue-50" : "bg-white group-hover:bg-slate-50"} ${showBulkSelect ? "left-[44px]" : "left-0"} ${adminScrolledX ? "shadow-[6px_0_8px_-6px_rgba(15,23,42,0.18)]" : ""}`}>
                             <button
                               onClick={() => setSelectedLead(l)}
-                              className={phoneLayout ? "block max-w-full line-clamp-2 [overflow-wrap:anywhere] text-left text-[12px] font-bold leading-snug text-slate-900" : "font-bold text-[#0B1E6E] hover:underline text-left [overflow-wrap:anywhere] block max-w-full"}
+                              className={phoneLayout ? "block max-w-full line-clamp-2 [overflow-wrap:anywhere] text-left text-[12px] font-bold leading-snug text-slate-900" : "text-[12px] font-bold text-[#0B1E6E] hover:underline text-left [overflow-wrap:anywhere] block max-w-full"}
                               title={l.name}
                             >
                               {l.name}
                             </button>
-                            <p className={phoneLayout ? "mt-0.5 truncate font-mono text-[11px] text-slate-500" : "text-[11px] text-slate-500 font-mono mt-0.5 [overflow-wrap:anywhere]"}>{isAdmin ? l.phone : maskPhone(l.phone)}</p>
+                            <p className={phoneLayout ? "mt-0.5 truncate font-mono text-[11px] text-slate-500" : "text-[10px] text-slate-500 font-mono mt-0.5 [overflow-wrap:anywhere]"}>{isAdmin ? l.phone : maskPhone(l.phone)}</p>
                             <MissedCountBadge count={l.missedTaskCount} />
                           </td>
                           {/* Same column set/order as the header above — one
@@ -2188,7 +2184,7 @@ export default function LeadDashboard() {
                             },
                             adminVisibleColumns.date && {
                               key: "date" as const,
-                              node: <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} /></td>
+                              node: <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} sizeClass="text-[12px]" /></td>
                             },
                             adminVisibleColumns.property && {
                               key: "property" as const,
@@ -2245,7 +2241,7 @@ export default function LeadDashboard() {
                             },
                             adminVisibleColumns.nextCallDate && {
                               key: "nextCallDate" as const,
-                              node: <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} /></td>
+                              node: <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} sizeClass="text-[12px]" /></td>
                             },
                             adminVisibleColumns.actions && {
                               key: "actions" as const,
@@ -2270,7 +2266,7 @@ export default function LeadDashboard() {
                             },
                             adminVisibleColumns.notes && {
                               key: "notes" as const,
-                              node: <td className="px-4 py-3 text-slate-600 align-top"><LeadNoteCell lead={l} onSaved={handleNoteSaved} compact={phoneLayout} /></td>
+                              node: <td className="px-4 py-3 text-slate-600 align-top"><LeadNoteCell lead={l} onSaved={handleNoteSaved} sizeClass="text-[12px]" compact={phoneLayout} /></td>
                             },
                             adminVisibleColumns.propertyMatch && {
                               key: "propertyMatch" as const,
@@ -2336,7 +2332,7 @@ export default function LeadDashboard() {
                   ) : (
                     <>
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs border-collapse table-fixed min-w-[1200px]">
+                        <table className="w-full text-left text-[12px] border-collapse table-fixed min-w-[1200px]">
                           <colgroup>
                             <col />
                             <col />
@@ -2348,7 +2344,7 @@ export default function LeadDashboard() {
                             <col />
                           </colgroup>
                           <thead className="sticky top-0 z-10 bg-white">
-                            <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
+                            <tr className="border-b border-slate-200 text-left text-[11px] font-bold text-slate-800">
                               <th className="px-4 py-3 whitespace-nowrap">
                                 {drilldownSearchOpen ? (
                                   <div className="flex items-center gap-1">
@@ -2427,12 +2423,12 @@ export default function LeadDashboard() {
                                 <td className="px-4 py-3 align-top overflow-hidden">
                                   <button
                                     onClick={() => setSelectedLead(l)}
-                                    className="font-bold text-[#0B1E6E] hover:underline text-left [overflow-wrap:anywhere] block max-w-full"
+                                    className="text-[12px] font-bold text-[#0B1E6E] hover:underline text-left [overflow-wrap:anywhere] block max-w-full"
                                     title={l.name}
                                   >
                                     {l.name}
                                   </button>
-                                  <p className="text-[11px] text-slate-500 font-mono mt-0.5 [overflow-wrap:anywhere]">{isAdmin ? l.phone : maskPhone(l.phone)}</p>
+                                  <p className="text-[10px] text-slate-500 font-mono mt-0.5 [overflow-wrap:anywhere]">{isAdmin ? l.phone : maskPhone(l.phone)}</p>
                                   <MissedCountBadge count={l.missedTaskCount} />
                                 </td>
                                 <td className="px-4 py-3 text-slate-600 align-top [overflow-wrap:anywhere]" title={l.email ? (isAdmin ? l.email : maskEmail(l.email)) : "—"}>{l.email ? (isAdmin ? l.email : maskEmail(l.email)) : "—"}</td>
@@ -2440,9 +2436,9 @@ export default function LeadDashboard() {
                                   {renderStatusCell(l)}
                                 </td>
                                 <td className="px-4 py-3 text-slate-700 font-medium align-top [overflow-wrap:anywhere]" title={l.assignedAgent || "Unassigned"}>{l.assignedAgent || "Unassigned"}</td>
-                                <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} /></td>
-                                <td className="px-4 py-3 text-slate-600 align-top"><LeadNoteCell lead={l} onSaved={handleNoteSaved} /></td>
-                                <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} /></td>
+                                <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} sizeClass="text-[12px]" /></td>
+                                <td className="px-4 py-3 text-slate-600 align-top"><LeadNoteCell lead={l} onSaved={handleNoteSaved} sizeClass="text-[12px]" /></td>
+                                <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} sizeClass="text-[12px]" /></td>
                                 <td className="px-4 py-3 text-slate-700 font-medium align-top [overflow-wrap:anywhere]" title={l.campaign || "—"}>
                               {l.campaign || "—"}
                             </td>
@@ -2983,6 +2979,7 @@ export default function LeadDashboard() {
           bulkAgentsList={uploadAssignableUsers(users, currentUser).map(u => ({ id: u.id, name: u.name }))}
           bulkPropertiesList={properties.map(p => ({ id: p.id, name: p.name }))}
           canUseBulkTab={isAdmin || !!currentUser?.canBulkUploadCrmLeads}
+          canSetStatus={isAdmin}
         />
 
         {/* Assign/Reshuffle Leads modal — same as Data Calling: Property must
@@ -2993,25 +2990,26 @@ export default function LeadDashboard() {
         {canBulkAssign && assignFlowMode && createPortal(
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
             <div className="fixed inset-0 bg-slate-900/40" onClick={closeAssignFlow} />
-            <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md">
-              <div className="px-6 pt-6 pb-4 border-b border-slate-100">
-                <h3 className="ui-title">
+            <div className="relative bg-white rounded-[24px] shadow-[0_4px_4px_rgba(0,0,0,0.25)] w-full max-w-[400px] px-6 pt-8 pb-7">
+              <div className="px-6 pb-3 border-b border-slate-200">
+                <h3 className="text-[20px] font-bold text-black">
                   {assignFlowMode === "reshuffle" ? "Reshuffle Leads" : "Assign Leads"}
                 </h3>
               </div>
-              <div className="px-6 py-5 space-y-5">
+              <div className="px-6 pt-6 space-y-6">
                 <p className="text-xs text-slate-500">
                   {assignFlowMode === "reshuffle"
                     ? `Reshuffling ${flowTargetLeads.length} assigned lead${flowTargetLeads.length === 1 ? "" : "s"}.`
                     : `Assigning ${flowTargetLeads.length} unassigned lead${flowTargetLeads.length === 1 ? "" : "s"}.`}
                 </p>
 
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-bold text-slate-800">Select Property</label>
+                <div className="space-y-2">
+                  <label className="block text-[12.5px] font-bold text-black">Select Property</label>
                   {reshuffleSetsProperty ? (
                     // One property — it's set on the leads.
                     <SearchableSelect
-                      variant="field"
+                      variant="boxed"
+                    className="disabled:!bg-[#E5E5E5] disabled:!opacity-100 [&_svg]:text-slate-900"
                       value={Array.from(assignPropertyIds)[0] ?? ""}
                       onChange={(id) => { setAssignPropertyIds(new Set(id ? [id] : [])); setAssignAssigneeIds([]); }}
                       options={properties.map(p => ({ value: p.id, label: p.name }))}
@@ -3020,7 +3018,8 @@ export default function LeadDashboard() {
                     />
                   ) : (
                     <SearchableMultiSelect
-                      variant="field"
+                      variant="boxed"
+                    className="disabled:!bg-[#E5E5E5] disabled:!opacity-100 [&_svg]:text-slate-900"
                       selected={Array.from(assignPropertyIds)}
                       onChange={(ids) => { setAssignPropertyIds(new Set(ids)); setAssignAssigneeIds([]); }}
                       options={properties.map(p => ({ value: p.id, label: p.name }))}
@@ -3030,12 +3029,13 @@ export default function LeadDashboard() {
                   )}
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="block text-sm font-bold text-slate-800">
+                <div className="space-y-2">
+                  <label className="block text-[12.5px] font-bold text-black">
                     {assignFlowMode === "reshuffle" ? "Select Reshuffle Assignee" : "Select Assignee"}
                   </label>
                   <SearchableMultiSelect
-                    variant="field"
+                    variant="boxed"
+                    className="disabled:!bg-[#E5E5E5] disabled:!opacity-100 [&_svg]:text-slate-900"
                     selected={assignAssigneeIds}
                     onChange={setAssignAssigneeIds}
                     options={assigneeOptions.map(u => ({ value: u.id, label: u.name }))}
@@ -3054,8 +3054,8 @@ export default function LeadDashboard() {
                 </div>
 
                 {!adminReshuffle && (
-                <div className="space-y-1.5">
-                  <label htmlFor="assign-note" className="block text-sm font-bold text-slate-800">
+                <div className="space-y-2">
+                  <label htmlFor="assign-note" className="block text-[12.5px] font-bold text-black">
                     Note <span className="text-red-600">*</span>
                   </label>
                   <textarea
@@ -3065,24 +3065,24 @@ export default function LeadDashboard() {
                     rows={3}
                     maxLength={2000}
                     placeholder={assignFlowMode === "reshuffle" ? "Why are these leads being reshuffled? e.g. Agent on leave this week" : "Anything the agent should know? e.g. Interested in 2BHK, call after 6 pm"}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 resize-y focus:outline-none focus:border-brand-500"
+                    className="w-full bg-white border border-slate-200 rounded-md shadow-md px-3 py-2 text-xs text-slate-800 resize-y focus:outline-none focus:border-[#0B1E6E]"
                   />
                   <p className="text-[11px] text-slate-400">Required. Saved as the lead&apos;s note and in its activity history.</p>
                 </div>
                 )}
               </div>
               {assignError && (
-                <div className="mx-6 mb-4 p-2.5 bg-red-50 border border-red-100 text-[11px] text-red-700 rounded-xl font-bold flex items-center gap-2">
+                <div className="mx-6 mt-5 p-2.5 bg-red-50 border border-red-100 text-[11px] text-red-700 rounded-xl font-bold flex items-center gap-2">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>{assignError}</span>
                 </div>
               )}
-              <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-3 px-6 pt-8">
                 <button
                   type="button"
                   disabled={assignSubmitting}
                   onClick={closeAssignFlow}
-                  className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                  className="ui-btn ui-btn-secondary sm:min-w-[110px] disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -3090,8 +3090,8 @@ export default function LeadDashboard() {
                   type="button"
                   disabled={!canConfirmAssign || assignSubmitting}
                   onClick={confirmBulkAssign}
-                  className={`ui-btn ui-btn-primary ${
- canConfirmAssign && !assignSubmitting ? " " : "bg-slate-300 cursor-not-allowed"
+                  className={`ui-btn ui-btn-primary sm:min-w-[110px] ${
+ canConfirmAssign && !assignSubmitting ? " " : "!bg-[#B3B3B3] cursor-not-allowed"
  }`}
                 >
                   {assignSubmitting ? "Saving..." : assignFlowMode === "reshuffle" ? "Reshuffle" : "Assign"}
@@ -3155,7 +3155,7 @@ export default function LeadDashboard() {
                   type="button"
                   disabled={bulkPropertySubmitting}
                   onClick={closePropertyFlow}
-                  className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                  className="ui-btn ui-btn-secondary disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -3225,7 +3225,7 @@ export default function LeadDashboard() {
                 <button
                   type="button"
                   onClick={closePhoneSearch}
-                  className="ui-btn ui-btn-secondary border"
+                  className="ui-btn ui-btn-secondary"
                 >
                   Cancel
                 </button>
@@ -3273,7 +3273,7 @@ export default function LeadDashboard() {
                   type="button"
                   disabled={deleteSubmitting}
                   onClick={closeDeleteDialog}
-                  className="ui-btn ui-btn-secondary border disabled:opacity-50"
+                  className="ui-btn ui-btn-secondary disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -3333,30 +3333,30 @@ export default function LeadDashboard() {
             drawer style) instead of admin's plain left-strip buttons. */}
         {isColumnsSettingsOpen && (isAdmin ? createPortal(
           <div className="fixed inset-0 z-[100]">
-            <div className="fixed inset-0" onClick={() => setIsColumnsSettingsOpen(false)} />
-            <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-              <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-                <h3 className="ui-title">Filter</h3>
+            <div className="fixed inset-0 bg-black/20" onClick={() => setIsColumnsSettingsOpen(false)} />
+            <div className="ui-drawer">
+              <div className="ui-drawer-top">
                 <button
                   onClick={() => setIsColumnsSettingsOpen(false)}
                   className="text-slate-400 hover:text-slate-700"
                 >
-                  <X className="h-4.5 w-4.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="px-5 py-5 flex-1 overflow-y-auto">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-extrabold text-slate-800">Columns</span>
+              <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+                <h3 className="ui-drawer-title mb-10">Settings</h3>
+                <div className="flex items-center justify-between mb-8">
+                  <span className="ui-drawer-label">Columns</span>
                   <button
                     type="button"
                     onClick={adminTab === "analytics" ? toggleSelectAllAnalyticsColumns : toggleSelectAllAdminColumns}
-                    className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                    className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                   >
-                    <Minus className="h-3 w-3" />
+                    <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                     Select All
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                   {adminTab === "analytics"
                     ? ANALYTICS_COLUMNS.map(c => {
                         const isOn = analyticsVisibleColumns[c.key];
@@ -3365,11 +3365,7 @@ export default function LeadDashboard() {
                             key={c.key}
                             type="button"
                             onClick={() => toggleAnalyticsColumn(c.key)}
-                            className={`text-left pl-2.5 py-2 text-xs transition-colors truncate ${
-                              isOn
-                                ? "border-l-[3px] border-[#0B1E6E] font-extrabold text-slate-900"
-                                : "border-l-[3px] border-transparent font-semibold text-slate-400 hover:text-slate-600"
-                            }`}
+                            className={`ui-drawer-chip ${isOn ? "ui-drawer-chip-on" : ""}`}
                           >
                             {c.label}
                           </button>
@@ -3382,26 +3378,14 @@ export default function LeadDashboard() {
                             key={c.key}
                             type="button"
                             onClick={() => toggleAdminColumn(c.key)}
+                            draggable
+                            onDragStart={handleColumnDragStart(c.key)}
+                            onDragEnd={handleColumnDragEnd}
                             onDragOver={handleColumnDragOver}
                             onDrop={handleColumnDrop(c.key)}
-                            className={`flex items-center gap-1 text-left pl-1 py-2 text-xs transition-colors ${
-                              draggedColumnKey === c.key ? "opacity-40" : ""
-                            } ${
-                              isOn
-                                ? "border-l-[3px] border-[#0B1E6E] font-extrabold text-slate-900"
-                                : "border-l-[3px] border-transparent font-semibold text-slate-400 hover:text-slate-600"
-                            }`}
+                            title="Click to show or hide · drag to reorder"
+                            className={`ui-drawer-chip cursor-grab active:cursor-grabbing ${draggedColumnKey === c.key ? "opacity-40" : ""} ${isOn ? "ui-drawer-chip-on" : ""}`}
                           >
-                            <span
-                              draggable
-                              onDragStart={handleColumnDragStart(c.key)}
-                              onDragEnd={handleColumnDragEnd}
-                              onClick={(e) => e.stopPropagation()}
-                              title="Drag to reorder"
-                              className="shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500"
-                            >
-                              <GripVertical className="h-3.5 w-3.5" />
-                            </span>
                             <span className="truncate">{c.label}</span>
                           </button>
                         );
@@ -3414,30 +3398,30 @@ export default function LeadDashboard() {
         ) : (
           createPortal(
             <div className="fixed inset-0 z-[100]">
-              <div className="fixed inset-0" onClick={() => setIsColumnsSettingsOpen(false)} />
-              <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-slide-in">
-                <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 shrink-0">
-                  <h3 className="ui-title">Filter</h3>
+              <div className="fixed inset-0 bg-black/20" onClick={() => setIsColumnsSettingsOpen(false)} />
+              <div className="ui-drawer">
+                <div className="ui-drawer-top">
                   <button
                     onClick={() => setIsColumnsSettingsOpen(false)}
                     className="text-slate-400 hover:text-slate-700"
                   >
-                    <X className="h-4.5 w-4.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="px-5 py-5 flex-1 overflow-y-auto">
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-extrabold text-slate-800">Columns</span>
+                <div className="px-8 pt-9 pb-6 flex-1 overflow-y-auto">
+                <h3 className="ui-drawer-title mb-10">Settings</h3>
+                <div className="flex items-center justify-between mb-8">
+                    <span className="ui-drawer-label">Columns</span>
                     <button
                       type="button"
                       onClick={toggleSelectAllAdminColumns}
-                      className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#0B1E6E]"
+                      className="flex items-center gap-1.5 text-[12.5px] text-black hover:text-[#0A0444]"
                     >
-                      <Minus className="h-3 w-3" />
+                      <span className="h-3.5 w-3.5 rounded-[3px] bg-slate-500 flex items-center justify-center"><Minus className="h-2.5 w-2.5 text-white" strokeWidth={3} /></span>
                       Select All
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-5">
                     {ADMIN_COLUMNS
                       .filter(c => c.key !== "campaign" && c.key !== "adSetName" && (c.key !== "source" || canSeeSource))
                       .sort((a, b) => adminColumnOrder.indexOf(a.key) - adminColumnOrder.indexOf(b.key))
@@ -3448,26 +3432,14 @@ export default function LeadDashboard() {
                           key={c.key}
                           type="button"
                           onClick={() => toggleAdminColumn(c.key)}
-                          onDragOver={handleColumnDragOver}
-                          onDrop={handleColumnDrop(c.key)}
-                          className={`flex items-center gap-1 text-left pl-1.5 pr-2.5 py-2.5 text-xs rounded-lg border transition-colors ${
-                            draggedColumnKey === c.key ? "opacity-40" : ""
-                          } ${
-                            isOn
-                              ? "border-slate-200 border-l-[3px] border-l-[#0B1E6E] font-extrabold text-slate-900"
-                              : "border-slate-200 font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span
-                            draggable
+                          draggable
                             onDragStart={handleColumnDragStart(c.key)}
                             onDragEnd={handleColumnDragEnd}
-                            onClick={(e) => e.stopPropagation()}
-                            title="Drag to reorder"
-                            className="shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500"
-                          >
-                            <GripVertical className="h-3.5 w-3.5" />
-                          </span>
+                            onDragOver={handleColumnDragOver}
+                            onDrop={handleColumnDrop(c.key)}
+                            title="Click to show or hide · drag to reorder"
+                            className={`ui-drawer-chip cursor-grab active:cursor-grabbing ${draggedColumnKey === c.key ? "opacity-40" : ""} ${isOn ? "ui-drawer-chip-on" : ""}`}
+                        >
                           <span className="truncate">{c.label}</span>
                         </button>
                       );
