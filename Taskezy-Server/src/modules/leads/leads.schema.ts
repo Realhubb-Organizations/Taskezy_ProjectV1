@@ -161,7 +161,10 @@ export const createLeadSchema = z.object({
   source: z.string().max(200).optional(),
   campaign: z.string().max(200).optional(),
   propertyId: z.string().uuid().optional(),
-  assignedAgentId: z.string().uuid()
+  assignedAgentId: z.string().uuid(),
+  // Admin-only starting status (Upload New Lead's Status box); omitted = NEW_LEAD.
+  // Revived is system-only, so it can't be picked here either.
+  statusCode: z.enum(LEAD_STATUS_CODES).refine(c => c !== "REVIVED", "Revived Lead can't be picked by hand").optional()
 });
 
 export const updateLeadStatusSchema = z.object({

@@ -814,15 +814,16 @@ export interface CreateLeadInput {
   campaign?: string;
   propertyId?: string;
   assignedAgentId: string;
+  statusCode?: string;
 }
 
 export async function create(input: CreateLeadInput): Promise<LeadListRow> {
   const now = new Date();
   const { rows } = await pool.query(
     `INSERT INTO leads (name, phone, email, source, campaign, property_id, assigned_agent_id, status_code, assigned_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'NEW_LEAD', $8)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $9, $8)
      RETURNING id`,
-    [input.name, input.phone, input.email ?? null, input.source ?? null, input.campaign ?? null, input.propertyId ?? null, input.assignedAgentId, now]
+    [input.name, input.phone, input.email ?? null, input.source ?? null, input.campaign ?? null, input.propertyId ?? null, input.assignedAgentId, now, input.statusCode ?? "NEW_LEAD"]
   );
   const created = await findById(rows[0].id);
   return created!;
