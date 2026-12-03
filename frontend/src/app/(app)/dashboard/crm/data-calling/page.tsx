@@ -1483,7 +1483,7 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-4 gap-[3px] pb-1 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-8 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: summaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: summaryMetrics.callsMade, color: "text-slate-900" },
@@ -1536,7 +1536,7 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-4 gap-[3px] pb-1 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-8 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: analyticsSummaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: analyticsSummaryMetrics.callsMade, color: "text-slate-900" },
