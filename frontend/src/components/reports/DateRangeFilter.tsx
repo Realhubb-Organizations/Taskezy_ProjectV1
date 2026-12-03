@@ -2,7 +2,11 @@
 
 import React from "react";
 import { CalendarRange } from "lucide-react";
-import DateRangePicker from "@/components/ui/DateRangePicker";
+import DateRangePicker, { todayIso } from "@/components/ui/DateRangePicker";
+
+/** Reports always send a range, so "All Time" is everything from 2000 up to today. */
+export const REPORTS_ALL_TIME_START = "2000-01-01";
+export const reportsAllTimeRange = () => ({ start: REPORTS_ALL_TIME_START, end: todayIso() });
 
 export interface DateRange {
   from: string;
@@ -29,6 +33,7 @@ export default function DateRangeFilter({ value, onChange }: DateRangeFilterProp
         value={{ start: value.from, end: value.to }}
         onChange={(v) => { if (v) onChange({ from: v.start, to: v.end }); }}
         clearable={false}
+        allTimeRange={reportsAllTimeRange()}
       />
     </div>
   );

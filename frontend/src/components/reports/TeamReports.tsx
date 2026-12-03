@@ -7,7 +7,7 @@ import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import MissedTaskReport from "./MissedTaskReport";
 import { useApp } from "@/context/AppContext";
-import { DateRange } from "./DateRangeFilter";
+import { DateRange, REPORTS_ALL_TIME_START, reportsAllTimeRange } from "./DateRangeFilter";
 import DateRangePicker from "@/components/ui/DateRangePicker";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import { PlatformLabel } from "@/components/icons/ContactIcons";
@@ -494,13 +494,14 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   const subSourceBand = dataCalling
     ? <SubSourceBand options={subSourceOptions} selected={subSourceFilter} onChange={setSubSourceFilter} />
     : undefined;
-  const fileTag = `${dateRange.from}_to_${dateRange.to}`;
+  const isAllTime = dateRange.from === REPORTS_ALL_TIME_START;
+  const fileTag = isAllTime ? "all_time" : `${dateRange.from}_to_${dateRange.to}`;
   // The filters a download was made with, as people read them — saved with
   // the download record (Reports → Download History).
   const nameOf = (id: string) => users.find(u => u.id === id)?.name ?? id;
   const exportFilters: ReportExportFilters = {
     View: dataCalling ? "Data Calling" : "Leads",
-    "Date Range": `${dateRange.from} to ${dateRange.to}`,
+    "Date Range": isAllTime ? "All Time" : `${dateRange.from} to ${dateRange.to}`,
     ...(campaignFilter.length > 0 && !dataCalling ? { Campaigns: campaignFilter } : {}),
     ...(propertyFilter.length > 0 ? { Property: propertyFilter } : {}),
     ...(teamFilter.length > 0 ? { Team: teamFilter.map(id => `${nameOf(id)}'s team`) } : {}),
@@ -691,6 +692,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
               value={{ start: dateRange.from, end: dateRange.to }}
               onChange={(v) => { if (v) onDateRangeChange({ from: v.start, to: v.end }); }}
               clearable={false}
+              allTimeRange={reportsAllTimeRange()}
               label="Date Range"
               triggerClassName="!text-[13px] !font-semibold"
             />
