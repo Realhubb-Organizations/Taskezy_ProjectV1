@@ -87,6 +87,12 @@ td [data-table-footer] {
   .ui-btn { @apply inline-flex items-center justify-center gap-2 h-[35px] sm:min-w-[177px] px-4 rounded-[6.5px] text-[12.5px] font-normal whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed; }
   .ui-btn-primary { @apply bg-[#0B0447] text-white hover:bg-[#080333]; }
   .ui-btn-secondary { @apply bg-white border-[0.5px] border-black text-slate-900 hover:bg-slate-50; }
+  /* Buttons inside pop-ups (every pop-up sits in a position:fixed layer):
+     110px minimum instead of the page size (177px), so two buttons always
+     fit inside a small box. */
+  @media (min-width: 640px) {
+    .fixed .ui-btn { min-width: 110px; }
+  }
   .ui-btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
 
   /* Segmented toggle (e.g. Leads | Leads Analytics): grey track, white pill
