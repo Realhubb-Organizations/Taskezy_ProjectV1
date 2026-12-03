@@ -6,19 +6,16 @@ import { useApp, Lead } from "@/context/AppContext";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { DatePicker, todayIso } from "@/components/ui/DateRangePicker";
 import { findOpenFollowup, formatFollowupWhen, findAgentScheduleConflict, agentConflictMessage, isTooCloseToExistingSchedule } from "@/lib/duplicateFollowupCheck";
-import { CALL_SUB_STATUS_OPTIONS, CallSubStatus, callSubStatusOf } from "@/lib/callSubStatus";
+import { CALL_STATUS_OPTIONS, CallSubStatus, anySubStatusOf, subStatusOptionsFor } from "@/lib/callSubStatus";
 import OutsideHoursNote from "@/components/crm/OutsideHoursNote";
 
-// Data Calling's own, independent Call Status (migration 030) — completely
-// separate from the main 14-value Lead Status. "Not Reachable" always
-// requires picking a next-call date before it commits (same callback-
-// scheduling mechanism the rest of the CRM uses via follow-ups); Connected
-// and Called commit immediately, Qualification Status is auto-derived from
-// which one was picked (see callStatusMapping.ts), never asked separately.
-// Connected + Qualified promotes the lead out of Data Calling entirely (see
-// updateCallStatus's source flip), so there's nothing further to pick here
-// — the rest of its journey happens in the main CRM pipeline.
-export const ROW_CALL_STATUS_OPTIONS: NonNullable<Lead["callStatus"]>[] = ["Connected", "Called", "Not Reachable", "Wrong Number"];
+// Data Calling's own, independent Call Status (migrations 030, 068) —
+// completely separate from the main 14-value Lead Status: Connected / Call
+// Back / RNR / Not Reachable. Connected and Not Reachable need a sub-status;
+// booking the next call is optional for every result. Connected + Qualified
+// promotes the lead out of Data Calling entirely (see updateCallStatus's
+// source flip) — the rest of its journey happens in the main CRM pipeline.
+export const ROW_CALL_STATUS_OPTIONS: NonNullable<Lead["callStatus"]>[] = [...CALL_STATUS_OPTIONS];
 
 type CallStatusValue = NonNullable<Lead["callStatus"]>;
 
@@ -35,12 +32,11 @@ export function useCallStatusUpdate() {
   const { toast, confirm } = useDialog();
 
   // Every Call Status change opens this popup instead of committing straight
-  // from the row: a note is always required, Sub-status (Qualified /
-  // Unqualified) is optional and only shown for Connected, Not Reachable
-  // also needs the next call's date, and Connected (not Unqualified) may
-  // book one — optional (scheduled via
-  // addFollowupCall, same as Follow-up/Call Back elsewhere). Picking a
-  // Sub-status from the table opens it too, with Connected preselected.
+  // from the row: a note is always required, a sub-status is required for
+  // Connected and Not Reachable, and the next call can be booked for any
+  // result (optional; not for Connected + Unqualified, which leaves the
+  // follow-up workflow) via addFollowupCall. Picking a sub-status from the
+  // table opens it too, with its call status preselected.
   const [callUpdate, setCallUpdate] = useState<{ leadId: string; leadName: string; phone?: string; assignedAgent?: string; callStatus: CallStatusValue; subStatus: CallSubStatus | null } | null>(null);
   const [callUpdateNote, setCallUpdateNote] = useState("");
   const [rnrDate, setRnrDate] = useState("");
@@ -59,7 +55,7 @@ export function useCallStatusUpdate() {
       phone: lead.phone,
       assignedAgent: lead.assignedAgent,
       callStatus,
-      subStatus: subStatus ?? (callStatus === "Connected" ? callSubStatusOf(lead) : null)
+      subStatus: subStatus ?? (lead.callStatus === callStatus ? anySubStatusOf(lead) : null)
     });
   };
 
@@ -67,12 +63,13 @@ export function useCallStatusUpdate() {
     if (!callUpdate || callUpdateSaving) return;
     const note = callUpdateNote.trim();
     if (!note) return setPendingActionError("Please write a note.");
-    // Not Reachable must book the next call; Connected may (only when a date
-    // is picked) — not Connected + Unqualified, which is out of the follow-up
-    // workflow (never a task, tasks.routes.ts).
-    const nextCallOptional = callUpdate.callStatus === "Connected" && callUpdate.subStatus !== "Unqualified";
-    const needsNextCall = callUpdate.callStatus === "Not Reachable" || (nextCallOptional && !!rnrDate);
-    if (needsNextCall && !rnrDate) return setPendingActionError("Please select the next calling date.");
+    if (subStatusOptionsFor(callUpdate.callStatus).length > 0 && !callUpdate.subStatus) {
+      return setPendingActionError(`Please pick a sub-status for ${callUpdate.callStatus}.`);
+    }
+    // The next call is optional for every result — booked only when a date
+    // is picked. Not for Connected + Unqualified, which is out of the
+    // follow-up workflow (never a task, tasks.routes.ts).
+    const needsNextCall = !(callUpdate.callStatus === "Connected" && callUpdate.subStatus === "Unqualified") && !!rnrDate;
     let scheduledAtIso: string | null = null;
     if (needsNextCall) {
       const parsed = new Date(`${rnrDate}T${rnrTime}`);
@@ -101,7 +98,7 @@ export function useCallStatusUpdate() {
       await updateCallStatus(
         callUpdate.leadId,
         callUpdate.callStatus,
-        callUpdate.callStatus === "Connected" ? callUpdate.subStatus : null,
+        subStatusOptionsFor(callUpdate.callStatus).length > 0 ? callUpdate.subStatus : null,
         note
       );
       if (needsNextCall) {
@@ -154,39 +151,29 @@ export function useCallStatusUpdate() {
           </p>
 
           <div className="mt-4 space-y-3">
-            {/* Sub-status is shown only for Connected, and is optional —
-                click the selected one again to clear it. */}
-            {callUpdate.callStatus === "Connected" && (
+            {/* Sub-status: required for Connected and Not Reachable. */}
+            {subStatusOptionsFor(callUpdate.callStatus).length > 0 && (
               <div className="space-y-1">
                 <label className="block text-[11px] font-bold text-slate-700">
-                  Sub-status <span className="font-normal text-slate-400">(optional)</span>
+                  Sub-status <span className="text-red-600">*</span>
                 </label>
-                <div className="flex gap-2">
-                  {CALL_SUB_STATUS_OPTIONS.map(o => {
-                    const selected = callUpdate.subStatus === o;
-                    return (
-                      <button
-                        key={o}
-                        type="button"
-                        onClick={() => setCallUpdate(u => (u ? { ...u, subStatus: u.subStatus === o ? null : o } : u))}
-                        className={`flex-1 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
-                          selected
-                            ? o === "Qualified" ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "bg-red-50 border-red-300 text-red-600"
-                            : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-white"
-                        }`}
-                      >
-                        {o}
-                      </button>
-                    );
-                  })}
+                <div className="grid grid-cols-2 gap-2">
+                  {subStatusOptionsFor(callUpdate.callStatus).map(o => (
+                    <SubStatusChip
+                      key={o}
+                      option={o}
+                      selected={callUpdate.subStatus === o}
+                      onPick={() => { setCallUpdate(u => (u ? { ...u, subStatus: o } : u)); setPendingActionError(null); }}
+                    />
+                  ))}
                 </div>
               </div>
             )}
 
-            {(callUpdate.callStatus === "Not Reachable" || (callUpdate.callStatus === "Connected" && callUpdate.subStatus !== "Unqualified")) && (
+            {!(callUpdate.callStatus === "Connected" && callUpdate.subStatus === "Unqualified") && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-700">Next Call Date{callUpdate.callStatus === "Connected" ? " (optional)" : ""}</label>
+                  <label className="block text-[11px] font-bold text-slate-700">Next Call Date (optional)</label>
                   <DatePicker
                     value={rnrDate}
                     minDate={todayIso()}
@@ -246,4 +233,22 @@ export function useCallStatusUpdate() {
   );
 
   return { openCallStatusChange, callStatusModal };
+}
+
+/** One sub-status choice: green Qualified, red Unqualified, navy for the Not Reachable reasons. */
+export function SubStatusChip({ option, selected, onPick }: { option: CallSubStatus; selected: boolean; onPick: () => void }) {
+  const on =
+    option === "Qualified" ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+      : option === "Unqualified" ? "bg-red-50 border-red-300 text-red-600"
+        : "bg-[#0B0447] border-[#0B0447] text-white";
+  return (
+    <button
+      type="button"
+      onClick={onPick}
+      aria-pressed={selected}
+      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${selected ? on : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-white"}`}
+    >
+      {option}
+    </button>
+  );
 }

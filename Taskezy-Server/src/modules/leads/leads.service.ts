@@ -1,3 +1,4 @@
+import { CALL_STATUSES, callSubStatusProblem } from "./callResults";
 import type { PoolClient } from "pg";
 import { QUALIFIED_STATUS_CODES } from "./qualifiedLeads";
 import { query, withTransaction } from "../../db/pool";
@@ -1052,7 +1053,7 @@ async function notifyBookingApproval(leadId: string, leadName: string, agentName
   })));
 }
 
-const VALID_CALL_STATUSES = new Set(["Connected", "Called", "Not Reachable", "Wrong Number"]);
+const VALID_CALL_STATUSES = new Set<string>(CALL_STATUSES);
 
 /**
  * Data Calling's own field (migration 030) — fully independent of
@@ -1066,29 +1067,24 @@ export async function updateCallStatus(
   caller: AccessTokenPayload,
   leadId: string,
   callStatus: string,
-  // Qualified / Unqualified (migration 033). Optional, only valid with
-  // Connected; undefined = leave the current one as is (still Connected) or none.
-  callSubStatus?: "Qualified" | "Unqualified" | null,
+  // Required for Connected (Qualified / Unqualified) and Not Reachable
+  // (Switch Off / Invalid Number / Never Responded / Out of Service);
+  // none for Call Back / RNR (callResults.ts, migration 068).
+  callSubStatus?: string | null,
   // Required by the API (updateCallStatusSchema) — saved as the lead's note.
   note?: string
 ) {
   if (!VALID_CALL_STATUSES.has(callStatus)) {
     throw ApiError.badRequest(`"${callStatus}" is not a recognized call status.`);
   }
-  if (callSubStatus && callStatus !== "Connected") {
-    throw ApiError.badRequest("Sub-status can only be set when the call status is Connected.");
-  }
+  const subProblem = callSubStatusProblem(callStatus, callSubStatus ?? null);
+  if (subProblem) throw ApiError.badRequest(subProblem);
   const scopedToAgentIds = await scopeForCaller(caller);
   const existing = await repo.findById(leadId, scopedToAgentIds);
   if (!existing) throw ApiError.notFound("Lead not found");
   await assertStatusChangeAllowed(caller, existing.assigned_agent_id, "change its call status");
 
-  const nextSubStatus =
-    callStatus !== "Connected"
-      ? null
-      : callSubStatus !== undefined
-        ? callSubStatus
-        : existing.call_status === "Connected" ? existing.call_sub_status : null;
+  const nextSubStatus = callSubStatus ?? null;
 
   const promotion =
     callStatus === "Connected" && nextSubStatus === "Qualified" && existing.source === "Bulk Upload"

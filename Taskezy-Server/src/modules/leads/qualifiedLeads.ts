@@ -40,7 +40,7 @@ export const UNQUALIFIED_LEAD_SQL = (alias: string) =>
 /**
  * Data Calling "Not Qualified": a lead that has been called (has a call
  * status) but isn't Connected + Qualified — Connected-Unqualified, Connected
- * with no sub-status yet, Called, Not Reachable (RNR) and Wrong Number. Leads
+ * with no sub-status yet, Call Back, RNR and Not Reachable. Leads
  * nobody has called yet aren't counted. Same rule as the Data Calling page
  * (frontend lib/dataCallingResults.ts isCallNotQualified).
  */

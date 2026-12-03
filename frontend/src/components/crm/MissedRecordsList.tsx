@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeCallResult } from "@/lib/callSubStatus";
 import React, { useEffect, useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { apiListMissedRecords, ApiMissedRecord, MissedRecordFilters } from "@/lib/apiClient";
@@ -20,7 +21,7 @@ const missLabel = (r: ApiMissedRecord) =>
 
 // A Data Calling lead's status is its call status.
 const missedStatusLabel = (r: ApiMissedRecord) =>
-  r.source === "Bulk Upload" ? (r.call_status || "Not called yet") : r.status_code ? dbCodeToFrontendStatus(r.status_code) : "—";
+  r.source === "Bulk Upload" ? (normalizeCallResult(r.call_status, null).callStatus || "Not called yet") : r.status_code ? dbCodeToFrontendStatus(r.status_code) : "—";
 
 export default function MissedRecordsList({ title, filters, onClose }: {
   title: string;

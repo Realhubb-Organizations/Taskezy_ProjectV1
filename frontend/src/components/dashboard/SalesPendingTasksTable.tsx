@@ -82,8 +82,8 @@ export default function SalesPendingTasksTable({
     const all = applyTaskBuckets(pendingTasks, now);
     return taskFilter ? all.filter(taskFilter) : all;
   }, [pendingTasks, now, taskFilter]);
-  // A Data Calling lead's status is its own call status (Connected / Called /
-  // Not Reachable / Wrong Number), never the Leads statuses.
+  // A Data Calling lead's status is its own call status (Connected / Call
+  // Back / RNR / Not Reachable), never the Leads statuses.
   const statusOf = (t: PendingTask) => (t.isDataCalling ? t.callStatus || NOT_CALLED_YET : t.status);
   const statusOptions = useMemo(() => Array.from(new Set(tasks.map(statusOf))), [tasks]);
 

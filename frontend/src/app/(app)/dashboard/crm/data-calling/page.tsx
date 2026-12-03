@@ -28,7 +28,7 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
 import { ExcelIcon } from "@/components/icons/ContactIcons";
 import { canTriggerLeadCall, triggerLeadCall, triggerLeadWhatsApp } from "@/lib/callTrigger";
-import { CALL_SUB_STATUS_OPTIONS, CallSubStatus, callSubStatusOf, isQualifiedCall } from "@/lib/callSubStatus";
+import { CallSubStatus, NOT_REACHABLE_SUB_STATUS_OPTIONS, anySubStatusOf, isQualifiedCall, isUnqualifiedCall, ncLabel, normalizeCallResult, subStatusOptionsFor } from "@/lib/callSubStatus";
 import { AnalyticsPerformanceRow, callResultAt, computeAnalyticsPerformanceRows, isCallNotQualified, withCallsMade as setRowCallsMade } from "@/lib/dataCallingResults";
 import { DateSortButton, sortByDate, type SortDir } from "@/components/ui/DateSortButton";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
@@ -145,7 +145,7 @@ type AnalyticsChartMetric = typeof ANALYTICS_CHART_METRICS[number];
 function analyticsLeadMatchesMetric(l: Lead, metric: AnalyticsChartMetric): boolean {
   switch (metric) {
     case "Qualified": return isQualifiedCall(l);
-    case "RNR": return l.callStatus === "Not Reachable";
+    case "RNR": return l.callStatus === "RNR";
     case "Calls Made": return false; // counted from the Call button's records (chartData)
     case "Total Leads": return true;
     case "Not Qualified": return isCallNotQualified(l);
@@ -157,12 +157,15 @@ function analyticsLeadMatchesMetric(l: Lead, metric: AnalyticsChartMetric): bool
 // reads "New Lead" on almost every lead here).
 function callResultLabel(l: Pick<Lead, "callStatus" | "callSubStatus">): string {
   if (!l.callStatus) return "—";
-  const sub = callSubStatusOf(l);
+  const sub = anySubStatusOf(l);
   return sub ? `${l.callStatus} · ${sub}` : l.callStatus;
 }
 
 /** The different Call Results in a list, in a fixed order, for the Call Result column filter. */
-const CALL_RESULT_ORDER = ["Connected · Qualified", "Connected · Unqualified", "Connected", "Called", "Not Reachable", "Wrong Number", "—"];
+const CALL_RESULT_ORDER = [
+  "Connected · Qualified", "Connected · Unqualified", "Connected", "Call Back", "RNR",
+  ...NOT_REACHABLE_SUB_STATUS_OPTIONS.map(r => `Not Reachable · ${r}`), "Not Reachable", "—"
+];
 function callResultOptionsOf(leads: Pick<Lead, "callStatus" | "callSubStatus">[]): string[] {
   const present = new Set(leads.map(callResultLabel));
   return CALL_RESULT_ORDER.filter(r => present.has(r));
@@ -170,10 +173,9 @@ function callResultOptionsOf(leads: Pick<Lead, "callStatus" | "callSubStatus">[]
 
 // A deleted Data Calling lead, for the analytics only (it isn't on the list
 // and can't be opened) — counted as it was when deleted.
-const CALL_STATUSES_KNOWN = ["Connected", "Called", "Not Reachable", "Wrong Number"] as const;
+// Old snapshots (before migration 068) are read as the new results.
 function deletedLeadForAnalytics(r: ApiDeletedDataCallingLead): Lead {
-  const callStatus = CALL_STATUSES_KNOWN.find(s => s === r.call_status);
-  const callSubStatus = callStatus === "Connected" && (r.call_sub_status === "Qualified" || r.call_sub_status === "Unqualified") ? r.call_sub_status : undefined;
+  const { callStatus, callSubStatus } = normalizeCallResult(r.call_status, r.call_sub_status);
   return {
     id: r.id,
     name: r.name ?? "—",
@@ -516,7 +518,10 @@ function DataCallingPageContent() {
     // (lib/callSubStatus.ts), not a CRM-wide status list — a
     // Connected+Unqualified lead must not also count as "qualified".
     "Qualified Leads": leads.filter(isQualifiedCall),
-    "RNR": leads.filter(l => l.callStatus === "Not Reachable"),
+    "Call Back": leads.filter(l => l.callStatus === "Call Back"),
+    "RNR": leads.filter(l => l.callStatus === "RNR"),
+    "Not Reachable": leads.filter(l => l.callStatus === "Not Reachable"),
+    "Unqualified": leads.filter(isUnqualifiedCall),
     "Not Qualified": leads.filter(isCallNotQualified)
   }), [leads]);
 
@@ -535,7 +540,10 @@ function DataCallingPageContent() {
     totalAssigned: categoryLeadsInRange["Total Leads Assigned"].length,
     callsMade: countLeadDays(summaryCalls),
     qualifiedLeads: categoryLeadsInRange["Qualified Leads"].length,
+    callBack: categoryLeadsInRange["Call Back"].length,
     rnr: categoryLeadsInRange["RNR"].length,
+    notReachable: categoryLeadsInRange["Not Reachable"].length,
+    unqualified: categoryLeadsInRange["Unqualified"].length,
     notQualified: categoryLeadsInRange["Not Qualified"].length
   }), [categoryLeadsInRange]);
 
@@ -596,7 +604,10 @@ function DataCallingPageContent() {
     totalAssigned: subSourceScopedLeads.filter(l => !!l.assignedAgent).length,
     callsMade: countLeadDays(analyticsCalls),
     qualifiedLeads: subSourceScopedResultLeads.filter(isQualifiedCall).length,
-    rnr: subSourceScopedResultLeads.filter(l => l.callStatus === "Not Reachable").length,
+    callBack: subSourceScopedResultLeads.filter(l => l.callStatus === "Call Back").length,
+    rnr: subSourceScopedResultLeads.filter(l => l.callStatus === "RNR").length,
+    notReachable: subSourceScopedResultLeads.filter(l => l.callStatus === "Not Reachable").length,
+    unqualified: subSourceScopedResultLeads.filter(isUnqualifiedCall).length,
     notQualified: subSourceScopedResultLeads.filter(isCallNotQualified).length
   }), [subSourceScopedLeads, subSourceScopedResultLeads, analyticsCalls]);
 
@@ -607,7 +618,10 @@ function DataCallingPageContent() {
     "Total Leads Assigned": subSourceScopedLeads.filter(l => !!l.assignedAgent),
     "Calls Made": calledLeads(analyticsCalls, analyticsLeads),
     "Qualified Leads": subSourceScopedResultLeads.filter(isQualifiedCall),
-    "RNR": subSourceScopedResultLeads.filter(l => l.callStatus === "Not Reachable"),
+    "Call Back": subSourceScopedResultLeads.filter(l => l.callStatus === "Call Back"),
+    "RNR": subSourceScopedResultLeads.filter(l => l.callStatus === "RNR"),
+    "Not Reachable": subSourceScopedResultLeads.filter(l => l.callStatus === "Not Reachable"),
+    "Unqualified": subSourceScopedResultLeads.filter(isUnqualifiedCall),
     "Not Qualified": subSourceScopedResultLeads.filter(isCallNotQualified)
   }), [subSourceScopedLeads, subSourceScopedResultLeads, analyticsCalls, analyticsLeads]);
 
@@ -674,7 +688,7 @@ function DataCallingPageContent() {
       case "siteVisits": return uploaded.filter(l => l.status === "Site Visit Scheduled" || l.status === "Site Visit Done");
       case "connected": return called.filter(l => l.callStatus === "Connected");
       case "qualified": return called.filter(isQualifiedCall);
-      case "rnr": return called.filter(l => l.callStatus === "Not Reachable");
+      case "rnr": return called.filter(l => l.callStatus === "RNR");
       case "unqualified": return called.filter(isCallNotQualified);
       case "calls": return calledLeads(
         analyticsCalls.filter(([leadId, agentId]) => (by === "salesperson" ? userNameById.get(agentId) : analyticsLeadById.get(leadId)?.source) === name),
@@ -823,7 +837,7 @@ function DataCallingPageContent() {
   const [subStatusFilters, setSubStatusFilters] = useState<string[]>([]);
   const SUB_STATUS_NONE = "—";
   const qualificationStatusOf = (l: Lead): string =>
-    callSubStatusOf(l) ?? SUB_STATUS_NONE;
+    anySubStatusOf(l) ?? SUB_STATUS_NONE;
   const subStatusOptions = useMemo(
     () => Array.from(new Set(leads.map(qualificationStatusOf))).sort(),
     [leads]
@@ -1469,12 +1483,15 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-5 gap-[3px] pb-1 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-4 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: summaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: summaryMetrics.callsMade, color: "text-slate-900" },
             { label: "Qualified Leads", value: summaryMetrics.qualifiedLeads, color: "text-rose-600" },
+            { label: "Call Back", value: summaryMetrics.callBack, color: "text-blue-600" },
             { label: "RNR", value: summaryMetrics.rnr, color: "text-amber-500" },
+            { label: "Not Reachable", value: summaryMetrics.notReachable, color: "text-orange-600" },
+            { label: "Unqualified", value: summaryMetrics.unqualified, color: "text-red-500" },
             { label: "Not Qualified", value: summaryMetrics.notQualified, color: "text-red-500" }
           ] as const).map(s => {
             const isActive = selectedCategory === s.label;
@@ -1519,12 +1536,15 @@ function DataCallingPageContent() {
           </div>
         </div>
 
-        <div className="flex md:grid md:grid-cols-5 gap-[3px] pb-1 overflow-x-auto min-w-full">
+        <div className="flex md:grid md:grid-cols-4 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
             { label: "Total Leads Assigned", value: analyticsSummaryMetrics.totalAssigned, color: "text-slate-900" },
             { label: "Calls Made", value: analyticsSummaryMetrics.callsMade, color: "text-slate-900" },
             { label: "Qualified Leads", value: analyticsSummaryMetrics.qualifiedLeads, color: "text-rose-600" },
+            { label: "Call Back", value: analyticsSummaryMetrics.callBack, color: "text-blue-600" },
             { label: "RNR", value: analyticsSummaryMetrics.rnr, color: "text-amber-500" },
+            { label: "Not Reachable", value: analyticsSummaryMetrics.notReachable, color: "text-orange-600" },
+            { label: "Unqualified", value: analyticsSummaryMetrics.unqualified, color: "text-red-500" },
             { label: "Not Qualified", value: analyticsSummaryMetrics.notQualified, color: "text-red-500" }
           ] as const).map(s => {
             const isActive = analyticsSelectedCategory === s.label;
@@ -2267,6 +2287,12 @@ function DataCallingPageContent() {
                           ) : (
                             <span className={phoneLayout ? "inline-block rounded-xl bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-600" : "text-slate-900"} title={STATUS_LOCKED_HINT}>{l.callStatus || "Not called yet"}</span>
                           )}
+                          {/* RNR: calls the current agent has made to this lead (NC = Not Connected). */}
+                          {ncLabel(l) && (
+                            <span className="ml-1.5 inline-block rounded-full bg-amber-50 border border-amber-200 px-1.5 text-[10.5px] font-semibold text-amber-700 align-middle" title={`${l.rnrCallCount} call${l.rnrCallCount === 1 ? "" : "s"} by the assigned agent, not connected`}>
+                              {ncLabel(l)}
+                            </span>
+                          )}
                         </td>
                         {phoneLayout && visibleColumns.actions && renderActionsCell(l)}
                         {/* Togglable, same order as the header above (columnOrder). */}
@@ -2292,26 +2318,26 @@ function DataCallingPageContent() {
                             key: "qualificationStatus" as const,
                             node: (
                               <td className="px-4 py-3.5 whitespace-nowrap">
-                                {/* Sub-status: pickable only while Call Status is Connected
-                                    (lib/callSubStatus.ts). Called / Not Reachable / Wrong
-                                    Number keep it disabled. Same edit rule as Call Status. */}
-                                {l.callStatus === "Connected" && canEditLeadStatus(l) ? (
+                                {/* Sub-status: Connected (Qualified / Unqualified) and Not Reachable
+                                    (Switch Off / Invalid Number / …) — lib/callSubStatus.ts. Call Back /
+                                    RNR have none. Same edit rule as Call Status. */}
+                                {subStatusOptionsFor(l.callStatus).length > 0 && canEditLeadStatus(l) ? (
                                   <SearchableSelect
                                     variant="inline"
-                                    value={l.callSubStatus || ""}
-                                    onChange={(v) => openCallStatusChange(l, "Connected", v as CallSubStatus)}
-                                    options={CALL_SUB_STATUS_OPTIONS}
+                                    value={anySubStatusOf(l) || ""}
+                                    onChange={(v) => openCallStatusChange(l, l.callStatus!, v as CallSubStatus)}
+                                    options={subStatusOptionsFor(l.callStatus)}
                                     placeholder="Select"
                                     searchPlaceholder="Search sub-status..."
-                                    panelWidth={160}
-                                    className={l.callSubStatus === "Qualified" ? "text-emerald-600" : l.callSubStatus === "Unqualified" ? "text-red-500" : "text-slate-400"}
+                                    panelWidth={180}
+                                    className={l.callSubStatus === "Qualified" ? "text-emerald-600" : l.callSubStatus === "Unqualified" ? "text-red-500" : anySubStatusOf(l) ? "text-slate-900" : "text-slate-400"}
                                   />
-                                ) : l.callStatus === "Connected" && l.callSubStatus ? (
-                                  <span className={l.callSubStatus === "Qualified" ? "text-emerald-600" : "text-red-500"}>{l.callSubStatus}</span>
+                                ) : anySubStatusOf(l) ? (
+                                  <span className={l.callSubStatus === "Qualified" ? "text-emerald-600" : l.callSubStatus === "Unqualified" ? "text-red-500" : "text-slate-900"}>{anySubStatusOf(l)}</span>
                                 ) : (
                                   <span
                                     className="text-slate-300 cursor-not-allowed"
-                                    title={l.callStatus === "Connected" ? STATUS_LOCKED_HINT : "Available when Call Status is Connected"}
+                                    title={subStatusOptionsFor(l.callStatus).length > 0 ? STATUS_LOCKED_HINT : "Available when Call Status is Connected or Not Reachable"}
                                   >
                                     —
                                   </span>

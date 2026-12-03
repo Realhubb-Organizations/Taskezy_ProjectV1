@@ -7,6 +7,7 @@
 // (Taskezy-Server/src/jobs/followupScheduler.ts VIOLATION_WINDOW_MS), which
 // flips a follow-up to MISSED after the same delay — this just lets the UI
 // reflect that live instead of waiting for the scheduler's next poll.
+import { normalizeCallResult } from "./callSubStatus";
 import type { Lead } from "@/context/AppContext";
 
 export const TASK_GRACE_MS = 10 * 60_000;
@@ -26,7 +27,7 @@ export interface PendingTask {
   taskType: string; // follow-up call type (Callback / Meeting / Site Visit), or the lead status that makes it a task
   assignedTo: string;
   isDataCalling: boolean; // a Data Calling lead (source "Bulk Upload") rather than a Leads one
-  callStatus?: Lead["callStatus"]; // Data Calling leads: Connected / Called / Not Reachable / Wrong Number
+  callStatus?: Lead["callStatus"]; // Data Calling leads: Connected / Call Back / RNR / Not Reachable
   callSubStatus?: Lead["callSubStatus"];
   missedCount?: number; // Admins/Managers only — see MissedCountBadge
   reachedStage?: boolean; // reached Followup / Site Visit — RNR, Dead Lead and Call Back are off
@@ -92,8 +93,7 @@ export function applyTaskBuckets(rawTasks: PendingTaskRaw[], now: Date): Pending
       taskType: r.taskType,
       assignedTo: r.assignedTo,
       isDataCalling: r.isDataCalling === true,
-      callStatus: (r.callStatus || undefined) as Lead["callStatus"],
-      callSubStatus: (r.callSubStatus || undefined) as Lead["callSubStatus"],
+      ...normalizeCallResult(r.callStatus, r.callSubStatus),
       missedCount: r.missedCount,
       reachedStage: r.reachedStage === true
     };

@@ -108,6 +108,7 @@ import { usePresenceHeartbeat } from "@/lib/usePresenceHeartbeat";
 import { Capacitor } from "@capacitor/core";
 import { Device } from "@capacitor/device";
 import { dbCodeToFrontendStatus, frontendStatusToDbCode, isRealLeadId, isRealId } from "@/lib/leadStatusMapping";
+import { normalizeCallResult, type CallStatus, type CallSubStatus } from "@/lib/callSubStatus";
 import { initNotificationSoundUnlock, playNotificationSound } from "@/lib/notificationSound";
 import { todayIso, toIsoDate } from "@/components/ui/DateRangePicker";
 import { consumePendingCallDial } from "@/lib/callTrigger";
@@ -243,12 +244,14 @@ export interface Lead {
   deletedFromDataCalling?: boolean;
   subSource?: string; // free-text batch label from bulk upload (e.g. "Kashmiri Data") — lets that batch be filtered/reassigned/reshuffled as a group. undefined for every other ingestion path.
   uploadedByName?: string; // which admin ran the bulk upload (migration 036) — undefined for every other ingestion path, and for leads uploaded before this column existed.
-  // Data Calling's own, independent field (migration 030) — Connected/
-  // Called/Not Reachable/Wrong Number, completely separate from `status`
+  // Data Calling's own, independent field (migrations 030, 068) — Connected /
+  // Call Back / RNR / Not Reachable, completely separate from `status`
   // above. undefined until the lead has been called at least once.
-  callStatus?: "Connected" | "Called" | "Not Reachable" | "Wrong Number";
-  /** Qualified / Unqualified — only set while callStatus is Connected (migration 033). */
-  callSubStatus?: "Qualified" | "Unqualified";
+  callStatus?: CallStatus;
+  /** Connected: Qualified / Unqualified; Not Reachable: Switch Off / Invalid Number / Never Responded / Out of Service (lib/callSubStatus.ts). */
+  callSubStatus?: CallSubStatus;
+  /** RNR leads: calls the current agent has made to this lead — shown as NC1, NC2… */
+  rnrCallCount?: number;
   /** When the call status was last set (migration 059) — Data Calling reports count the result on this day. */
   callStatusAt?: string;
   /** When a fresh Meta/Google enquiry last revived this lead — a revived Data Calling lead belongs on the Leads page. */
@@ -693,9 +696,9 @@ interface AppActions {
   /** Data Calling's own, independent field (migration 030) — see updateLeadStatus for the main Lead Status. */
   updateCallStatus: (
     leadId: string,
-    callStatus: "Connected" | "Called" | "Not Reachable" | "Wrong Number",
-    /** Qualified / Unqualified — optional, only with Connected; null clears it, undefined keeps the current one. */
-    callSubStatus: "Qualified" | "Unqualified" | null | undefined,
+    callStatus: CallStatus,
+    /** Required for Connected and Not Reachable; null for Call Back / RNR. */
+    callSubStatus: CallSubStatus | null | undefined,
     /** Required — saved as the lead's note with the update. */
     note: string
   ) => Promise<void>;
@@ -810,14 +813,8 @@ export function mapApiLeadToFrontendLead(row: ApiLeadRow): Lead {
     removedFromDataCalling: !!row.removed_from_data_calling_at,
     revivedAt: row.revived_at || undefined,
     uploadedByName: row.uploaded_by_name || undefined,
-    callStatus:
-      row.call_status === "Connected" || row.call_status === "Called" || row.call_status === "Not Reachable" || row.call_status === "Wrong Number"
-        ? row.call_status
-        : undefined,
-    callSubStatus:
-      row.call_status === "Connected" && (row.call_sub_status === "Qualified" || row.call_sub_status === "Unqualified")
-        ? row.call_sub_status
-        : undefined,
+    ...normalizeCallResult(row.call_status, row.call_sub_status),
+    rnrCallCount: row.rnr_call_count != null ? Number(row.rnr_call_count) || undefined : undefined,
     callStatusAt: row.call_status_at || undefined,
     campaign: row.campaign || undefined,
     metaPageName: row.meta_page_name || undefined,
@@ -2310,8 +2307,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // change the server refused. Rejects on failure.
   const updateCallStatus = async (
     leadId: string,
-    callStatus: "Connected" | "Called" | "Not Reachable" | "Wrong Number",
-    callSubStatus: "Qualified" | "Unqualified" | null | undefined,
+    callStatus: CallStatus,
+    callSubStatus: CallSubStatus | null | undefined,
     note: string
   ): Promise<void> => {
     // The server finds the lead itself — it needn't be in this page's loaded
@@ -2320,7 +2317,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updated = mapApiLeadToFrontendLead(await apiUpdateCallStatus(leadId, callStatus, callSubStatus, note));
       // Replace the server-owned fields explicitly so a cleared sub-status
       // (undefined) doesn't get skipped by the spread.
-      setAllLeads(prev => prev.map(l => (l.id === leadId ? { ...l, ...updated, callSubStatus: updated.callSubStatus, callStatusAt: updated.callStatusAt } : l)));
+      setAllLeads(prev => prev.map(l => (l.id === leadId ? { ...l, ...updated, callSubStatus: updated.callSubStatus, callStatusAt: updated.callStatusAt, rnrCallCount: updated.rnrCallCount } : l)));
       refreshOwnTasksSoon();
       return;
     }
@@ -2329,7 +2326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!lead) throw new Error("Lead not found.");
 
     // Local-only lead: same rules as the server.
-    const nextSub = callStatus !== "Connected" ? undefined : callSubStatus !== undefined ? callSubStatus ?? undefined : lead.callStatus === "Connected" ? lead.callSubStatus : undefined;
+    const nextSub = callSubStatus ?? undefined;
     const now = new Date().toISOString();
     const by = currentUser?.name || "System";
     const logs = [...lead.logs];
