@@ -525,15 +525,13 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // first 4 items become fixed tabs (mirrors a native app's tab bar);
   // anything beyond that — plus the other groups/Organization/Help/Logout —
   // lives behind the "More" tab (the same drawer used on desktop-hidden screens).
-  // CRM's right slot: Campaigns is Admin-only (checkUserAccess strips it
-  // from a Manager/Member's own items entirely), which left their bar
-  // lopsided — 3 tabs left (Properties/Leads/Data Calling, none restricted)
-  // against 2 right (Reports/Calendar). Call Log fills that slot for them
-  // instead, restoring 3-and-3; Admin keeps Campaigns there unchanged.
+  // CRM: Leads · Calling · Dashboard · Campaigns · Reports, same as the
+  // mobile app (Properties and Calendar stay in the ☰ menu). Campaigns is
+  // Admin-only, so everyone else gets Call Log in that slot.
   const mobileNavLayout: Record<string, { left: string[]; right: string[] }> = {
     CRM: {
-      left: ["Properties", "Leads", "Data Calling"],
-      right: currentUser?.role === "ADMIN" ? ["Campaigns", "Reports", "Calendar"] : ["Call Log", "Reports", "Calendar"]
+      left: ["Leads", "Data Calling"],
+      right: currentUser?.role === "ADMIN" ? ["Campaigns", "Reports"] : ["Call Log", "Reports"]
     },
     HRMS: { left: ["Teams", "Attendance"], right: ["Calendar", "Reports"] },
     FINANCE: { left: ["Sales PNL"], right: [] }
@@ -729,7 +727,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                               isActive ? NAV_ACTIVE : "text-slate-900 hover:bg-slate-50"
                             }`}
                           >
-                            <item.icon className="h-4 w-4" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
+                            <item.icon className="h-[18px] w-[18px]" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
                             {item.name}
                           </Link>
                         );
@@ -938,15 +936,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                               <Link
                                 key={item.name}
                                 href={item.href}
-                                className={`flex items-center min-h-10 sm:min-h-0 px-3 py-2 text-xs font-semibold rounded-lg ${
-                                  isActive ? "bg-[#0B1E6E] text-white shadow-sm" : "text-slate-500 hover:bg-slate-50"
+                                className={`flex items-center gap-3 min-h-10 px-3 text-[13px] font-normal rounded-[6.5px] ${
+                                  isActive ? NAV_ACTIVE : "text-slate-900 hover:bg-slate-50"
                                 }`}
                                 onClick={() => {
                                   setActiveSystem(group.key);
                                   setIsMobileMenuOpen(false);
                                 }}
                               >
-                                <item.icon className={`mr-2 h-3.5 w-3.5 ${isActive ? "text-white" : "text-slate-400"}`} />
+                                <item.icon className="h-[18px] w-[18px]" style={isActive ? undefined : { color: navIconColor(item.icon) }} />
                                 {item.name}
                               </Link>
                             );
@@ -1047,68 +1045,26 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           className={`md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_8px_rgba(0,0,0,0.04)] select-none ${keyboardOpen ? "hidden" : ""}`}
           style={{ paddingBottom: "env(safe-area-inset-bottom)", WebkitTouchCallout: "none" }}
         >
+          {/* One flat row: every tab the same size, Dashboard in the middle (same as the mobile app). */}
           <div className="flex items-end">
-            <div className="flex-1 flex items-end justify-evenly min-w-0">
-              {mobileLeftItems.map((item) => {
-                const isActive = item.activeCheck(pathname, activeTabParam);
-                return (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    aria-label={item.name}
-                    title={item.name}
-                    className={`flex-1 flex flex-col items-center justify-center gap-0.5 pt-2 pb-1.5 min-w-0 active:opacity-60 ${
-                      isActive ? "text-brand-700" : "text-slate-400"
-                    }`}
-                  >
-                    <item.icon className={`h-5 w-5 ${isActive ? "text-brand-700" : "text-slate-400"}`} />
-                    <span className={`max-w-full truncate text-[9px] min-[390px]:text-[10px] leading-tight tracking-tight ${isActive ? "font-bold" : "font-semibold"}`}>{mobileTabLabel(item.name)}</span>
-                  </Link>
-                );
-              })}
-            </div>
-            {mobileDashboardItem && (() => {
-              const isActive = mobileDashboardItem.activeCheck(pathname, activeTabParam);
+            {[...mobileLeftItems, ...(mobileDashboardItem ? [mobileDashboardItem] : []), ...mobileRightItems].map((item) => {
+              const isActive = item.activeCheck(pathname, activeTabParam);
               return (
                 <Link
-                  key={mobileDashboardItem.name}
-                  href={mobileDashboardItem.href}
-                  aria-label={mobileDashboardItem.name}
-                  title={mobileDashboardItem.name}
-                  className="flex flex-col items-center justify-end min-w-0 -mt-5"
+                  key={item.name}
+                  href={item.href}
+                  aria-label={item.name}
+                  title={item.name}
+                  className={`flex-1 flex flex-col items-center justify-center gap-0.5 pt-2 pb-1.5 min-w-0 active:opacity-60 ${
+                    isActive ? "text-[#0B0447]" : "text-slate-600"
+                  }`}
                 >
-                  <span
-                    className={`h-14 w-14 rounded-full flex items-center justify-center text-white shadow-lg ring-4 ring-white ${
-                      isActive ? "bg-[#081650]" : "bg-[#0B1E6E]"
-                    }`}
-                  >
-                    <mobileDashboardItem.icon className="h-6 w-6" />
-                  </span>
-                  <span className={`mt-0.5 pb-1.5 text-[10px] leading-tight ${isActive ? "font-bold text-brand-700" : "font-semibold text-slate-400"}`}>
-                    {mobileTabLabel(mobileDashboardItem.name)}
-                  </span>
+                  <item.icon className="h-5 w-5" style={{ color: isActive ? "#0B0447" : navIconColor(item.icon) }} />
+                  <span className={`max-w-full truncate text-[9px] min-[390px]:text-[10px] leading-tight tracking-tight ${isActive ? "font-bold" : "font-semibold"}`}>{mobileTabLabel(item.name)}</span>
+                  <span className={`mt-0.5 h-[3px] w-5 rounded-full ${isActive ? "bg-[#0B0447]" : "bg-transparent"}`} />
                 </Link>
               );
-            })()}
-            <div className="flex-1 flex items-end justify-evenly min-w-0">
-              {mobileRightItems.map((item) => {
-                const isActive = item.activeCheck(pathname, activeTabParam);
-                return (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    aria-label={item.name}
-                    title={item.name}
-                    className={`flex-1 flex flex-col items-center justify-center gap-0.5 pt-2 pb-1.5 min-w-0 active:opacity-60 ${
-                      isActive ? "text-brand-700" : "text-slate-400"
-                    }`}
-                  >
-                    <item.icon className={`h-5 w-5 ${isActive ? "text-brand-700" : "text-slate-400"}`} />
-                    <span className={`max-w-full truncate text-[9px] min-[390px]:text-[10px] leading-tight tracking-tight ${isActive ? "font-bold" : "font-semibold"}`}>{mobileTabLabel(item.name)}</span>
-                  </Link>
-                );
-              })}
-            </div>
+            })}
           </div>
         </nav>
 
