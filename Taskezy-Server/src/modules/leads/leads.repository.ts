@@ -92,13 +92,15 @@ export interface LeadListRow {
   // other ingestion path, and for leads uploaded before this column
   // existed (no audit trail to recover that retroactively).
   uploaded_by_name: string | null;
-  // Data Calling's own, independent field (migration 030) — Connected /
-  // Called / Not Reachable / Wrong Number, completely separate from
-  // status_code. null until the lead has been called at least once.
+  // Data Calling's own, independent field (migrations 030, 068) — Connected /
+  // Call Back / RNR / Not Reachable, completely separate from status_code.
+  // null until the lead has been called at least once.
   call_status: string | null;
-  // Qualified / Unqualified — only ever set while call_status is Connected
-  // (migration 033).
+  // Connected: Qualified / Unqualified; Not Reachable: Switch Off / Invalid
+  // Number / Never Responded / Out of Service (callResults.ts).
   call_sub_status: string | null;
+  /** RNR leads only: calls the current agent has made to this lead (NC count). */
+  rnr_call_count: string | null;
   /** When the call status was last set (migration 059); null = before that was recorded. */
   call_status_at: string | null;
   // Distinct business-calendar days this lead has a real phone call logged
@@ -154,7 +156,7 @@ export interface LeadFilterConditions {
   assignedOnly?: boolean;
   /** Data Calling batch labels (leads.sub_source). */
   subSource?: string[];
-  /** Data Calling call status (Connected / Called / Not Reachable / Wrong Number). */
+  /** Data Calling call status (Connected / Call Back / RNR / Not Reachable). */
   callStatus?: string[];
   /** Qualified / Unqualified — only set on Connected calls. */
   callSubStatus?: string[];
@@ -377,6 +379,9 @@ const LIST_SELECT = `
     l.source, l.sub_source, l.removed_from_data_calling_at, l.call_status, l.call_sub_status, l.call_status_at, l.campaign, l.meta_page_name, l.meta_form_id, l.meta_ad_id,
     (SELECT count(DISTINCT (ca.created_at AT TIME ZONE '${BUSINESS_TIMEZONE}')::date)
      FROM call_attempts ca WHERE ca.lead_id = l.id AND ca.channel = 'CALL') AS dead_lead_call_days,
+    -- RNR leads: calls the current agent has made to this lead (shown as NC1, NC2…).
+    CASE WHEN l.call_status = 'RNR' THEN (SELECT count(*) FROM call_attempts ca
+      WHERE ca.lead_id = l.id AND ca.channel = 'CALL' AND ca.caller_user_id = l.assigned_agent_id) END AS rnr_call_count,
     ${REACHED_FOLLOWUP_OR_SITE_VISIT_SQL("l")} AS reached_followup_or_site_visit,
     l.missed_task_count,
     l.revived_at, l.revival_count,

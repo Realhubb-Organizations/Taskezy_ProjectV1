@@ -9,7 +9,8 @@ import { useApp, LeadStatus, Lead, mapApiLeadToFrontendLead } from "@/context/Ap
 import { apiUpdateLeadStatus, apiUpdateCallStatus, apiUpdateLeadNote, apiGetLead, apiGetSiteVisitHistory, apiReportCallLeadLoadError, ApiRequestError } from "@/lib/apiClient";
 import { readCallLead } from "@/lib/callLeadCache";
 import { nextStatusOptions, frontendStatusToDbCode, NO_GOING_BACK_STATUSES } from "@/lib/leadStatusMapping";
-import { CALL_SUB_STATUS_OPTIONS, CallSubStatus, callSubStatusOf } from "@/lib/callSubStatus";
+import { CALL_STATUS_OPTIONS, CallSubStatus, anySubStatusOf, subStatusOptionsFor } from "@/lib/callSubStatus";
+import { SubStatusChip } from "@/components/crm/useCallStatusUpdate";
 import { SCHEDULER_REQUIRED_STATUSES } from "@/lib/leadScheduler";
 import { findAgentScheduleConflict, agentConflictMessage } from "@/lib/duplicateFollowupCheck";
 import OutsideHoursNote from "@/components/crm/OutsideHoursNote";
@@ -29,21 +30,20 @@ import OutsideHoursNote from "@/components/crm/OutsideHoursNote";
 //      AppContext's own dataCallingLeads split, not just the presence of a
 //      subSource label, which survives promotion) picks its own
 //      independent Call Status (migration 030) instead of the main Lead
-//      Status — Connected/Called/Not Reachable/Wrong Number, with
-//      Qualification Status derived automatically, never asked here.
+//      Status — Connected / Call Back / RNR / Not Reachable, with a
+//      required sub-status for Connected and Not Reachable (migration 068).
 //      Every other lead picks from the real 14-value Lead Status list,
 //      narrowed to what the transition matrix actually allows from its
 //      current status (leadStatusMapping.ts's nextStatusOptions). RNR /
 //      Call Back / Followup / Site Visit Scheduled (regular leads, see
-//      leadScheduler.ts's SCHEDULER_REQUIRED_STATUSES) or Not Reachable
-//      (Data Calling leads) need the next call's date and time after a
-//      call (never after a WhatsApp message).
+//      leadScheduler.ts's SCHEDULER_REQUIRED_STATUSES) need the next call's
+//      date and time after a call (never after a WhatsApp message); for
+//      Data Calling leads booking the next call is optional.
 // The status and note are saved, then the attempt is closed — only then
 // does the app unlock. Scheduling the next call happens on the backend's
 // job queue afterward, not awaited here — see finish()'s own comment.
 
 const CALL_NOT_CONNECTED_REASONS = ["No answer", "Switched off", "Busy", "Wrong number", "Other"];
-const CALL_STATUS_OPTIONS = ["Connected", "Called", "Not Reachable", "Wrong Number"] as const;
 // Same status list the status-change popup (LeadScheduleModal) gates on —
 // kept in one place (leadScheduler.ts) so this and every other status-
 // change entry point can't drift onto different lists.
@@ -173,7 +173,7 @@ export default function CallFeedbackGate() {
   // Step 2: the lead's status (regular leads) or call status (Data Calling).
   const [status, setStatus] = useState<LeadStatus>("New Lead");
   const [callStatus, setCallStatus] = useState<"" | (typeof CALL_STATUS_OPTIONS)[number]>("");
-  // Data Calling only: optional Qualified / Unqualified, shown only for Connected.
+  // Data Calling only: required sub-status for Connected / Not Reachable.
   const [callSubStatus, setCallSubStatus] = useState<CallSubStatus | null>(null);
   const [nextDate, setNextDate] = useState("");
   const [nextTime, setNextTime] = useState("");
@@ -200,7 +200,7 @@ export default function CallFeedbackGate() {
     if (lead) {
       setStatus(lead.status);
       setCallStatus(lead.callStatus ?? "");
-      setCallSubStatus(callSubStatusOf(lead));
+      setCallSubStatus(anySubStatusOf(lead));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lead?.id]);
@@ -285,25 +285,25 @@ export default function CallFeedbackGate() {
   };
 
   const statusChanged = !!lead && !isDataCallingLead && status !== lead.status;
-  const nextCallSubStatus = callStatus === "Connected" ? callSubStatus : null;
+  const callSubStatusOptions = subStatusOptionsFor(callStatus);
+  const nextCallSubStatus = callSubStatus && callSubStatusOptions.includes(callSubStatus) ? callSubStatus : null;
   const callStatusChanged = !!lead && isDataCallingLead && callStatus !== "" &&
-    (callStatus !== (lead.callStatus ?? "") || nextCallSubStatus !== callSubStatusOf(lead));
+    (callStatus !== (lead.callStatus ?? "") || nextCallSubStatus !== anySubStatusOf(lead));
   // Regular leads: asked whenever the status IS one of these (not just
   // when it's CHANGING to one) — a repeat RNR call (still no answer,
   // status kept as RNR) still needs its own next-call date/time, or the
   // agent could keep calling the same lead with no follow-up ever
-  // scheduled. Data Calling's own "Not Reachable" branch is unchanged
+  // scheduled. Data Calling leads book their next call optionally (below)
   // (narrower scope, not what was reported).
   // WhatsApp never asks for a next call: only a call is scheduled, and the
   // message doesn't make the lead Pending/Missed (tasks.routes.ts) or drop
   // a call that's already booked (keepSchedule below).
-  const nextCallApplicable = !isWhatsApp && (isDataCallingLead
-    ? callStatus === "Not Reachable" && callStatusChanged
-    : NEEDS_NEXT_CALL.includes(status));
-  // Data Calling, Connected: a next call can be booked, but it's optional —
-  // only booked when a date is picked. Not for Connected + Unqualified: those
-  // leads are out of the follow-up workflow (never a task, tasks.routes.ts).
-  const nextCallOptional = !isWhatsApp && isDataCallingLead && callStatus === "Connected" && nextCallSubStatus !== "Unqualified";
+  const nextCallApplicable = !isWhatsApp && !isDataCallingLead && NEEDS_NEXT_CALL.includes(status);
+  // Data Calling: the next call can be booked for any result, but it's
+  // optional — only booked when a date is picked. Not for Connected +
+  // Unqualified: those leads are out of the follow-up workflow (never a
+  // task, tasks.routes.ts).
+  const nextCallOptional = !isWhatsApp && isDataCallingLead && callStatus !== "" && !(callStatus === "Connected" && nextCallSubStatus === "Unqualified");
   const isSiteVisitReschedule = !isDataCallingLead && status === "Site Visit Scheduled" && hadSiteVisit;
   const somethingChanged = statusChanged || callStatusChanged;
 
@@ -317,6 +317,9 @@ export default function CallFeedbackGate() {
       if (isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now()) return setError("The next call must be in the future.");
     }
     if (isSiteVisitReschedule && scheduledAt && !rescheduleReason.trim()) return setError("Please add the reason for rescheduling the site visit.");
+    if (isDataCallingLead && callStatusChanged && callSubStatusOptions.length > 0 && !nextCallSubStatus) {
+      return setError(`Please pick a sub-status for ${callStatus}.`);
+    }
     // Data Calling: a note is always required (it's saved as the lead's note).
     if (isDataCallingLead && !note.trim()) return setError("Please add a note about the call.");
     if (!somethingChanged && !note.trim()) return setError("Status is unchanged — add a note about what happened.");
@@ -339,7 +342,7 @@ export default function CallFeedbackGate() {
       }
       // 1. The lead's status (or call status) — must succeed before the app unlocks.
       if (lead && isDataCallingLead && callStatusChanged) {
-        await apiUpdateCallStatus(lead.id, callStatus as (typeof CALL_STATUS_OPTIONS)[number], nextCallSubStatus, note.trim());
+        await apiUpdateCallStatus(lead.id, callStatus as (typeof CALL_STATUS_OPTIONS)[number], callSubStatusOptions.length > 0 ? nextCallSubStatus : null, note.trim());
       } else if (lead && statusChanged) {
         const code = frontendStatusToDbCode(status);
         if (!code) throw new Error(`"${status}" can't be set here.`);
@@ -466,33 +469,19 @@ export default function CallFeedbackGate() {
             {isDataCallingLead ? (
               <div className="space-y-1">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase">Call status</label>
-                <select value={callStatus} onChange={(e) => { setCallStatus(e.target.value as (typeof CALL_STATUS_OPTIONS)[number]); setError(""); }} className={inputClass}>
+                <select value={callStatus} onChange={(e) => { setCallStatus(e.target.value as (typeof CALL_STATUS_OPTIONS)[number]); setCallSubStatus(null); setError(""); }} className={inputClass}>
                   <option value="" disabled>Not called yet</option>
                   {CALL_STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
             ) : null}
-            {isDataCallingLead && callStatus === "Connected" && (
+            {isDataCallingLead && callSubStatusOptions.length > 0 && (
               <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-500 uppercase">Sub-status (optional)</label>
-                <div className="flex gap-2">
-                  {CALL_SUB_STATUS_OPTIONS.map(o => {
-                    const selected = callSubStatus === o;
-                    return (
-                      <button
-                        key={o}
-                        type="button"
-                        onClick={() => { setCallSubStatus(cur => (cur === o ? null : o)); setError(""); }}
-                        className={`flex-1 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                          selected
-                            ? o === "Qualified" ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "bg-red-50 border-red-300 text-red-600"
-                            : "bg-slate-50 border-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {o}
-                      </button>
-                    );
-                  })}
+                <label className="block text-[10px] font-bold text-slate-500 uppercase">Sub-status (required)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {callSubStatusOptions.map(o => (
+                    <SubStatusChip key={o} option={o} selected={callSubStatus === o} onPick={() => { setCallSubStatus(o); setError(""); }} />
+                  ))}
                 </div>
               </div>
             )}

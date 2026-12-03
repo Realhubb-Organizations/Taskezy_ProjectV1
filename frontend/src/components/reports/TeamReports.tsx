@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeCallResult } from "@/lib/callSubStatus";
 import React, { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Download, FileText, Home, Users } from "lucide-react";
 import ProjectReportTable, { type ProjectReportColumn, type ReportNameColumn } from "./ProjectReportTable";
@@ -247,8 +248,12 @@ const DATA_CALLING_COLUMNS: { label: string; render: (r: TeamDataCallingLeadRow)
   { label: "Lead Name", render: r => leadNameCell(r.lead_name, r.phone, r.missed_task_count) },
   { label: "Salesperson", render: r => r.assigned_to_name ?? "—" },
   { label: "Sub-Source", render: r => r.sub_source ?? "—" },
-  { label: "Call Status", render: r => r.call_status ?? "Not called yet" },
-  { label: "Qualification", render: r => (r.call_status === "Connected" && r.call_sub_status ? (r.call_sub_status === "Qualified" ? "Qualified" : "Not Qualified") : "-") },
+  { label: "Call Status", render: r => normalizeCallResult(r.call_status, r.call_sub_status).callStatus ?? "Not called yet" },
+  { label: "Qualification", render: r => {
+    const { callStatus, callSubStatus } = normalizeCallResult(r.call_status, r.call_sub_status);
+    if (callStatus === "Connected" && callSubStatus) return callSubStatus === "Qualified" ? "Qualified" : "Not Qualified";
+    return callStatus === "Not Reachable" && callSubStatus ? callSubStatus : "-";
+  } },
   { label: "Last Called", render: r => formatDateTime(r.last_called_at) },
   { label: "Next Call Date", render: r => formatDateTime(r.next_call_at) }
 ];
@@ -454,7 +459,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   const qualifiedDrill: LeadListFilters = dataCalling ? resultDay({ callSubStatus: ["Qualified"] }) : { status: [QUALIFIED_STATUS_FILTER] };
   const connectedDrill = resultDay({ callStatus: ["Connected"] });
   const notQualifiedDrill = resultDay({ callNotQualified: true });
-  const rnrDrill = resultDay({ callStatus: ["Not Reachable"] });
+  const rnrDrill = resultDay({ callStatus: ["RNR"] });
   // Call Made = leads an agent called with the Call button in the date range
   // (the call's day), whoever has the lead now — same as the server's count.
   const calledDrill = (agentIds: string[]): LeadListFilters => ({

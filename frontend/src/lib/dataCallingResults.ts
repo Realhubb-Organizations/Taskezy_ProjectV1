@@ -4,7 +4,7 @@ import { isQualifiedCall } from "./callSubStatus";
 /**
  * Data Calling "Not Qualified": a lead that has been called but isn't
  * Connected + Qualified — Connected-Unqualified, Connected with no sub-status
- * yet, Called, Not Reachable (RNR), Wrong Number. Leads nobody has called yet
+ * yet, Call Back, RNR, Not Reachable. Leads nobody has called yet
  * aren't counted. Same rule as the server (qualifiedLeads.ts CALL_NOT_QUALIFIED_SQL).
  */
 export const isCallNotQualified = (l: Pick<Lead, "callStatus" | "callSubStatus">): boolean => !!l.callStatus && !isQualifiedCall(l);
@@ -75,7 +75,7 @@ export function computeAnalyticsPerformanceRows<T extends RowLead>(
       connected,
       qualifiedLeads,
       unqualifiedLeads: g.called.filter(isCallNotQualified).length,
-      rnr: g.called.filter(l => l.callStatus === "Not Reachable").length,
+      rnr: g.called.filter(l => l.callStatus === "RNR").length,
       siteVisits: g.uploaded.filter(l => l.status === "Site Visit Scheduled" || l.status === "Site Visit Done").length,
       qualificationRate: qualificationRate(qualifiedLeads, 0)
     };

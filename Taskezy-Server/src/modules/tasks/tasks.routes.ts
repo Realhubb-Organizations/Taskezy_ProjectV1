@@ -109,7 +109,7 @@ export interface PendingTaskRow {
   missedCount?: number;
   /** The lead is a Data Calling lead (source "Bulk Upload") — lets the per-member task page split Leads / Data Calling. */
   isDataCalling: boolean;
-  /** Data Calling leads: their own call status (Connected / Called / Not Reachable / Wrong Number) and Qualified / Unqualified. */
+  /** Data Calling leads: their own call status (Connected / Call Back / RNR / Not Reachable) and its sub-status. */
   callStatus?: string | null;
   callSubStatus?: string | null;
   /** The lead reached Followup / Site Visit — RNR, Dead Lead and Call Back are off. */

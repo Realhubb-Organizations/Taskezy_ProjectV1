@@ -11,7 +11,7 @@ import { canChangeLeadStatus, canReassignThisLead, isLeadAssignableUser, STATUS_
 import { maskPhone, maskEmail } from "@/lib/maskPII";
 import { canTriggerLeadCall, triggerLeadCall, triggerLeadWhatsApp } from "@/lib/callTrigger";
 import { WhatsAppIcon, PlatformLabel } from "@/components/icons/ContactIcons";
-import { callSubStatusOf } from "@/lib/callSubStatus";
+import { callSubStatusOf, ncLabel } from "@/lib/callSubStatus";
 import { CALL_SCHEDULE_STATUSES, useLeadStatusScheduler } from "@/lib/leadScheduler";
 import LeadScheduleModal from "./LeadScheduleModal";
 import NextCallDropdown from "./NextCallDropdown";
@@ -574,7 +574,7 @@ export default function LeadDetailDrawer({
                 { label: "Uploaded on", value: lead.createdAtStr ? formatLogTimestamp(lead.createdAtStr) : "—" },
                 {
                   label: "Call Result",
-                  value: lead.callStatus ? `${lead.callStatus}${lead.callSubStatus ? ` · ${lead.callSubStatus}` : ""}` : "Not called"
+                  value: lead.callStatus ? `${lead.callStatus}${lead.callSubStatus ? ` · ${lead.callSubStatus}` : ""}${ncLabel(lead) ? ` · ${ncLabel(lead)}` : ""}` : "Not called"
                 },
                 { label: "Data Calling Property", value: lead.dataCallingProperty || "—" },
                 ...(lead.revivedAt ? [{ label: "Revived on", value: formatLogTimestamp(lead.revivedAt) }] : [])

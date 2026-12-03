@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { leadPhone } from "../../utils/validation";
 import { LEAD_STATUS_CODES } from "./leadStatusTransitions";
+import { ALL_CALL_SUB_STATUSES, CALL_STATUSES, callSubStatusProblem } from "./callResults";
 
 // Express's default `qs` query parser turns a single `?status=A` into a bare
 // string but repeated `?status=A&status=B` into an array — these two helpers
@@ -177,19 +178,19 @@ export const updateLeadStatusSchema = z.object({
 // Data Calling's own, independent field (see migration 030) — separate
 // endpoint from the main Lead Status above, since the two are no longer
 // the same column and have no transition rules between them.
-// callSubStatus (migration 033) is optional and only accepted with
-// Connected — Called / Not Reachable / Wrong Number never carry one. A note
+// Call results (migration 068): Connected and Not Reachable need a
+// sub-status (callResults.ts); Call Back and RNR never carry one. A note
 // is required with every call status update (saved as the lead's note in
 // the same transaction; same rules as noteText below).
 export const updateCallStatusSchema = z
   .object({
-    callStatus: z.enum(["Connected", "Called", "Not Reachable", "Wrong Number"]),
-    callSubStatus: z.enum(["Qualified", "Unqualified"]).nullable().optional(),
+    callStatus: z.enum(CALL_STATUSES),
+    callSubStatus: z.enum(ALL_CALL_SUB_STATUSES).nullable().optional(),
     note: z.string().trim().min(1, "Please write a note").max(2000, "Notes are limited to 2,000 characters")
   })
-  .refine(d => !d.callSubStatus || d.callStatus === "Connected", {
-    message: "Sub-status can only be set when the call status is Connected.",
-    path: ["callSubStatus"]
+  .superRefine((d, ctx) => {
+    const problem = callSubStatusProblem(d.callStatus, d.callSubStatus ?? null);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: ["callSubStatus"] });
   });
 
 export const editLeadSchema = z.object({

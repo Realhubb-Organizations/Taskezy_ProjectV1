@@ -300,11 +300,13 @@ export interface ApiLeadRow {
   removed_from_data_calling_at?: string | null;
   /** When a fresh Meta/Google enquiry last revived this lead (migration 054_lead_status_revived). */
   revived_at?: string | null;
-  // Data Calling's own, independent field (migration 030) — Connected/
-  // Called/Not Reachable/Wrong Number. null until the lead has been called
+  // Data Calling's own, independent field (migrations 030, 068) — Connected /
+  // Call Back / RNR / Not Reachable. null until the lead has been called
   // at least once.
   call_status: string | null;
   call_sub_status?: string | null;
+  /** RNR leads: calls the current agent has made to this lead (NC count). */
+  rnr_call_count?: string | number | null;
   /** When the call status was last set (migration 059) — the day Data Calling reports count the result on. */
   call_status_at?: string | null;
   // Distinct business-calendar days this lead has a real logged phone call —
@@ -396,7 +398,7 @@ export interface LeadListFilters {
   assignedOnly?: boolean;
   /** Data Calling batch labels. */
   subSource?: string[];
-  /** Data Calling call status (Connected / Called / Not Reachable / Wrong Number). */
+  /** Data Calling call status (Connected / Call Back / RNR / Not Reachable). */
   callStatus?: string[];
   /** Qualified / Unqualified (Connected calls). */
   callSubStatus?: string[];
@@ -783,12 +785,12 @@ export function apiUpdateLeadStatus(
 
 // Data Calling's own, independent field (migration 030) — separate
 // endpoint from status above, no transition rules between them. The note is
-// required and saved as the lead's note; callSubStatus (migration 033) is
-// optional and only allowed with Connected.
+// required and saved as the lead's note; callSubStatus is required for
+// Connected and Not Reachable, none for Call Back / RNR (migration 068).
 export function apiUpdateCallStatus(
   leadId: string,
-  callStatus: "Connected" | "Called" | "Not Reachable" | "Wrong Number",
-  callSubStatus: "Qualified" | "Unqualified" | null | undefined,
+  callStatus: "Connected" | "Call Back" | "RNR" | "Not Reachable",
+  callSubStatus: string | null | undefined,
   note: string
 ): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/call-status`, {

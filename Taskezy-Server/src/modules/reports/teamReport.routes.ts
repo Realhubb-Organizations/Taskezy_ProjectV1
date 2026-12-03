@@ -152,11 +152,11 @@ teamReportRouter.get(
     const scope = await scopeForCaller(req.user!);
     const dataCalling = q.mode === "DATA_CALLING";
     // Data Calling counts calls the way the Data Calling page does: Qualified /
-    // Not Qualified = a Connected call's sub-status, RNR = Not Reachable.
+    // Not Qualified = a Connected call's sub-status, RNR = the RNR call result.
     const qualifiedSql = dataCalling ? `(l.call_status = 'Connected' AND l.call_sub_status = 'Qualified')` : QUALIFIED_LEAD_SQL("l");
-    const rnrSql = dataCalling ? `l.call_status = 'Not Reachable'` : `l.status_code = 'RNR'`;
+    const rnrSql = dataCalling ? `l.call_status = 'RNR'` : `l.status_code = 'RNR'`;
     // Data Calling: every called lead that isn't Connected + Qualified
-    // (Connected-Unqualified, Called, Not Reachable/RNR, Wrong Number);
+    // (Connected-Unqualified, Call Back, RNR, Not Reachable);
     // leads not called yet aren't counted. Leads mode keeps its old rule.
     const notQualifiedSql = dataCalling ? CALL_NOT_QUALIFIED_SQL("l") : `(l.call_status = 'Connected' AND l.call_sub_status = 'Unqualified')`;
 
