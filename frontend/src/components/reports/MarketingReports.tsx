@@ -6,7 +6,7 @@ import ProjectReportTable, { type ProjectReportColumn } from "./ProjectReportTab
 import ReportNumberLink from "./ReportNumberLink";
 import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
 import { useApp } from "@/context/AppContext";
-import { DateRange } from "./DateRangeFilter";
+import { DateRange, reportsAllTimeRange } from "./DateRangeFilter";
 import DateRangePicker from "@/components/ui/DateRangePicker";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import { PlatformLabel } from "@/components/icons/ContactIcons";
@@ -245,6 +245,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
           value={{ start: dateRange.from, end: dateRange.to }}
           onChange={(v) => { if (v) onDateRangeChange({ from: v.start, to: v.end }); }}
           clearable={false}
+          allTimeRange={reportsAllTimeRange()}
           label="Date Range"
           triggerClassName="!text-[13px] !font-semibold"
         />

@@ -239,8 +239,9 @@ const ALL_TIME = "All Time";
 
 // The quick ranges beside every range calendar, worked out the way the CRM
 // pages filter: "This Week" is the last 7 days, "This Month" is the 1st to
-// today. All Time (no range) only where the range can be cleared.
-function quickRanges(clearable: boolean): { label: string; range: DateRangeValue | null }[] {
+// today. All Time is no range where the range can be cleared, or the
+// caller's allTimeRange where a range is always needed (Reports).
+function quickRanges(clearable: boolean, allTimeRange?: DateRangeValue): { label: string; range: DateRangeValue | null }[] {
   const today = new Date();
   const daysAgo = (n: number) => toIsoDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - n));
   const ranges: { label: string; range: DateRangeValue | null }[] = [
@@ -249,7 +250,8 @@ function quickRanges(clearable: boolean): { label: string; range: DateRangeValue
     { label: "This Week", range: { start: daysAgo(6), end: daysAgo(0) } },
     { label: "This Month", range: { start: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)), end: daysAgo(0) } }
   ];
-  return clearable ? [...ranges, { label: ALL_TIME, range: null }] : ranges;
+  if (clearable) return [...ranges, { label: ALL_TIME, range: null }];
+  return allTimeRange ? [...ranges, { label: ALL_TIME, range: allTimeRange }] : ranges;
 }
 
 const sameRange = (a: DateRangeValue | null, b: DateRangeValue | null) =>
@@ -264,7 +266,8 @@ export default function DateRangePicker({
   clearable = true,
   className,
   label,
-  triggerClassName
+  triggerClassName,
+  allTimeRange
 }: {
   value: DateRangeValue | null;
   onChange: (v: DateRangeValue | null) => void;
@@ -278,13 +281,15 @@ export default function DateRangePicker({
   label?: string;
   /** Extra classes for the trigger button itself. */
   triggerClassName?: string;
+  /** With clearable={false}: adds "All Time", applied as this range (e.g. 2000-01-01 → today). */
+  allTimeRange?: DateRangeValue;
   /** @deprecated kept for existing callers; the calendar has no heading. */
   heading?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
-  const quick = quickRanges(clearable);
+  const quick = quickRanges(clearable, allTimeRange);
   const matched = quick.find(q => sameRange(q.range, value));
   const shown = label ?? (value ? matched?.label ?? `${formatDisplayDate(value.start)} To ${formatDisplayDate(value.end)}` : emptyLabel);
 
