@@ -1,6 +1,7 @@
 // Signs release builds with the live Play Store upload key when
 // RELEASE_KEYSTORE_PROPERTIES points at a keystore.properties file
-// (storeFile/storePassword/keyAlias/keyPassword). The key and its passwords
+// (storeFile/storePassword/keyAlias/keyPassword). As in the Capacitor app,
+// storeFile is relative to that file's android/app folder. The key and its passwords
 // stay in that file outside this project; nothing secret is copied here.
 const fs = require("fs");
 const path = require("path");
@@ -19,7 +20,7 @@ module.exports = function withReleaseSigning(config) {
             def p = new Properties()
             def f = new File("${abs}")
             f.withInputStream { p.load(it) }
-            storeFile new File(f.getParentFile(), p['storeFile'])
+            storeFile new File(new File(f.getParentFile(), "app"), p['storeFile']).getCanonicalFile()
             storePassword p['storePassword']
             keyAlias p['keyAlias']
             keyPassword p['keyPassword']
