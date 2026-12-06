@@ -1,0 +1,338 @@
+// Phone version of the website's SearchableDropdown.tsx — the one dropdown
+// used for every filter and picker:
+//   SearchMultiSelect — filters; any number of values, [] = no filter (All).
+//   SearchSelect      — one value (rows per page, a single-choice filter, ...).
+// The trigger reads "Label: value ▾ ×"; tapping it opens a centred pop-up with a
+// search box, the option list (tick boxes for multi), Clear and Done.
+import React, { useMemo, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Check, ChevronDown, Filter, Search, X } from "lucide-react-native";
+import { colors } from "../theme";
+import CenterDialog from "./CenterDialog";
+
+export interface PickOption { value: string; label: string }
+export type OptionsInput = (string | PickOption)[];
+
+/**
+ * pill = compact toolbar filter; field = full-width with the label above (filter sheet / forms);
+ * header = a table column heading ("STATUS" + a solid funnel, navy while filtering) that
+ * filters that column, like the website's inline SearchableMultiSelect (HeaderFilter) in a <th>; toolbar = the website's toolbar dropdown, which
+ * reads just "Member ▾" until something is picked.
+ */
+export type SelectVariant = "pill" | "field" | "header" | "toolbar";
+
+const normalize = (options: OptionsInput): PickOption[] =>
+  options.map(o => (typeof o === "string" ? { value: o, label: o } : o));
+
+function useFiltered(opts: PickOption[], query: string) {
+  const q = query.trim().toLowerCase();
+  return q ? opts.filter(o => o.label.toLowerCase().includes(q)) : opts;
+}
+
+// ---------------------------------------------------------------- sheet shell
+
+function Sheet({ open, title, query, onQuery, searchable, onClose, children, footer }: {
+  open: boolean;
+  title: string;
+  query: string;
+  onQuery: (q: string) => void;
+  searchable: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
+  // A centred pop-up, not a bottom sheet: the last options stay clear of the phone's nav bar.
+  return (
+    <CenterDialog
+      open={open}
+      title={title}
+      onClose={onClose}
+      footer={footer}
+      header={searchable ? (
+        <View style={styles.search}>
+          <Search size={15} color={colors.textSoft} />
+          <TextInput
+            value={query}
+            onChangeText={onQuery}
+            placeholder="Search..."
+            placeholderTextColor={colors.textFaint}
+            style={styles.searchInput}
+            autoCorrect={false}
+            autoCapitalize="none"
+          />
+          {query !== "" && (
+            <Pressable onPress={() => onQuery("")} hitSlop={8} accessibilityLabel="Clear search"><X size={15} color={colors.textSoft} /></Pressable>
+          )}
+        </View>
+      ) : undefined}
+    >
+      <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+    </CenterDialog>
+  );
+}
+
+function Empty({ none }: { none: boolean }) {
+  return <Text style={styles.empty}>{none ? "No options yet" : "No matches found"}</Text>;
+}
+
+// ---------------------------------------------------------------- triggers
+
+function Trigger({ variant, label, text, placeholderShown, active, onOpen, onClear, disabled, count = 0 }: {
+  variant: SelectVariant;
+  label?: string;
+  text: string;
+  placeholderShown: boolean;
+  active: boolean;
+  onOpen: () => void;
+  onClear?: () => void;
+  disabled?: boolean;
+  /** header variant: how many values are picked. */
+  count?: number;
+}) {
+  if (variant === "header") {
+    return (
+      <Pressable onPress={onOpen} disabled={disabled} style={styles.headerTrigger} hitSlop={8} accessibilityLabel={`${label ?? ""} filter${count ? `, ${count} picked` : ""}`}>
+        <Text style={[styles.headerText, count > 0 && styles.headerTextOn]} numberOfLines={2}>{label}</Text>
+        {/* Website HeaderFilter: a filled funnel after the heading — grey, navy while filtering. */}
+        <Filter size={13} color={count > 0 ? colors.navy : "#64748B"} fill={count > 0 ? colors.navy : "#64748B"} />
+      </Pressable>
+    );
+  }
+  if (variant === "toolbar") {
+    return (
+      <Pressable onPress={onOpen} disabled={disabled} style={[styles.toolbar, active && styles.boxActive, disabled && styles.disabled]} hitSlop={4}>
+        <Text style={[styles.pillText, active && styles.pillValueOn]} numberOfLines={1}>{text}</Text>
+        {active && onClear ? (
+          <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={14} color={colors.textSoft} /></Pressable>
+        ) : (
+          <ChevronDown size={14} color={colors.textSoft} />
+        )}
+      </Pressable>
+    );
+  }
+  if (variant === "field") {
+    return (
+      <View style={styles.fieldWrap}>
+        {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
+        <Pressable onPress={onOpen} disabled={disabled} style={[styles.fieldBox, active && styles.boxActive, disabled && styles.disabled]}>
+          <Text style={[styles.fieldValue, placeholderShown && styles.placeholder]} numberOfLines={1}>{text}</Text>
+          {active && onClear ? (
+            <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={16} color={colors.textSoft} /></Pressable>
+          ) : (
+            <ChevronDown size={16} color={colors.textSoft} />
+          )}
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <Pressable onPress={onOpen} disabled={disabled} style={[styles.pill, active && styles.boxActive, disabled && styles.disabled]} hitSlop={4}>
+      <Text style={styles.pillText} numberOfLines={1}>
+        {!!label && <Text style={styles.pillLabel}>{label}: </Text>}
+        <Text style={active ? styles.pillValueOn : undefined}>{text}</Text>
+      </Text>
+      {active && onClear ? (
+        <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={14} color={colors.textSoft} /></Pressable>
+      ) : (
+        <ChevronDown size={14} color={colors.textSoft} />
+      )}
+    </Pressable>
+  );
+}
+
+// ---------------------------------------------------------------- multi
+
+export function SearchMultiSelect({
+  label,
+  options,
+  selected,
+  onChange,
+  placeholder = "All",
+  variant = "pill",
+  disabled
+}: {
+  label: string;
+  options: OptionsInput;
+  selected: string[];
+  onChange: (next: string[]) => void;
+  /** Trigger text when nothing is picked (= no filter). */
+  placeholder?: string;
+  variant?: SelectVariant;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const opts = useMemo(() => normalize(options), [options]);
+  const shown = useFiltered(opts, query);
+  const labelOf = (v: string) => opts.find(o => o.value === v)?.label ?? v;
+  const allOn = opts.length > 0 && opts.every(o => selected.includes(o.value));
+  const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v]);
+
+  const text = selected.length === 0 ? placeholder
+    : selected.length === 1 ? labelOf(selected[0])
+    : `${labelOf(selected[0])} +${selected.length - 1}`;
+
+  return (
+    <>
+      <Trigger
+        variant={variant}
+        label={label}
+        text={text}
+        placeholderShown={selected.length === 0}
+        active={selected.length > 0}
+        onOpen={() => { setQuery(""); setOpen(true); }}
+        onClear={() => onChange([])}
+        disabled={disabled}
+        count={selected.length}
+      />
+      <Sheet
+        open={open}
+        title={label}
+        query={query}
+        onQuery={setQuery}
+        searchable
+        onClose={() => setOpen(false)}
+        footer={
+          <View style={styles.footer}>
+            <Pressable onPress={() => onChange([])} disabled={selected.length === 0} style={[styles.btnGhost, selected.length === 0 && styles.disabled]}>
+              <Text style={styles.btnGhostText}>Clear</Text>
+            </Pressable>
+            <Pressable onPress={() => setOpen(false)} style={styles.btnPrimary}>
+              <Text style={styles.btnPrimaryText}>Done</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {opts.length > 0 && query.trim() === "" && (
+          <Pressable onPress={() => onChange(allOn ? [] : opts.map(o => o.value))} style={[styles.option, styles.selectAll]}>
+            <View style={[styles.box, allOn && styles.boxOn]}>{allOn && <Check size={12} color={colors.white} strokeWidth={3} />}</View>
+            <Text style={styles.selectAllText}>Select All</Text>
+          </Pressable>
+        )}
+        {shown.length === 0 ? <Empty none={opts.length === 0} /> : shown.map(o => {
+          const on = selected.includes(o.value);
+          return (
+            <Pressable key={o.value} onPress={() => toggle(o.value)} style={styles.option}>
+              <View style={[styles.box, on && styles.boxOn]}>{on && <Check size={12} color={colors.white} strokeWidth={3} />}</View>
+              <Text style={styles.optionText} numberOfLines={2}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </Sheet>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- single
+
+export function SearchSelect({
+  label,
+  options,
+  value,
+  onChange,
+  placeholder = "Select...",
+  variant = "pill",
+  clearable = true,
+  searchable = true,
+  disabled
+}: {
+  label: string;
+  options: OptionsInput;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  variant?: SelectVariant;
+  /** Shows × on the trigger and a Clear button that sets the value back to "". */
+  clearable?: boolean;
+  /** Short fixed lists (rows per page) don't need the search box. */
+  searchable?: boolean;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const opts = useMemo(() => normalize(options), [options]);
+  const shown = useFiltered(opts, query);
+  const current = opts.find(o => o.value === value);
+  const hasValue = value !== "";
+  const pick = (v: string) => { onChange(v); setOpen(false); };
+
+  return (
+    <>
+      <Trigger
+        variant={variant}
+        label={label}
+        text={current ? current.label : hasValue ? value : placeholder}
+        placeholderShown={!hasValue}
+        active={clearable && hasValue}
+        onOpen={() => { setQuery(""); setOpen(true); }}
+        onClear={clearable ? () => onChange("") : undefined}
+        disabled={disabled}
+        count={hasValue ? 1 : 0}
+      />
+      <Sheet
+        open={open}
+        title={label}
+        query={query}
+        onQuery={setQuery}
+        searchable={searchable}
+        onClose={() => setOpen(false)}
+        footer={clearable && hasValue ? (
+          <View style={styles.footer}>
+            <Pressable onPress={() => pick("")} style={styles.btnGhost}><Text style={styles.btnGhostText}>Clear</Text></Pressable>
+            <Pressable onPress={() => setOpen(false)} style={styles.btnPrimary}><Text style={styles.btnPrimaryText}>Done</Text></Pressable>
+          </View>
+        ) : null}
+      >
+        {shown.length === 0 ? <Empty none={opts.length === 0} /> : shown.map(o => {
+          const on = o.value === value;
+          return (
+            <Pressable key={o.value} onPress={() => pick(o.value)} style={[styles.option, on && styles.optionOnRow]}>
+              <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>
+              {on && <Check size={16} color={colors.navy} strokeWidth={2.6} />}
+            </Pressable>
+          );
+        })}
+      </Sheet>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  // table column heading trigger
+  headerTrigger: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  headerText: { fontSize: 11.5, fontWeight: "600", color: "#64748B", letterSpacing: 0.6, textTransform: "uppercase", flexShrink: 1 },
+  headerTextOn: { color: colors.navy },
+  // website toolbar dropdown
+  toolbar: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, height: 35, maxWidth: 200, backgroundColor: colors.white },
+  // pill trigger (toolbar)
+  pill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 7, paddingHorizontal: 10, height: 34, maxWidth: 220, backgroundColor: colors.white },
+  pillText: { fontSize: 12.5, color: colors.text, flexShrink: 1 },
+  pillLabel: { color: colors.textSoft },
+  pillValueOn: { color: colors.navy, fontWeight: "600" },
+  boxActive: { borderColor: colors.navy },
+  disabled: { opacity: 0.45 },
+  // field trigger (stacked)
+  fieldWrap: { gap: 6 },
+  fieldLabel: { fontSize: 12.5, fontWeight: "600", color: colors.textMid },
+  fieldBox: { height: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 9, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.white },
+  fieldValue: { flex: 1, fontSize: 14, color: colors.text },
+  placeholder: { color: colors.textSoft },
+  // pop-up
+  search: { marginHorizontal: 16, marginTop: 12, marginBottom: 6, height: 42, borderRadius: 8, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10 },
+  searchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 },
+  list: { flexGrow: 0, paddingHorizontal: 6, paddingVertical: 4 },
+  empty: { padding: 14, color: colors.textFaint, fontSize: 13, fontStyle: "italic" },
+  option: { minHeight: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 12 },
+  optionOnRow: { backgroundColor: colors.tint, borderRadius: 6 },
+  selectAll: { borderBottomWidth: 1, borderBottomColor: colors.border },
+  selectAllText: { fontSize: 13.5, color: colors.textMid, fontWeight: "600" },
+  box: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: "#94A3B8", alignItems: "center", justifyContent: "center" },
+  boxOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+  optionText: { flex: 1, fontSize: 14, color: colors.text },
+  optionOn: { color: colors.navy, fontWeight: "600" },
+  footer: { flexDirection: "row", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderTopColor: colors.border },
+  btnGhost: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
+  btnGhostText: { fontSize: 14, fontWeight: "600", color: colors.textMid },
+  btnPrimary: { flex: 1, height: 44, borderRadius: 8, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  btnPrimaryText: { fontSize: 14, fontWeight: "600", color: colors.white }
+});
