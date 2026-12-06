@@ -9,7 +9,7 @@
 // website), Settings (columns), date, Member, Property, Campaigns (Admin).
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { CircleMinus, CirclePlus, Download, SlidersHorizontal } from "lucide-react-native";
+import { CircleMinus, CirclePlus, Download } from "lucide-react-native";
 import {
   AgentAnalyticsStats, AnalyticsFilters, apiGetDistinctCampaigns, apiGetLeadAnalyticsPropertyStats, collectPages,
   apiGetLeadAnalyticsStats, apiGetLeadStats, apiGetRnrCallAverages, apiListLeadsPage, LeadListFilters, PropertyAnalyticsStats,
@@ -20,7 +20,7 @@ import { fullName, useDirectory } from "../directory";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
-import WebTable, { CellText, ColumnSettingsSheet, HeaderSearch, IconToolButton, WebColumn } from "../components/WebTable";
+import WebTable, { CellText, ColumnSettingsSheet, HeaderSearch, IconToolButton, SettingsButton, WebColumn } from "../components/WebTable";
 import LoadError from "../components/LoadError";
 import { colors } from "../theme";
 
@@ -308,13 +308,13 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
     <View style={styles.toolbar}>
       {/* CSV export is switched off on the website for now (shown, not clickable). */}
       <IconToolButton icon={<Download size={16} color={colors.navy} />} disabled label="Export as CSV — coming soon" />
-      <IconToolButton icon={<SlidersHorizontal size={16} color={colors.navy} />} onPress={() => setSettingsOpen(true)} label="Filter" />
+      <SettingsButton onPress={() => setSettingsOpen(true)} />
       <DateRangeBar variant="button" range={range} customRange={customRange} onPresetChange={v => { setRange(v); setCustomRange(null); }} onCustomApply={r => { setCustomRange(r); setRange("custom"); }} />
       <SearchMultiSelect variant="toolbar" label="Member" placeholder="Member" options={memberPool.map(fullName).sort()} selected={members} onChange={setMembers} />
       <SearchMultiSelect variant="toolbar" label="Property" placeholder="Property" options={properties.map(p => p.name)}
         selected={propIds.map(id => properties.find(p => p.id === id)?.name ?? "")}
         onChange={names => setPropIds(names.map(n => properties.find(p => p.name === n)?.id).filter((x): x is string => !!x))} />
-      {admin && <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} />}
+      {admin && <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} logos />}
     </View>
   );
   const noLeads = <Empty />;

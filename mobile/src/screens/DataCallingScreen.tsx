@@ -15,7 +15,7 @@
 import LoadError from "../components/LoadError";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
-import { Building2, ChevronDown, FileSpreadsheet, Trash2, UserRoundCog, X } from "lucide-react-native";
+import { Building2, ChevronDown, Trash2, UserRoundCog, X } from "lucide-react-native";
 import { apiListAllProperties, ApiPropertyRow } from "../api";
 import { apiDeleteDataCallingLead, apiGetDataCallingCallDays, apiListDataCallingLeads } from "../apiDataCalling";
 import {
@@ -36,11 +36,13 @@ import UpdateCallStatusSheet from "../components/UpdateCallStatusSheet";
 import LeadNoteSheet from "../components/LeadNoteSheet";
 import { PropertySheet, ReassignSheet } from "../components/LeadActionSheets";
 import { useDcBulk } from "../components/DcBulkActions";
+import { UnassignedButton } from "../components/BulkActionBar";
 import { UploadLeadsButton } from "../components/BulkUploadSheet";
 import WebTable, {
   CellText, ColumnSettingsSheet, CopyIcon, DateTimeCell, HeaderSearch, NextCallCell, NoteCell, SettingsButton, SortHeader, StatusPill, WebColumn
 } from "../components/WebTable";
 import RowActionsMenu from "../components/RowActionsMenu";
+import PlatformLabel from "../components/PlatformLabel";
 import { colors } from "../theme";
 
 const WHATSAPP = require("../../assets/icons/whatsapp.png");
@@ -184,6 +186,9 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   const [propertyFilters, setPropertyFilters] = useState<string[]>([]);
   const [sourceFilters, setSourceFilters] = useState<string[]>([]);
   const [sortDir, setSortDir] = useState<"asc" | "desc" | undefined>(undefined);
+  // Admin toolbar "Unassigned" quick filter: status UNASSIGNED or no agent (same rule as DcBulkActions).
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const isUnassigned = (l: DcLead) => l.isUnassignedInSystem || !l.assignedAgent || l.assignedAgent === "Not Assigned";
   // The toolbar's own date filter (website appliedCustomRange, "All Time" when empty) — the list only
   // here, and the same date the Analytics tab uses, so switching tabs keeps it.
   const [{ range: listRange, custom: listCustom }, setListShared] = useDcSharedRange();
@@ -223,6 +228,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       (!q || l.name.toLowerCase().includes(q)) &&
       (statusFilters.length === 0 || statusFilters.includes(l.callStatus || NONE)) &&
       (assignedFilters.length === 0 || assignedFilters.includes(l.assignedAgent ?? "")) &&
+      (!unassignedOnly || isUnassigned(l)) &&
       (sourceFilters.length === 0 || sourceFilters.includes(sourceOf(l))) &&
       (propertyFilters.length === 0 || propertyFilters.includes(propertyOf(l))) &&
       (subStatusFilters.length === 0 || subStatusFilters.includes(qualificationStatusOf(l))) &&
@@ -237,10 +243,10 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       return sortDir === "asc" ? ta - tb : tb - ta;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leads, deferredSearch, statusFilters, assignedFilters, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
+  }, [leads, deferredSearch, statusFilters, assignedFilters, unassignedOnly, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
 
   // Website TablePagination; the app starts at 5 rows (user's choice). Filters/search go back to page 1.
-  const pg = usePagination(filtered, DEFAULT_PAGE_SIZE, [searchText, statusFilters, assignedFilters, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
+  const pg = usePagination(filtered, DEFAULT_PAGE_SIZE, [searchText, statusFilters, assignedFilters, unassignedOnly, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
   const listRef = useRef<FlatList<DcLead>>(null);
   const headerH = useRef(0);
   const toRows = () => listRef.current?.scrollToOffset({ offset: headerH.current, animated: false });
@@ -262,6 +268,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
     ...(isMember ? (["dataCallSource"] as ColKey[]) : [])
   ];
   const [visible, setVisible] = useState<Record<ColKey, boolean>>(
+    // Default ON (user's choice): Property and Actions.
     () => Object.fromEntries(COLUMNS.map(c => [c.key, c.key === "property" || c.key === "actions"])) as Record<ColKey, boolean>
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -395,7 +402,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       case "nextCallDate": return <NextCallCell next={nextCallFor(l.taskDueAt)} />;
       case "property": return <CellText>{l.property || "—"}</CellText>;
       // Managers see only that it's an uploaded-data lead, not the batch name.
-      case "dataCallSource": return admin ? <CellText>{l.subSource || l.source || "—"}</CellText> : <FileSpreadsheet size={16} color="#15803D" />;
+      case "dataCallSource": return admin ? <CellText>{l.subSource || l.source || "—"}</CellText> : <PlatformLabel text="Data" iconOnly size={16} />; // website <ExcelIcon />
       case "uploadedBy": return <CellText>{l.uploadedByName || "—"}</CellText>;
       case "usageCount": return <CellText>{l.row?.logs?.length ?? 0}</CellText>;
       case "qualifiedLeads": case "unqualifiedLeads": case "cpl": case "qualifiedPercent": return <CellText faint>—</CellText>;
@@ -482,6 +489,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       {/* Website toolbar: the list's own date filter + Settings (columns), right-aligned. */}
       <View style={styles.toolbar}>
         {bulk.selectButton}
+        {admin && <UnassignedButton on={unassignedOnly} onPress={() => setUnassignedOnly(v => !v)} />}
         <DateRangeBar
           variant="button"
           range={listRange}
@@ -492,8 +500,14 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
         <SettingsButton onPress={() => setSettingsOpen(true)} />
       </View>
 
-      {(applied.length > 0 || !!sortDir) && (
+      {(applied.length > 0 || !!sortDir || unassignedOnly) && (
         <View style={styles.appliedChips}>
+          {unassignedOnly && (
+            <Pressable onPress={() => setUnassignedOnly(false)} style={styles.appliedChip}>
+              <Text style={styles.appliedText}>Assigned To: Unassigned</Text>
+              <X size={12} color={colors.navy} />
+            </Pressable>
+          )}
           {applied.map(([label, v, set]) => (
             <Pressable key={label} onPress={() => set([])} style={styles.appliedChip}>
               <Text style={styles.appliedText} numberOfLines={1}>{label}: {v.length === 1 ? v[0] : `${v.length} selected`}</Text>

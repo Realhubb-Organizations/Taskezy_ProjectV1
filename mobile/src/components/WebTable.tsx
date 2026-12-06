@@ -293,7 +293,8 @@ export function ColumnSettingsSheet({ open, onClose, columns, visible, onToggle,
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={styles.drawerWrap}>
         <Pressable style={styles.drawerShade} onPress={onClose} />
-        <View style={[styles.drawer, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]}>
+        {/* Starts under the app's top bar and stops above the phone's nav bar, like the website's side panel. */}
+        <View style={[styles.drawer, { marginTop: insets.top + 56, marginBottom: insets.bottom + 8, paddingTop: 12, paddingBottom: 16 }]}>
           {/* Website drawer: close button on its own bar, then a big "Settings" title. */}
           <View style={styles.drawerBar}>
             <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={24} color={colors.textSoft} /></Pressable>
@@ -430,11 +431,11 @@ const styles = StyleSheet.create({
   toolPressed: { backgroundColor: PRESSED },
   faded: { opacity: 0.4 },
   // Settings drawer (website ui-drawer)
-  drawerWrap: { flex: 1, flexDirection: "row" },
-  drawerShade: { flex: 1, backgroundColor: "rgba(0,0,0,0.2)" },
-  drawer: { width: "84%", maxWidth: 380, backgroundColor: colors.white, paddingHorizontal: 20 },
+  drawerWrap: { flex: 1, flexDirection: "row", justifyContent: "flex-end" },
+  drawerShade: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.2)" },
+  drawer: { width: "84%", maxWidth: 380, backgroundColor: colors.white, paddingHorizontal: 20, borderTopLeftRadius: 16, borderBottomLeftRadius: 16, borderWidth: 1, borderRightWidth: 0, borderColor: "#475569", overflow: "hidden" },
   drawerBar: { flexDirection: "row", justifyContent: "flex-end", marginHorizontal: -20, paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: "#E5E7EB" },
-  drawerTitle: { fontSize: 22, fontWeight: "700", color: colors.text, marginTop: 32, marginBottom: 28 },
+  drawerTitle: { fontSize: 20, fontWeight: "700", color: colors.text, marginTop: 28, marginBottom: 24 },
   drawerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 20 },
   drawerLabel: { fontSize: 14, fontWeight: "600", color: colors.text },
   selectAll: { flexDirection: "row", alignItems: "center", gap: 6 },

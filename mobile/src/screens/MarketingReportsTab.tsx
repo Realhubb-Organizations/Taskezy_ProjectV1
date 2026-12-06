@@ -8,8 +8,8 @@
 //   Columns (usual columns on, extra ones off) and a project search.
 // Every count opens the leads / site visits behind it (onOpenDetail).
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { SlidersHorizontal } from "lucide-react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { FileText, House, Users } from "lucide-react-native";
 import { apiGetDistinctCampaigns } from "../api";
 import { apiListAdSpend } from "../apiCampaigns";
 import { MarketingSource, QUALIFIED_STATUS_FILTER, ReportLeadFilters, UNQUALIFIED_STATUS_FILTER } from "../apiReports";
@@ -20,11 +20,13 @@ import { fullName, useDirectory } from "../directory";
 import type { ReportDetail } from "../reportDetail";
 import RangePicker, { YmdRange } from "../components/RangePicker";
 import MultiSelect from "../components/MultiSelect";
+import KpiStrip from "../components/KpiStrip";
+import WebTable, { CellText, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
-import { rowStyles } from "../components/ReportRows";
 import LoadError from "../components/LoadError";
-import { ColumnsSheet, SearchBox } from "./campaignsUi";
+import { ColumnsSheet } from "./campaignsUi";
 import { colors } from "../theme";
+import PlatformLabel from "../components/PlatformLabel";
 
 const NOT_SET = "Not set";
 const SOURCE_OPTIONS: { value: MarketingSource; label: string }[] = [
@@ -46,19 +48,24 @@ type ProjectRow = { propertyId: string | null; propertyName: string | null };
 type Cell = { text: string } | { count: number; open: () => void };
 interface Column<R> { key: string; label: string; menuLabel?: string; extra?: boolean; cell: (r: R) => Cell }
 
+/** Website filter icon: lucide, blue-600. */
+const filterIcon = (Icon: typeof House) => <Icon size={16} color={colors.link} />;
+
 function CellView({ cell }: { cell: Cell }) {
-  if ("text" in cell) return <Text style={styles.cellVal}>{cell.text}</Text>;
-  if (!cell.count) return <Text style={styles.cellVal}>0</Text>;
+  if ("text" in cell) return <CellText>{cell.text}</CellText>;
+  if (!cell.count) return <CellText>0</CellText>;
   return (
-    <Pressable onPress={cell.open} hitSlop={6}>
-      <Text style={[styles.cellVal, styles.link]}>{cell.count.toLocaleString("en-IN")}</Text>
+    <Pressable onPress={cell.open} hitSlop={6} style={styles.linkWrap}>
+      <Text style={styles.link}>{cell.count.toLocaleString("en-IN")}</Text>
     </Pressable>
   );
 }
 
-/** Website ProjectReportTable, phone-sized: one card per project. */
-function ProjectReport<R extends ProjectRow>({ title, columns, menu, rows, loading, resetKey, emptyText }: {
+/** Website ProjectReportTable: title + Columns, "Project 🔍" heading, one row per project, rows-per-page footer. */
+function ProjectReport<R extends ProjectRow>({ title, projectLabel, columns, menu, rows, loading, resetKey, emptyText }: {
   title: string;
+  /** First column heading ("Project" / "Project Name"). */
+  projectLabel: string;
   columns: Column<R>[];
   /** Which columns Columns lists (others always show). Left out = all. */
   menu?: string[];
@@ -78,38 +85,31 @@ function ProjectReport<R extends ProjectRow>({ title, columns, menu, rows, loadi
   // Website ProjectReportTable: usePagination(rows, …, resetKey|search) with rows per page.
   const pg = usePagination(filtered, DEFAULT_PAGE_SIZE, `${resetKey}|${search}`);
 
+  const tableColumns: WebColumn<R>[] = [
+    {
+      key: "__project", width: 150,
+      header: <HeaderSearch label={projectLabel} value={search} onChange={setSearch} placeholder="Search project..." />,
+      render: r => <Text style={[styles.projectName, !r.propertyId && styles.notSet]} numberOfLines={3}>{r.propertyName ?? NOT_SET}</Text>
+    },
+    ...shownCols.map(c => ({ key: c.key, header: c.label, width: 130, render: (r: R) => <CellView cell={c.cell(r)} /> }))
+  ];
+
   return (
-    <View style={styles.card}>
-      <View style={styles.cardHead}>
-        <Text style={styles.cardTitle}>{title}</Text>
-        <Pressable onPress={() => setColsOpen(true)} style={styles.colsBtn} hitSlop={4}>
-          <SlidersHorizontal size={14} color={colors.navy} />
-          <Text style={styles.colsText}>Columns</Text>
-        </Pressable>
-      </View>
-      <View style={styles.row}><SearchBox value={search} onChange={setSearch} placeholder="Search project..." /></View>
-      {loading && rows.length === 0 ? (
-        <ActivityIndicator style={styles.loader} color={colors.primary} />
-      ) : filtered.length === 0 ? (
-        <Text style={rowStyles.empty}>{q ? `No project matches "${search.trim()}".` : emptyText}</Text>
-      ) : (
-        <View style={styles.list}>
-          {pg.pageRows.map(r => (
-            <View key={r.propertyId ?? NOT_SET} style={styles.project}>
-              <Text style={[styles.projectName, !r.propertyId && styles.notSet]}>{r.propertyName ?? NOT_SET}</Text>
-              <View style={styles.grid}>
-                {shownCols.map(c => (
-                  <View key={c.key} style={styles.cell}>
-                    <Text style={styles.cellLabel} numberOfLines={1}>{c.label}</Text>
-                    <CellView cell={c.cell(r)} />
-                  </View>
-                ))}
-              </View>
-            </View>
-          ))}
-          <Pager {...pg.pagerProps} rowLabel="Row" />
-        </View>
-      )}
+    <View>
+      <WebTable
+        columns={tableColumns}
+        rows={pg.pageRows}
+        rowKey={r => r.propertyId ?? NOT_SET}
+        loading={loading && rows.length === 0}
+        toolbar={
+          <View style={styles.tableHead}>
+            <Text style={styles.cardTitle}>{title}</Text>
+            <SettingsButton onPress={() => setColsOpen(true)} />
+          </View>
+        }
+        empty={<Text style={styles.emptyText}>{q ? `No project matches "${search.trim()}".` : emptyText}</Text>}
+        footer={<Pager {...pg.pagerProps} layout="table" rowLabel="Row" />}
+      />
       <ColumnsSheet
         open={colsOpen}
         onClose={() => setColsOpen(false)}
@@ -281,62 +281,57 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
 
   const campaignRows = stats.activeCampaignList.slice((campaignPage - 1) * campaignSize, campaignPage * campaignSize);
 
+  type CampaignRow = (typeof stats.activeCampaignList)[number];
+  const campaignColumns: WebColumn<CampaignRow>[] = [
+    { key: "name", header: "Campaign", width: 170, render: c => <CellText strong lines={3}>{c.name}</CellText> },
+    { key: "source", header: "Source", width: 100, render: c => <PlatformLabel text={c.platform === "GOOGLE" ? "Google" : "Meta"} size={15} /> },
+    { key: "spend", header: "Amount Spend", width: 130, render: c => <CellText>{formatCurrency(c.spend)}</CellText> }
+  ];
+
   return (
     <View style={styles.wrap}>
+      {/* Website toolbar: right-aligned outlined filter buttons, blue icons. */}
       <View style={styles.filters}>
-        <MultiSelect label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />
-        <RangePicker value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
-        <MultiSelect label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
-        <MultiSelect label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />
-        <MultiSelect label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} />
+        <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />
+        <RangePicker variant="toolbar" value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />
       </View>
 
       {!!loadError && <LoadError message={loadError} onRetry={() => setRetryKey(k => k + 1)} />}
 
-      <View style={styles.tiles}>
-        {cards.map((c, i) => {
-          const active = c.label === "Active Campaigns" && campaignsOpen;
-          return (
-            <Pressable
-              key={c.label}
-              onPress={() => pressCard(c)}
-              style={({ pressed }) => [styles.tile, i % 3 !== 2 && styles.rightLine, i < 6 && styles.bottomLine, (pressed || active) && styles.tileOn]}
-            >
-              <Text style={styles.tileLabel} numberOfLines={2}>{c.label}</Text>
-              {loading ? <ActivityIndicator size="small" /> : <Text style={[styles.tileValue, { color: c.color }]}>{c.value.toLocaleString("en-IN")}</Text>}
-            </Pressable>
-          );
-        })}
-        {[0, 1].map(i => <View key={`blank-${i}`} style={[styles.tile, i === 0 && styles.rightLine]} />)}
-      </View>
+      <KpiStrip
+        loading={loading}
+        tiles={cards.map(c => ({
+          key: c.label,
+          label: c.label,
+          value: c.value.toLocaleString("en-IN"),
+          color: c.color,
+          active: c.label === "Active Campaigns" && campaignsOpen,
+          onPress: () => pressCard(c)
+        }))}
+      />
 
       {campaignsOpen && (
-        <View style={styles.card}>
-          <View style={styles.cardHead}>
-            <Text style={styles.cardTitle}>Active Campaigns</Text>
-            <Pressable onPress={() => setCampaignsOpen(false)} hitSlop={8}><Text style={styles.close}>Close ✕</Text></Pressable>
-          </View>
-          {campaignRows.length === 0 ? (
-            <Text style={rowStyles.empty}>No active campaigns for these filters.</Text>
-          ) : (
-            <View style={styles.list}>
-              {campaignRows.map(c => (
-                <View key={c.name} style={styles.campaign}>
-                  <Text style={styles.campaignName}>{c.name}</Text>
-                  <View style={styles.grid}>
-                    <View style={styles.cell}><Text style={styles.cellLabel}>Source</Text><Text style={styles.cellVal}>{c.platform === "GOOGLE" ? "Google" : "Meta"}</Text></View>
-                    <View style={styles.cell}><Text style={styles.cellLabel}>Amount Spend</Text><Text style={styles.cellVal}>{formatCurrency(c.spend)}</Text></View>
-                  </View>
-                </View>
-              ))}
+        <WebTable
+          columns={campaignColumns}
+          rows={campaignRows}
+          rowKey={c => c.name}
+          toolbar={
+            <View style={styles.tableHead}>
+              <Text style={styles.cardTitle}>Active Campaigns</Text>
+              <Pressable onPress={() => setCampaignsOpen(false)} hitSlop={8}><Text style={styles.close}>Close ✕</Text></Pressable>
             </View>
-          )}
-          <Pager page={campaignPage} pageSize={campaignSize} total={stats.activeCampaignList.length} onPage={setCampaignPage} onPageSize={setCampaignSize} rowLabel="Campaign" />
-        </View>
+          }
+          empty={<Text style={styles.emptyText}>No active campaigns for these filters.</Text>}
+          footer={<Pager layout="table" page={campaignPage} pageSize={campaignSize} total={stats.activeCampaignList.length} onPage={setCampaignPage} onPageSize={setCampaignSize} rowLabel="Campaign" />}
+        />
       )}
 
       <ProjectReport
         title="Project-wise Lead Report"
+        projectLabel="Project"
         columns={leadColumns}
         rows={stats.byProject}
         loading={loading}
@@ -345,6 +340,7 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
       />
       <ProjectReport
         title="Project-wise Site Visits Report"
+        projectLabel="Project Name"
         columns={svColumns}
         menu={["booked", "q2sv", "svScheduled", "leadMissed", "qualified", "unqualified"]}
         rows={stats.siteVisitsByProject}
@@ -356,36 +352,15 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
   );
 }
 
-const LINE = "#EDEFF3";
 const styles = StyleSheet.create({
   wrap: { gap: 12 },
-  filters: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tiles: { flexDirection: "row", flexWrap: "wrap", backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: LINE, overflow: "hidden" },
-  tile: { width: "33.333%", height: 84, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "space-between" },
-  tileOn: { backgroundColor: colors.activeCard },
-  rightLine: { borderRightWidth: 1, borderRightColor: LINE },
-  bottomLine: { borderBottomWidth: 1, borderBottomColor: LINE },
-  tileLabel: { fontSize: 11.5, lineHeight: 15, color: colors.textSoft },
-  tileValue: { fontSize: 20, lineHeight: 24, fontWeight: "700" },
-  card: { backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: LINE, padding: 14, gap: 12 },
-  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  filters: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 },
+  tableHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 12 },
   cardTitle: { flex: 1, fontSize: 15, fontWeight: "700", color: colors.text },
   close: { fontSize: 12, fontWeight: "700", color: colors.textFaint },
-  colsBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingHorizontal: 10, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
-  colsText: { fontSize: 12.5, fontWeight: "600", color: colors.textMid },
-  row: { flexDirection: "row" },
-  loader: { paddingVertical: 20 },
-  list: { gap: 8 },
-  project: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 8 },
-  projectName: { fontSize: 14, fontWeight: "700", color: colors.text },
+  projectName: { fontSize: 13.5, fontWeight: "600", color: colors.text },
   notSet: { color: colors.textFaint },
-  campaign: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 8 },
-  campaignName: { fontSize: 13.5, fontWeight: "600", color: colors.text },
-  grid: { flexDirection: "row", flexWrap: "wrap", rowGap: 8 },
-  cell: { width: "50%", paddingRight: 8, gap: 1 },
-  cellLabel: { fontSize: 11, color: colors.textSoft },
-  cellVal: { fontSize: 13, color: colors.textMid },
-  link: { color: colors.navy, fontWeight: "700", textDecorationLine: "underline" },
-  more: { height: 40, alignItems: "center", justifyContent: "center" },
-  moreText: { fontSize: 13, fontWeight: "600", color: colors.link }
+  linkWrap: { alignSelf: "flex-start" },
+  link: { fontSize: 13.5, color: colors.navy, fontWeight: "700", textDecorationLine: "underline" },
+  emptyText: { textAlign: "center", color: colors.textFaint, fontStyle: "italic", fontSize: 12.5 }
 });

@@ -2,23 +2,26 @@
 // the website (crm/campaigns/page.tsx):
 //   1. Spend & Leads over time (Spend / Leads / Both), leads follow the last tile tapped
 //   2. Campaign Type / Campaign Status breakdown with tick-boxes that narrow the chart
-//   3. Property / Status breakdown (campaign filter + Settings for columns)
-//   4. Campaign Deep Dive: ad sets / creatives, Sync, Qualified Leads drill-down
+//   3. Property / Status breakdown table (campaign filter + Settings for columns)
+//   4. Campaign Deep Dive table: ad sets / creatives, Sync, Qualified Leads drill-down
+// Sections 2–4 are WebTables, the same tables the website shows on a phone.
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
+import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
-import { Check, ChevronDown, ChevronRight, RefreshCw, SlidersHorizontal } from "lucide-react-native";
+import { Check, ChevronDown, RefreshCw } from "lucide-react-native";
 import {
   AdLevelLeadStat, AdLevelSpendRecord, AdSpendRecord, apiGetCampaignStatusBreakdown, apiTriggerAdSpendSync, CampaignDailyStat,
   CampaignItem, CampaignStatusBreakdownResult, computeCPL, formatCurrency, normalizePlatform, QUALIFIED_STATUS_FILTER
 } from "../apiCampaigns";
 import { toYMD } from "../helpers";
-import MultiSelect from "../components/MultiSelect";
+import { SearchMultiSelect, SearchSelect } from "../components/SearchSelect";
+import WebTable, { CellText, HeaderLabel, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
 import type { CampaignLeadsParams } from "./CampaignsScreen";
-import { ColumnsSheet, Mini, PillChoice, SearchBox, ui } from "./campaignsUi";
+import { ColumnsSheet, PillChoice, ui } from "./campaignsUi";
 import { colors } from "../theme";
 import DownloadButton from "../components/DownloadButton";
+import PlatformLabel from "../components/PlatformLabel";
 import { downloadPropertyBreakdown, downloadStatusBreakdown } from "../campaignDownloads";
 
 export const CHART_CATEGORIES = ["Active Campaigns", "Total Leads", "Qualified Leads", "Site Visits", "Follow Ups", "Call Backs"] as const;
@@ -87,6 +90,27 @@ interface DeepDiveAdRow {
 const SPEND_COLOR = colors.navy;
 const LEADS_COLOR = "#F59E0B";
 
+// Website campaigns page PlatformIcon / PlatformIcons: the Meta / Google logo
+// (16px), the plain name for anything else, "—" when there are none.
+function PlatformIcons({ platforms }: { platforms: string[] }) {
+  if (platforms.length === 0) return <Text style={styles.source}>—</Text>;
+  return (
+    <View style={styles.platformIcons}>
+      {platforms.map(p => <PlatformLabel key={p} text={p} iconOnly size={16} fontSize={12} color={colors.textSoft} />)}
+    </View>
+  );
+}
+
+// Website ExpandChevron: a small round chevron — grey at rest, navy and
+// flipped when the row is open.
+function ExpandChevron({ open }: { open: boolean }) {
+  return (
+    <View style={[styles.chev, open && styles.chevOn]}>
+      <ChevronDown size={12} color={open ? colors.white : "#64748B"} strokeWidth={2.5} />
+    </View>
+  );
+}
+
 export default function CampaignsAnalyticsTab(p: {
   bounds: { dateFrom?: string; dateTo?: string };
   records: AdSpendRecord[];
@@ -103,6 +127,8 @@ export default function CampaignsAnalyticsTab(p: {
   loading: boolean;
   refreshKey: number;
   onOpenLeads: (params: CampaignLeadsParams) => void;
+  /** The page's Date Range as the website's "📅 date" toolbar button. */
+  dateButton?: React.ReactNode;
 }) {
   const { bounds, records, adLevel, campaignsList, campaignsListAllTime, campaignByName, dailyStats, chartCategory } = p;
   const inRange = (r: { date: string }) => !bounds.dateFrom || !bounds.dateTo || (r.date >= bounds.dateFrom && r.date <= bounds.dateTo);
@@ -310,6 +336,202 @@ export default function CampaignsAnalyticsTab(p: {
   const sc = statusCols;
   const colsFor = breakdownTab === "Property" ? BREAKDOWN_COLUMNS : STATUS_COLUMNS;
 
+  // ---------- table columns (website column order) ----------
+  type TypeRow = { type: string; spend: number; leads: number; platformLeads: number; total?: boolean };
+  const typeRows: TypeRow[] = typeBreakdown.length === 0 ? [] : [
+    ...typeBreakdown,
+    { type: "Total", spend: typeSpendTotal, leads: typeLeadsTotal, platformLeads: typePlatformLeadsTotal, total: true }
+  ];
+  const typeColumns: WebColumn<TypeRow>[] = [
+    {
+      key: "type", width: 140, header: typeGroupBy === "Platform" ? "Type" : "Status",
+      render: r => r.total ? <CellText strong>Total</CellText> : (
+        <View style={styles.checkRow}>
+          <View style={[styles.box, isTypeChecked(r.type) && styles.boxOn]}>{isTypeChecked(r.type) && <Check size={11} color={colors.white} strokeWidth={3} />}</View>
+          {typeGroupBy === "Platform" && (r.type === "Meta" || r.type === "Google") && <PlatformLabel text={r.type} iconOnly size={16} />}
+          <Text style={styles.typeName} numberOfLines={2}>{r.type}</Text>
+        </View>
+      )
+    },
+    {
+      key: "leads", width: 84, header: <View style={styles.rightHead}><HeaderLabel text="Leads" /></View>,
+      render: r => (
+        <View style={styles.right}>
+          <Text style={r.total ? styles.tdBold : styles.td}>{r.platformLeads.toLocaleString("en-IN")}</Text>
+          <Text style={styles.synced}>{r.leads.toLocaleString("en-IN")} synced</Text>
+        </View>
+      )
+    },
+    {
+      key: "spend", width: 116, header: <View style={styles.rightHead}><HeaderLabel text="Spend" /></View>,
+      render: r => <Text style={r.total ? styles.tdBold : styles.td} numberOfLines={1}>{formatCurrency(r.spend)}</Text>
+    }
+  ];
+
+  const dash = <CellText faint>—</CellText>;
+  const num = (n: React.ReactNode, strong = false) => <CellText strong={strong}>{n}</CellText>;
+  type PropertyRow = (typeof propertyBreakdown)[number];
+  // Property tab: one column per visible setting (website order), and a
+  // matching sub-table per expanded property (Campaign | Source | numbers).
+  const propDefs: { key: BreakdownColumnKey; width: number; header: string; row: (r: PropertyRow) => React.ReactNode; sub: (c: CampaignItem) => React.ReactNode; subHeader: string }[] = [
+    {
+      key: "property", width: 190, header: "Property", subHeader: "Campaign",
+      row: r => {
+        const open = expandedProps.has(r.property);
+        return (
+          <Pressable onPress={() => toggleProp(r.property)} style={styles.expandBtn} hitSlop={6} accessibilityLabel={`${r.property}, ${open ? "collapse" : "expand"}`}>
+            <Text style={styles.expandName} numberOfLines={1}>{r.property}</Text>
+            {r.campaigns.length > 0 && <View style={styles.countChip}><Text style={styles.countChipText}>+{r.campaigns.length}</Text></View>}
+            <View style={styles.flexFill} />
+            <ExpandChevron open={open} />
+          </Pressable>
+        );
+      },
+      sub: c => (
+        <View style={styles.bulletRow}>
+          <View style={styles.bullet} />
+          <Text style={styles.subName} numberOfLines={3}>{c.name}</Text>
+        </View>
+      )
+    },
+    { key: "date", width: 80, header: "Date", subHeader: "", row: () => dash, sub: () => dash },
+    { key: "campaigns", width: 100, header: "Campaigns", subHeader: "", row: r => num(r.campaigns.length), sub: () => null },
+    { key: "source", width: 96, header: "Source", subHeader: "Source", row: r => <PlatformIcons platforms={r.platforms} />, sub: c => <PlatformIcons platforms={[c.platform]} /> },
+    { key: "totalLeads", width: 90, header: "Total Leads", subHeader: "Total Leads", row: r => num(r.totalLeads), sub: c => num(c.totalLeads) },
+    { key: "qualifiedLeads", width: 100, header: "Qualified Leads", subHeader: "Qualified Leads", row: r => num(r.qualifiedLeads), sub: c => num(c.qualifiedLeads) },
+    { key: "unqualifiedLeads", width: 110, header: "Unqualified Leads", subHeader: "Unqualified Leads", row: r => num(r.unqualifiedLeads), sub: c => num(c.unqualifiedLeads) },
+    {
+      key: "qualifiedPercent", width: 100, header: "Qualified %age", subHeader: "Qualified %age",
+      row: r => num(`${r.qualifiedPercent.toFixed(1)}%`),
+      sub: c => num(`${(c.totalLeads > 0 ? (c.qualifiedLeads / c.totalLeads) * 100 : 0).toFixed(1)}%`)
+    },
+    { key: "cpl", width: 90, header: "CPL", subHeader: "CPL", row: r => num(r.cpl.toFixed(2)), sub: c => num(c.cpl.toFixed(2)) },
+    { key: "qcpl", width: 90, header: "QCPL", subHeader: "QCPL", row: r => num(r.qcpl.toFixed(2)), sub: c => num(computeCPL(c.spend, c.qualifiedLeads).toFixed(2)) },
+    { key: "spend", width: 116, header: "Spend", subHeader: "Spend", row: r => num(formatCurrency(r.spend), true), sub: c => num(formatCurrency(c.spend), true) },
+    { key: "qSpend", width: 90, header: "Q Spend", subHeader: "", row: () => dash, sub: () => dash }
+  ];
+  const shownPropDefs = propDefs.filter(d => bc[d.key]);
+  const propColumns: WebColumn<PropertyRow>[] = shownPropDefs.map(d => ({ key: d.key, width: d.width, header: d.header, render: d.row }));
+  const propSubColumns: WebColumn<CampaignItem>[] = shownPropDefs.map(d => ({ key: d.key, width: d.width, header: d.subHeader, render: d.sub }));
+
+  type StatusRow = CampaignStatusBreakdownResult["rows"][number];
+  const statusDefs: { key: StatusColumnKey; width: number; header: string; render: (r: StatusRow) => React.ReactNode }[] = [
+    {
+      key: "date", width: 110, header: "Date",
+      render: r => {
+        const d = new Date(r.date);
+        return <CellText lines={1}>{isNaN(d.getTime()) ? r.date : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</CellText>;
+      }
+    },
+    { key: "campaign", width: 180, header: "Campaign", render: r => <CellText strong lines={3}>{r.campaign}</CellText> },
+    { key: "totalLeads", width: 90, header: "Total Leads", render: r => num(r.totalLeads) },
+    { key: "source", width: 80, header: "Source", render: r => <PlatformIcons platforms={[normalizePlatform(r.platform)]} /> },
+    { key: "newLead", width: 84, header: "New Lead", render: r => num(r.newLead) },
+    { key: "callBack", width: 84, header: "Call Back", render: r => num(r.callBack) },
+    { key: "followUps", width: 90, header: "Follow ups", render: r => num(r.followUps) },
+    { key: "siteVisits", width: 90, header: "Site Visits", render: r => num(r.siteVisits) },
+    { key: "eoi", width: 70, header: "EOI", render: r => num(r.eoi) },
+    { key: "booked", width: 80, header: "Booked", render: r => num(r.booked) },
+    { key: "dead", width: 70, header: "Dead", render: r => num(r.dead) },
+    { key: "rnr", width: 70, header: "RNR", render: r => num(r.rnr) },
+    { key: "lowBudget", width: 90, header: "Low Budget", render: r => num(r.lowBudget) },
+    { key: "otherReq", width: 90, header: "Other Req.", render: () => dash },
+    { key: "cancelled", width: 90, header: "Cancelled", render: () => dash }
+  ];
+  const statusColumns: WebColumn<StatusRow>[] = statusDefs.filter(d => sc[d.key]).map(d => ({ key: d.key, width: d.width, header: d.header, render: d.render }));
+
+  // Deep Dive: Campaign Name 🔍 | Source (funnel) | Ad Set Name | Ad creative Name | Total Leads | Qualified Leads | CPL | Spend
+  const ddColumns: WebColumn<CampaignItem>[] = [
+    {
+      key: "name", width: 170,
+      header: <HeaderSearch label="Campaign Name" value={ddSearch} onChange={setDdSearch} placeholder="Filter campaign..." />,
+      render: c => <CellText strong lines={3}>{c.name}</CellText>
+    },
+    {
+      key: "source", width: 96,
+      header: <SearchMultiSelect variant="header" label="Source" options={ddSourceOptions} selected={ddSources} onChange={setDdSources} logos />,
+      render: c => <PlatformIcons platforms={[c.platform]} />
+    },
+    {
+      key: "adSet", width: 190, header: "Ad Set Name",
+      render: c => {
+        const adRows = adRowsByCampaign[c.name.toLowerCase()] || [];
+        const topAd = adRows[0];
+        if (!topAd) return dash;
+        const open = expandedDd.has(c.name);
+        return (
+          <Pressable
+            onPress={() => setExpandedDd(prev => { const n = new Set(prev); if (n.has(c.name)) n.delete(c.name); else n.add(c.name); return n; })}
+            style={styles.expandBtn}
+            hitSlop={6}
+            accessibilityLabel={`${topAd.adSetName}, ${open ? "collapse" : "expand"}`}
+          >
+            <Text style={styles.adSetName} numberOfLines={1}>{topAd.adSetName}</Text>
+            {adRows.length > 1 && <View style={styles.countChip}><Text style={styles.countChipText}>+{adRows.length - 1}</Text></View>}
+            <View style={styles.flexFill} />
+            <ExpandChevron open={open} />
+          </Pressable>
+        );
+      }
+    },
+    {
+      key: "creative", width: 170, header: "Ad creative Name",
+      render: c => { const topAd = (adRowsByCampaign[c.name.toLowerCase()] || [])[0]; return topAd ? <CellText lines={2}>{creativeOf(topAd)}</CellText> : dash; }
+    },
+    { key: "totalLeads", width: 90, header: "Total Leads", render: c => num(c.totalLeads, true) },
+    {
+      key: "qualifiedLeads", width: 100, header: "Qualified Leads",
+      render: c => <Pressable onPress={() => openQualified(c)} hitSlop={8} accessibilityLabel={`Qualified leads of ${c.name}`}><Text style={styles.linkNum}>{c.qualifiedLeads}</Text></Pressable>
+    },
+    { key: "cpl", width: 84, header: "CPL", render: c => (c.totalLeads > 0 ? num(c.cpl.toFixed(2)) : dash) },
+    { key: "spend", width: 116, header: "Spend", render: c => num(formatCurrency(c.spend), true) }
+  ];
+  // Expanded ad rows, lined up under the same columns (name + source left blank).
+  const ddAdColumns: WebColumn<DeepDiveAdRow>[] = ddColumns.map(col => ({
+    key: col.key,
+    width: col.width,
+    header: "",
+    render: ad => {
+      const synced = adStatsMap.get(ad.adId)?.syncedLeads ?? 0;
+      const cpl = cplForAd(ad);
+      switch (col.key) {
+        case "adSet": return <View style={styles.bulletRow}><View style={styles.bullet} /><Text style={styles.subName} numberOfLines={2}>{ad.adSetName}</Text></View>;
+        case "creative": return <CellText lines={1}>{creativeOf(ad)}</CellText>;
+        case "totalLeads": return num(Math.max(ad.platformReportedLeads, synced));
+        case "qualifiedLeads": return num(adStatsMap.get(ad.adId)?.qualifiedLeads ?? 0);
+        case "cpl": return cpl > 0 ? num(cpl.toFixed(2)) : dash;
+        case "spend": return num(formatCurrency(ad.spend), true);
+        default: return null;
+      }
+    }
+  }));
+
+  // Property / Status toolbar (website): tabs, then download · 📅 date · All Campaigns · Settings.
+  const breakdownToolbar = (
+    <View>
+      <View style={styles.tabsBar}>
+        <View style={styles.tabs}>
+          {(["Property", "Status"] as const).map(t => (
+            <Pressable key={t} onPress={() => setBreakdownTab(t)} style={[styles.tab, breakdownTab === t && styles.tabOn]}>
+              <Text style={[styles.tabText, breakdownTab === t && styles.tabTextOn]}>{t}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      <View style={styles.toolbar}>
+        <DownloadButton onDownload={() => (breakdownTab === "Property"
+          ? downloadPropertyBreakdown(propertyBreakdown)
+          : downloadStatusBreakdown(statusBounds.dateFrom, statusBounds.dateTo, breakdownCampaigns.length ? breakdownCampaigns : undefined))} />
+        {p.dateButton}
+        <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="All Campaigns" options={p.campaignOptions} selected={breakdownCampaigns} onChange={setBreakdownCampaigns} />
+        <SettingsButton onPress={() => setBreakdownColsOpen(true)} />
+      </View>
+      {breakdownTab === "Status" && statusBounds.capped && (
+        <Text style={styles.capped}>Showing the last 12 months — pick a range to see more</Text>
+      )}
+    </View>
+  );
+
   return (
     <View style={styles.wrap}>
       {/* 1. Spend & Leads over time */}
@@ -326,232 +548,85 @@ export default function CampaignsAnalyticsTab(p: {
         </View>
       </View>
 
-      {/* 2. Campaign Type / Status */}
-      <View style={ui.card}>
-        <PillChoice options={[{ value: "Platform", label: "Campaign Type" }, { value: "Status", label: "Campaign Status" }]} value={typeGroupBy} onChange={v => { setTypeGroupBy(v); setUnchecked({}); }} />
-        <View>
-          <View style={[styles.tRow, styles.tHead]}>
-            <Text style={[styles.tName, styles.th]}>{typeGroupBy === "Platform" ? "TYPE" : "STATUS"}</Text>
-            <Text style={[styles.tLeads, styles.th]}>LEADS</Text>
-            <Text style={[styles.tSpend, styles.th]}>SPEND</Text>
+      {/* 2. Campaign Type / Status — website: "Campaign Type ⌄" picker, TYPE | LEADS | SPEND, bold Total row */}
+      <WebTable
+        columns={typeColumns}
+        rows={typeRows}
+        rowKey={r => r.type}
+        onRowPress={r => { if (!r.total) setUnchecked(prev => ({ ...prev, [r.type]: isTypeChecked(r.type) })); }}
+        rowBackground={r => (r.total ? "#F8FAFC" : undefined)}
+        loading={p.loading && typeBreakdown.length === 0}
+        toolbar={
+          <View style={styles.toolbar}>
+            <SearchSelect
+              variant="toolbar"
+              label="Campaign Type"
+              options={[{ value: "Platform", label: "Campaign Type" }, { value: "Status", label: "Campaign Status" }]}
+              value={typeGroupBy}
+              onChange={v => { if (v) { setTypeGroupBy(v as "Platform" | "Status"); setUnchecked({}); } }}
+              clearable={false}
+              searchable={false}
+            />
           </View>
-          {p.loading && typeBreakdown.length === 0 ? <ActivityIndicator style={styles.loader} /> : typeBreakdown.length === 0 ? <Text style={ui.muted}>No data yet.</Text> : typeBreakdown.map(t => {
-            const on = isTypeChecked(t.type);
-            return (
-              <Pressable key={t.type} onPress={() => setUnchecked(prev => ({ ...prev, [t.type]: on }))} style={[styles.tRow, styles.tLine]}>
-                <View style={[styles.tName, styles.checkRow]}>
-                  <View style={[styles.box, on && styles.boxOn]}>{on && <Check size={11} color={colors.white} strokeWidth={3} />}</View>
-                  <Text style={styles.typeName} numberOfLines={2}>{t.type}</Text>
-                </View>
-                <View style={styles.tLeads}>
-                  <Text style={styles.td}>{t.platformLeads.toLocaleString("en-IN")}</Text>
-                  <Text style={styles.synced}>{t.leads.toLocaleString("en-IN")} synced</Text>
-                </View>
-                <Text style={[styles.tSpend, styles.td]}>{formatCurrency(t.spend)}</Text>
-              </Pressable>
-            );
-          })}
-          <View style={[styles.tRow, styles.totalRow]}>
-            <Text style={[styles.tName, styles.tdBold]}>Total</Text>
-            <View style={styles.tLeads}>
-              <Text style={styles.tdBold}>{typePlatformLeadsTotal.toLocaleString("en-IN")}</Text>
-              <Text style={styles.synced}>{typeLeadsTotal.toLocaleString("en-IN")} synced</Text>
-            </View>
-            <Text style={[styles.tSpend, styles.tdBold]}>{formatCurrency(typeSpendTotal)}</Text>
-          </View>
-        </View>
-      </View>
+        }
+      />
 
       {/* 3. Property / Status breakdown */}
-      <View style={ui.card}>
-        <View style={styles.headRow}>
-          <View style={styles.tabs}>
-            {(["Property", "Status"] as const).map(t => (
-              <Pressable key={t} onPress={() => setBreakdownTab(t)} style={[styles.tab, breakdownTab === t && styles.tabOn]}>
-                <Text style={[styles.tabText, breakdownTab === t && styles.tabTextOn]}>{t}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <DownloadButton onDownload={() => (breakdownTab === "Property"
-              ? downloadPropertyBreakdown(propertyBreakdown)
-              : downloadStatusBreakdown(statusBounds.dateFrom, statusBounds.dateTo, breakdownCampaigns.length ? breakdownCampaigns : undefined))} />
-            <Pressable onPress={() => setBreakdownColsOpen(true)} style={ui.iconBtn} accessibilityLabel="Settings">
-              <SlidersHorizontal size={16} color={colors.textMid} />
-            </Pressable>
-          </View>
-        </View>
-        <View style={styles.filters}>
-          <MultiSelect label="Campaigns" options={p.campaignOptions} selected={breakdownCampaigns} onChange={setBreakdownCampaigns} />
-        </View>
-        {breakdownTab === "Status" && statusBounds.capped && (
-          <Text style={styles.capped}>Showing the last 12 months — pick a range to see more</Text>
-        )}
-
-        {breakdownTab === "Property" ? (
-          p.loading && propertyBreakdown.length === 0 ? <ActivityIndicator style={styles.loader} /> :
-          propertyBreakdown.length === 0 ? <Text style={ui.muted}>No campaign/ad-spend data yet.</Text> : (
-            <>
-              {propPg.pageRows.map((row, i) => {
-                const open = expandedProps.has(row.property);
-                return (
-                  <View key={row.property} style={[styles.block, i > 0 && styles.topLine]}>
-                    <Pressable onPress={() => toggleProp(row.property)} style={styles.blockHead} disabled={!bc.property}>
-                      {bc.property && <Text style={styles.blockName} numberOfLines={2}>{row.property}</Text>}
-                      {bc.property && row.campaigns.length > 0 && <View style={styles.countChip}><Text style={styles.countChipText}>+{row.campaigns.length}</Text></View>}
-                      {bc.property && (open ? <ChevronDown size={16} color={colors.textFaint} /> : <ChevronRight size={16} color={colors.textFaint} />)}
-                    </Pressable>
-                    <View style={ui.grid}>
-                      {bc.date && <Mini label="Date" value="—" faint />}
-                      {bc.campaigns && <Mini label="Campaigns" value={row.campaigns.length} />}
-                      {bc.source && <Mini label="Source" value={row.platforms.join(", ") || "—"} />}
-                      {bc.totalLeads && <Mini label="Total Leads" value={row.totalLeads} />}
-                      {bc.qualifiedLeads && <Mini label="Qualified Leads" value={row.qualifiedLeads} />}
-                      {bc.unqualifiedLeads && <Mini label="Unqualified Leads" value={row.unqualifiedLeads} />}
-                      {bc.qualifiedPercent && <Mini label="Qualified %age" value={`${row.qualifiedPercent.toFixed(1)}%`} />}
-                      {bc.cpl && <Mini label="CPL" value={row.cpl.toFixed(2)} />}
-                      {bc.qcpl && <Mini label="QCPL" value={row.qcpl.toFixed(2)} />}
-                      {bc.spend && <Mini label="Spend" value={formatCurrency(row.spend)} />}
-                      {bc.qSpend && <Mini label="Q Spend" value="—" faint />}
-                    </View>
-                    {open && bc.property && row.campaigns.map(c => {
-                      const qp = c.totalLeads > 0 ? (c.qualifiedLeads / c.totalLeads) * 100 : 0;
-                      return (
-                        <View key={c.id} style={styles.sub}>
-                          <Text style={styles.subName}>{c.name}</Text>
-                          <View style={ui.grid}>
-                            {bc.source && <Mini label="Source" value={c.platform} />}
-                            {bc.totalLeads && <Mini label="Total Leads" value={c.totalLeads} />}
-                            {bc.qualifiedLeads && <Mini label="Qualified Leads" value={c.qualifiedLeads} />}
-                            {bc.unqualifiedLeads && <Mini label="Unqualified Leads" value={c.unqualifiedLeads} />}
-                            {bc.qualifiedPercent && <Mini label="Qualified %age" value={`${qp.toFixed(1)}%`} />}
-                            {bc.cpl && <Mini label="CPL" value={c.cpl.toFixed(2)} />}
-                            {bc.qcpl && <Mini label="QCPL" value={computeCPL(c.spend, c.qualifiedLeads).toFixed(2)} />}
-                            {bc.spend && <Mini label="Spend" value={formatCurrency(c.spend)} />}
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                );
-              })}
-              <Pager {...propPg.pagerProps} rowLabel="Property" />
-            </>
-          )
-        ) : (
-          statusLoading && statusResult.rows.length === 0 ? <ActivityIndicator style={styles.loader} /> :
-          statusResult.totalCount === 0 ? <Text style={ui.muted}>No ad-spend data yet.</Text> : (
-            <>
-              {statusResult.rows.map((row, i) => {
-                const d = new Date(row.date);
-                const dateLabel = isNaN(d.getTime()) ? row.date : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-                return (
-                  <View key={row.id} style={[styles.block, i > 0 && styles.topLine]}>
-                    {(sc.campaign || sc.date) && (
-                      <View style={styles.statusHead}>
-                        {sc.campaign && <Text style={styles.blockName}>{row.campaign}</Text>}
-                        {sc.date && <Text style={styles.dateText}>{dateLabel}</Text>}
-                      </View>
-                    )}
-                    <View style={ui.grid}>
-                      {sc.totalLeads && <Mini label="Total Leads" value={row.totalLeads} />}
-                      {sc.source && <Mini label="Source" value={normalizePlatform(row.platform)} />}
-                      {sc.newLead && <Mini label="New Lead" value={row.newLead} />}
-                      {sc.callBack && <Mini label="Call Back" value={row.callBack} />}
-                      {sc.followUps && <Mini label="Follow ups" value={row.followUps} />}
-                      {sc.siteVisits && <Mini label="Site Visits" value={row.siteVisits} />}
-                      {sc.eoi && <Mini label="EOI" value={row.eoi} />}
-                      {sc.booked && <Mini label="Booked" value={row.booked} />}
-                      {sc.dead && <Mini label="Dead" value={row.dead} />}
-                      {sc.rnr && <Mini label="RNR" value={row.rnr} />}
-                      {sc.lowBudget && <Mini label="Low Budget" value={row.lowBudget} />}
-                      {sc.otherReq && <Mini label="Other Req." value="—" faint />}
-                      {sc.cancelled && <Mini label="Cancelled" value="—" faint />}
-                    </View>
-                  </View>
-                );
-              })}
-              {statusLoading && <ActivityIndicator size="small" style={styles.loader} />}
-              <Pager page={statusPage} pageSize={statusSize} total={statusResult.totalCount} onPage={setStatusPage} onPageSize={setStatusSize} rowLabel="Row" />
-            </>
-          )
-        )}
-      </View>
+      {breakdownTab === "Property" ? (
+        <WebTable
+          columns={propColumns}
+          rows={propPg.pageRows}
+          rowKey={r => r.property}
+          stickyFirst
+          loading={p.loading && propertyBreakdown.length === 0}
+          renderAfterRow={row => (bc.property && expandedProps.has(row.property) ? (
+            <WebTable bare columns={propSubColumns} rows={row.campaigns} rowKey={c => c.id} rowBackground={() => "#F8FAFC"} />
+          ) : null)}
+          toolbar={breakdownToolbar}
+          empty={<Text style={styles.emptyText}>No campaign/ad-spend data yet.</Text>}
+          footer={<Pager {...propPg.pagerProps} layout="table" rowLabel="Property" />}
+        />
+      ) : (
+        <WebTable
+          columns={statusColumns}
+          rows={statusResult.rows}
+          rowKey={r => r.id}
+          stickyFirst
+          loading={statusLoading && statusResult.rows.length === 0}
+          toolbar={breakdownToolbar}
+          empty={<Text style={styles.emptyText}>No ad-spend data yet.</Text>}
+          footer={<Pager page={statusPage} pageSize={statusSize} total={statusResult.totalCount} onPage={setStatusPage} onPageSize={setStatusSize} rowLabel="Row" layout="table" />}
+        />
+      )}
 
       {/* 4. Campaign Deep Dive */}
-      <View style={ui.card}>
-        <View style={styles.headRow}>
-          <Text style={ui.cardTitle}>Campaign Deep Dive</Text>
-          <Pressable onPress={handleSync} disabled={syncing} style={[styles.syncBtn, syncing && styles.disabled]}>
-            <RefreshCw size={15} color={colors.navy} />
-            <Text style={styles.syncText}>{syncing ? "Syncing…" : "Sync"}</Text>
-          </Pressable>
-        </View>
-        {!!syncNote && <Text style={styles.syncNote}>{syncNote}</Text>}
-        <View style={styles.ddFilters}>
-          <SearchBox value={ddSearch} onChange={setDdSearch} placeholder="Filter campaign..." />
-        </View>
-        <View style={styles.filters}>
-          <MultiSelect label="Source" options={ddSourceOptions} selected={ddSources} onChange={setDdSources} />
-        </View>
-
-        {p.loading && ddCampaigns.length === 0 ? <ActivityIndicator style={styles.loader} /> :
-          ddCampaigns.length === 0 ? <Text style={ui.muted}>No campaigns found matching filter.</Text> : (
-          <>
-            {ddPg.pageRows.map((c, i) => {
-              const adRows = adRowsByCampaign[c.name.toLowerCase()] || [];
-              const topAd = adRows[0];
-              const open = expandedDd.has(c.name);
-              return (
-                <View key={c.id} style={[styles.block, i > 0 && styles.topLine]}>
-                  <View style={ui.cardHead}>
-                    <Text style={styles.blockName}>{c.name}</Text>
-                    <Text style={styles.source}>{c.platform}</Text>
-                  </View>
-                  {topAd ? (
-                    <Pressable
-                      onPress={() => setExpandedDd(prev => { const n = new Set(prev); if (n.has(c.name)) n.delete(c.name); else n.add(c.name); return n; })}
-                      style={styles.adSet}
-                    >
-                      <View style={styles.adSetText}>
-                        <Text style={ui.miniLabel}>Ad Set Name</Text>
-                        <Text style={styles.adSetName} numberOfLines={1}>{topAd.adSetName}</Text>
-                      </View>
-                      {adRows.length > 1 && <View style={styles.countChip}><Text style={styles.countChipText}>+{adRows.length - 1}</Text></View>}
-                      {open ? <ChevronDown size={16} color={colors.navy} /> : <ChevronRight size={16} color={colors.textFaint} />}
-                    </Pressable>
-                  ) : null}
-                  <View style={ui.grid}>
-                    {!topAd && <Mini label="Ad Set Name" value="—" faint />}
-                    <Mini wide={!!topAd} label="Ad creative Name" value={topAd ? creativeOf(topAd) : "—"} faint={!topAd} />
-                    <Mini label="Total Leads" value={c.totalLeads} />
-                    <Mini label="Qualified Leads" value={<Pressable onPress={() => openQualified(c)} hitSlop={6}><Text style={ui.link}>{c.qualifiedLeads}</Text></Pressable>} />
-                    <Mini label="CPL" value={c.totalLeads > 0 ? c.cpl.toFixed(2) : "—"} faint={c.totalLeads === 0} />
-                    <Mini label="Spend" value={formatCurrency(c.spend)} />
-                  </View>
-                  {open && adRows.map(ad => {
-                    const synced = adStatsMap.get(ad.adId)?.syncedLeads ?? 0;
-                    const cpl = cplForAd(ad);
-                    return (
-                      <View key={ad.adId} style={styles.sub}>
-                        <Text style={styles.subName} numberOfLines={2}>{ad.adSetName}</Text>
-                        <View style={ui.grid}>
-                          <Mini wide label="Ad creative Name" value={creativeOf(ad)} />
-                          <Mini label="Total Leads" value={Math.max(ad.platformReportedLeads, synced)} />
-                          <Mini label="Qualified Leads" value={adStatsMap.get(ad.adId)?.qualifiedLeads ?? 0} />
-                          <Mini label="CPL" value={cpl > 0 ? cpl.toFixed(2) : "—"} faint={cpl <= 0} />
-                          <Mini label="Spend" value={formatCurrency(ad.spend)} />
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              );
-            })}
-            <Pager {...ddPg.pagerProps} rowLabel="Campaign" />
-          </>
-        )}
-      </View>
+      <WebTable
+        columns={ddColumns}
+        rows={ddPg.pageRows}
+        rowKey={c => c.id}
+        stickyFirst
+        loading={p.loading && ddCampaigns.length === 0}
+        renderAfterRow={c => {
+          const adRows = adRowsByCampaign[c.name.toLowerCase()] || [];
+          return expandedDd.has(c.name) && adRows.length > 0
+            ? <WebTable bare columns={ddAdColumns} rows={adRows} rowKey={ad => ad.adId} rowBackground={() => "#F8FAFC"} />
+            : null;
+        }}
+        toolbar={
+          <View>
+            <View style={styles.ddHead}>
+              <Text style={styles.ddTitle}>Campaign Deep Dive</Text>
+              <Pressable onPress={handleSync} disabled={syncing} style={({ pressed }) => [styles.syncBtn, pressed && styles.pressed, syncing && styles.disabled]}>
+                <RefreshCw size={15} color={colors.navy} />
+                <Text style={styles.syncText}>{syncing ? "Syncing…" : "Sync"}</Text>
+              </Pressable>
+            </View>
+            {!!syncNote && <Text style={styles.syncNote}>{syncNote}</Text>}
+          </View>
+        }
+        empty={<Text style={styles.emptyText}>No campaigns found matching filter.</Text>}
+        footer={<Pager {...ddPg.pagerProps} layout="table" rowLabel="Campaign" />}
+      />
 
       <ColumnsSheet<string>
         open={breakdownColsOpen}
@@ -665,46 +740,43 @@ const styles = StyleSheet.create({
   legendText: { fontSize: 11, color: colors.textSoft },
   tip: { fontSize: 11.5, color: colors.textMid, marginTop: 4 },
   tipDate: { fontWeight: "700", color: colors.text },
-  tRow: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 6 },
-  tHead: { minHeight: 28, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
-  tLine: { borderBottomWidth: 1, borderBottomColor: "#F8FAFC" },
-  totalRow: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 4, paddingTop: 4 },
-  th: { fontSize: 10, fontWeight: "700", color: colors.textFaint },
-  td: { fontSize: 12.5, color: colors.textMid, textAlign: "right" },
-  tdBold: { fontSize: 12.5, fontWeight: "700", color: colors.text, textAlign: "right" },
-  tName: { flex: 1, minWidth: 0, textAlign: "left" },
-  tLeads: { width: 70, alignItems: "flex-end", textAlign: "right" },
-  tSpend: { width: 110, textAlign: "right" },
+  toolbar: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
+  tabsBar: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
+  rightHead: { flex: 1, alignItems: "flex-end" },
+  right: { alignItems: "flex-end" },
+  td: { fontSize: 13, color: "#475569", textAlign: "right" },
+  tdBold: { fontSize: 13, fontWeight: "700", color: colors.text, textAlign: "right" },
   checkRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   box: { width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: "#CBD5E1", alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  typeName: { fontSize: 12.5, fontWeight: "600", color: colors.textMid, flexShrink: 1 },
-  synced: { fontSize: 9.5, color: colors.textFaint, textAlign: "right" },
+  typeName: { fontSize: 13, fontWeight: "600", color: "#334155", flexShrink: 1 },
+  synced: { fontSize: 10, color: colors.textFaint, textAlign: "right" },
   tabs: { flexDirection: "row", gap: 18 },
   tab: { paddingBottom: 4, borderBottomWidth: 2, borderBottomColor: "transparent" },
   tabOn: { borderBottomColor: colors.navy },
   tabText: { fontSize: 14, fontWeight: "700", color: colors.textFaint },
   tabTextOn: { color: colors.navy },
-  filters: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  ddFilters: { flexDirection: "row" },
-  capped: { fontSize: 11.5, color: colors.amberText, backgroundColor: colors.amberBg, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  loader: { paddingVertical: 16 },
-  block: { gap: 10 },
-  topLine: { borderTopWidth: 1, borderTopColor: "#F1F5F9", paddingTop: 12 },
-  blockHead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  blockName: { fontSize: 13.5, fontWeight: "700", color: colors.text, flexShrink: 1 },
-  statusHead: { gap: 2 },
-  dateText: { fontSize: 12, color: colors.textSoft },
-  countChip: { height: 20, paddingHorizontal: 7, borderRadius: 10, backgroundColor: colors.tint, alignItems: "center", justifyContent: "center" },
-  countChipText: { fontSize: 11, fontWeight: "700", color: colors.navy },
-  sub: { backgroundColor: "#F8FAFC", borderRadius: 12, padding: 12, gap: 8 },
-  subName: { fontSize: 13, fontWeight: "600", color: colors.textMid },
+  capped: { fontSize: 11.5, color: colors.amberText, backgroundColor: colors.amberBg, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginHorizontal: 14, marginVertical: 10 },
+  emptyText: { fontSize: 13, color: colors.textFaint, fontStyle: "italic" },
+  expandBtn: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+  expandName: { fontSize: 13.5, fontWeight: "700", color: colors.text, flexShrink: 1 },
+  flexFill: { flex: 1 },
+  chev: { width: 20, height: 20, borderRadius: 10, backgroundColor: "#F1F5F9", alignItems: "center", justifyContent: "center" },
+  chevOn: { backgroundColor: colors.navy, transform: [{ rotate: "180deg" }] },
+  countChip: { height: 20, paddingHorizontal: 7, borderRadius: 10, backgroundColor: "#F1F5F9", borderWidth: 1, borderColor: "#E2E8F0", alignItems: "center", justifyContent: "center" },
+  countChipText: { fontSize: 10, fontWeight: "700", color: "#475569" },
+  bulletRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  bullet: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#CBD5E1" },
+  subName: { fontSize: 13, color: "#334155", flexShrink: 1 },
   source: { fontSize: 12, fontWeight: "600", color: colors.textSoft },
-  adSet: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
-  adSetText: { flex: 1, minWidth: 0, gap: 2 },
-  adSetName: { fontSize: 13, fontWeight: "600", color: colors.textMid },
-  syncBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
+  platformIcons: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
+  adSetName: { fontSize: 13.5, color: "#334155", flexShrink: 1 },
+  linkNum: { fontSize: 13.5, fontWeight: "700", color: colors.navy, textDecorationLine: "underline" },
+  ddHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
+  ddTitle: { fontSize: 15, fontWeight: "700", color: colors.text, flexShrink: 1 },
+  syncBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 35, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: "#CBD5E1", backgroundColor: colors.white },
   syncText: { fontSize: 13, fontWeight: "600", color: colors.navy },
+  pressed: { backgroundColor: "#F8FAFC" },
   disabled: { opacity: 0.6 },
-  syncNote: { fontSize: 11.5, color: colors.textSoft }
+  syncNote: { fontSize: 11.5, color: colors.textSoft, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" }
 });

@@ -20,6 +20,7 @@ import { nextCallFor } from "../dataCalling";
 import TilesCard, { Tile } from "../components/TilesCard";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
+import PlatformLabel, { platformFromText } from "../components/PlatformLabel";
 import { useLeadsBulk } from "../components/LeadsBulkActions";
 import Pager from "../components/Pager";
 import { useServerPages } from "../components/useServerPages";
@@ -28,6 +29,7 @@ import WebTable, {
   CellText, ColumnSettingsSheet, DateTimeCell, HeaderSearch, NextCallCell, NoteCell, SettingsButton, SortHeader, StatusPill, WebColumn
 } from "../components/WebTable";
 import RowActionsMenu from "../components/RowActionsMenu";
+import { UnassignedButton } from "../components/BulkActionBar";
 import { CallGlyph } from "../components/DcLeadCard";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
 import LeadNoteSheet from "../components/LeadNoteSheet";
@@ -71,7 +73,9 @@ const COLUMNS: { key: ColKey; label: string; width: number }[] = [
   { key: "notes", label: "Notes", width: 80 },
   { key: "propertyMatch", label: "Property Match", width: 120 }
 ];
-const PHONE_DEFAULT_COLUMNS = Object.fromEntries(COLUMNS.map(c => [c.key, c.key === "status" || c.key === "property" || c.key === "actions"])) as Record<ColKey, boolean>;
+// Default ON (user's choice): Status, Property, Actions.
+const DEFAULT_ON: ColKey[] = ["status", "property", "actions"];
+const PHONE_DEFAULT_COLUMNS = Object.fromEntries(COLUMNS.map(c => [c.key, DEFAULT_ON.includes(c.key)])) as Record<ColKey, boolean>;
 const NAME_WIDTH = 100; // takes the spare room when the columns don't fill the card
 
 export default function LeadsScreen({
@@ -274,7 +278,7 @@ export default function LeadsScreen({
       case "date":
         return <SortHeader dir={sortDir} onChange={setSortDir} />;
       case "source":
-        return <SearchMultiSelect variant="header" label="Source" options={SOURCE_OPTIONS} selected={sources} onChange={v => setSources(v as ("META" | "GOOGLE" | "DATA")[])} />;
+        return <SearchMultiSelect variant="header" label="Source" options={SOURCE_OPTIONS} selected={sources} onChange={v => setSources(v as ("META" | "GOOGLE" | "DATA")[])} logos />;
       case "actions":
         return "Action"; // the website's phone heading
       default:
@@ -310,7 +314,8 @@ export default function LeadsScreen({
             <Text style={styles.from} numberOfLines={1}>from {l.previous_agent_name}</Text>
           </View>
         ) : <CellText faint>—</CellText>;
-      case "source": return <CellText>{l.source || "—"}</CellText>;
+      // Website Source column: <PlatformLabel text={l.source || "—"} iconOnly /> — just the logo.
+      case "source": return platformFromText(l.source) ? <PlatformLabel text={l.source || ""} iconOnly size={16} /> : <CellText>{l.source || "—"}</CellText>;
       case "status": {
         const editable = canChangeLeadStatus(l, user, users);
         return <StatusPill text={statusOf(l.status_code)} editable={editable} onPress={() => setStatusLead(l)} />;
@@ -388,7 +393,7 @@ export default function LeadsScreen({
       {/* Website: the Admin's Campaigns quick filter next to Upload Leads. */}
       {admin && (
         <View style={styles.rightRow}>
-          <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} />
+          <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} logos />
         </View>
       )}
 
@@ -431,6 +436,8 @@ export default function LeadsScreen({
       {/* Website toolbar: date range + Settings (columns), right-aligned. */}
       <View style={styles.toolbar}>
         {bulk.selectButton}
+        {/* Admin quick filter — same as picking "Unassigned" under Assigned To. */}
+        {admin && <UnassignedButton on={agents.includes(UNASSIGNED)} onPress={() => setAgents(a => (a.includes(UNASSIGNED) ? [] : [UNASSIGNED]))} />}
         <DateRangeBar
           variant="button"
           range={range}

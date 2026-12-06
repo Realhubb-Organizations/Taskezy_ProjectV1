@@ -5,8 +5,8 @@
 //   Clearable (Call Log): All Time means no range ("All Dates").
 //   With allTimeRange (Reports): All Time is that fixed range.
 import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
-import { Check, ChevronDown, ChevronRight } from "lucide-react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { CalendarDays, Check, ChevronDown, ChevronRight } from "lucide-react-native";
 import { toYMD } from "../helpers";
 import { colors } from "../theme";
 import CenterDialog, { DialogOption } from "./CenterDialog";
@@ -37,11 +37,24 @@ export function rangeLabel(value: YmdRange | null, emptyLabel = "All Dates", all
   return value.start === value.end ? fmt(value.start) : `${fmt(value.start)} To ${fmt(value.end)}`;
 }
 
-export default function RangePicker({ value, onChange, emptyLabel = "All Dates", allTimeRange }: {
+/** "This Month (01 Dec 2026 To 06 Dec 2026)" — the picked range in full, for the toolbar pop-up. */
+function fullRangeLabel(value: YmdRange | null, emptyLabel: string, allTimeRange?: YmdRange): string {
+  const label = rangeLabel(value, emptyLabel, allTimeRange);
+  if (!value || label === "All Time") return label;
+  const dates = value.start === value.end ? fmt(value.start) : `${fmt(value.start)} To ${fmt(value.end)}`;
+  return label === dates ? label : `${label} (${dates})`;
+}
+
+export default function RangePicker({ value, onChange, emptyLabel = "All Dates", allTimeRange, variant = "pill" }: {
   value: YmdRange | null;
   onChange: (v: YmdRange | null) => void;
   emptyLabel?: string;
   allTimeRange?: YmdRange;
+  /**
+   * toolbar = the website Reports filter button ("📅 Date Range", label="Date Range"):
+   * always reads "Date Range"; the chosen range shows inside the pop-up.
+   */
+  variant?: "pill" | "toolbar";
 }) {
   const [open, setOpen] = useState(false);
   const quick = quickRanges(allTimeRange);
@@ -52,15 +65,38 @@ export default function RangePicker({ value, onChange, emptyLabel = "All Dates",
 
   return (
     <>
-      <Pressable onPress={() => setOpen(true)} style={styles.button} hitSlop={4}>
-        <Text style={styles.buttonText} numberOfLines={1}>
-          <Text style={styles.buttonLabel}>Date Range </Text>{rangeLabel(value, emptyLabel, allTimeRange)}
-        </Text>
-        <ChevronDown size={14} color={colors.textSoft} />
-      </Pressable>
+      {variant === "toolbar" ? (
+        <Pressable
+          onPress={() => setOpen(true)}
+          style={({ pressed }) => [styles.tool, pressed && styles.toolPressed]}
+          hitSlop={4}
+          accessibilityLabel={`Date Range, ${rangeLabel(value, emptyLabel, allTimeRange)}`}
+        >
+          <CalendarDays size={16} color={colors.link} />
+          <Text style={styles.toolText} numberOfLines={1}>Date Range</Text>
+        </Pressable>
+      ) : (
+        <Pressable onPress={() => setOpen(true)} style={styles.button} hitSlop={4}>
+          <Text style={styles.buttonText} numberOfLines={1}>
+            <Text style={styles.buttonLabel}>Date Range </Text>{rangeLabel(value, emptyLabel, allTimeRange)}
+          </Text>
+          <ChevronDown size={14} color={colors.textSoft} />
+        </Pressable>
+      )}
 
       {/* Centred pop-up so every option stays clear of the phone's nav bar. */}
-      <CenterDialog open={open} title="Date Range" onClose={() => setOpen(false)}>
+      <CenterDialog
+        open={open}
+        title="Date Range"
+        onClose={() => setOpen(false)}
+        header={variant === "toolbar" ? (
+          <View style={styles.current}>
+            <Text style={styles.currentText} numberOfLines={2}>
+              <Text style={styles.buttonLabel}>Selected: </Text>{fullRangeLabel(value, emptyLabel, allTimeRange)}
+            </Text>
+          </View>
+        ) : undefined}
+      >
         <ScrollView style={styles.list}>
           {quick.map(q => (
             <DialogOption
@@ -96,5 +132,11 @@ const styles = StyleSheet.create({
   button: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, height: 34, backgroundColor: colors.white, maxWidth: 260 },
   buttonText: { fontSize: 12, color: colors.text, fontWeight: "600", flexShrink: 1 },
   buttonLabel: { color: colors.textSoft, fontWeight: "400" },
-  list: { flexGrow: 0, paddingVertical: 4 }
+  list: { flexGrow: 0, paddingVertical: 4 },
+  // website Reports toolbar button
+  tool: { flexDirection: "row", alignItems: "center", gap: 7, borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, paddingHorizontal: 12, height: 40, backgroundColor: colors.white },
+  toolPressed: { backgroundColor: "#F8FAFC" },
+  toolText: { fontSize: 13, fontWeight: "700", color: colors.text },
+  current: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },
+  currentText: { fontSize: 12.5, fontWeight: "600", color: colors.text }
 });

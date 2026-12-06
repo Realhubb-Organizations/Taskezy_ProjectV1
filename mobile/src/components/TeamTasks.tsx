@@ -3,14 +3,14 @@
 // Task Type filter, column headings (Team | All Task | Task Type | Date) with
 // date sort, and pages of 10. Tapping a member opens their task list.
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ArrowUpDown, Check, ChevronRight, SlidersHorizontal } from "lucide-react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ArrowUpDown, ChevronRight } from "lucide-react-native";
 import type { ApiPendingTaskRow } from "../api";
 import { applyTaskBuckets, formatTaskDate, TAB_BUCKETS, TeamTaskTab } from "../helpers";
 import MultiSelect from "./MultiSelect";
 import Pager, { DEFAULT_PAGE_SIZE } from "./Pager";
 import { colors } from "../theme";
-import CenterDialog, { DialogOption, dialogStyles } from "./CenterDialog";
+import { ColumnSettingsSheet, SettingsButton } from "./WebTable";
 
 interface TeamRow { name: string; count: number; earliest: Date | null }
 type ColumnKey = "team" | "count" | "taskType" | "date";
@@ -95,9 +95,7 @@ export default function TeamTasks({
             </Pressable>
           ))}
         </View>
-        <Pressable onPress={() => setSettingsOpen(true)} style={styles.settingsBtn} accessibilityLabel="Settings: choose columns">
-          <SlidersHorizontal size={18} color={colors.textMid} />
-        </Pressable>
+        <SettingsButton onPress={() => setSettingsOpen(true)} />
       </View>
 
       <View style={styles.subRow}>
@@ -159,7 +157,8 @@ export default function TeamTasks({
   );
 }
 
-// Website's Settings drawer for this table: show or hide each column.
+// Website's Settings drawer for this table: show or hide each column
+// (the same right-side drawer as the Leads / Data Calling tables).
 function ColumnsSheet({ open, tab, visible, onChange, onClose }: {
   open: boolean;
   tab: TeamTaskTab;
@@ -170,36 +169,14 @@ function ColumnsSheet({ open, tab, visible, onChange, onClose }: {
   const allOn = COLUMN_KEYS.every(k => visible[k]);
   const setAll = (on: boolean) => onChange({ team: on, count: on, taskType: on, date: on });
   return (
-    // Centred pop-up so the list and Done stay clear of the phone's nav bar.
-    <CenterDialog
+    <ColumnSettingsSheet
       open={open}
-      title="Settings"
       onClose={onClose}
-      footer={
-        <View style={dialogStyles.footer}>
-          <Pressable onPress={onClose} style={dialogStyles.btnPrimary}><Text style={dialogStyles.btnPrimaryText}>Done</Text></Pressable>
-        </View>
-      }
-    >
-      <ScrollView style={styles.dialogList}>
-        <View style={[styles.sheetRow, styles.dialogRow]}>
-          <Text style={styles.sheetLabel}>Columns</Text>
-          <Pressable onPress={() => setAll(!allOn)} hitSlop={8}><Text style={styles.selectAll}>Select All</Text></Pressable>
-        </View>
-        {COLUMN_KEYS.map(k => {
-          const on = visible[k];
-          return (
-            <DialogOption
-              key={k}
-              label={columnLabel(k, tab)}
-              selected={on}
-              onPress={() => onChange({ ...visible, [k]: !on })}
-              right={on ? <Check size={16} color={colors.navy} strokeWidth={2.6} /> : undefined}
-            />
-          );
-        })}
-      </ScrollView>
-    </CenterDialog>
+      columns={COLUMN_KEYS.map(k => ({ key: k, label: columnLabel(k, tab) }))}
+      visible={visible}
+      onToggle={k => onChange({ ...visible, [k]: !visible[k as ColumnKey] })}
+      onToggleAll={() => setAll(!allOn)}
+    />
   );
 }
 
@@ -211,7 +188,6 @@ const styles = StyleSheet.create({
   segBtnOn: { backgroundColor: colors.white, elevation: 1 },
   segText: { fontSize: 13.5, fontWeight: "600", color: colors.textSoft },
   segTextOn: { color: colors.navy, fontWeight: "700" },
-  settingsBtn: { width: 44, height: 44, borderRadius: 11, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
   subRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   range: { fontSize: 13, color: colors.textSoft, flexShrink: 1 },
   line: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 50 },
@@ -233,10 +209,5 @@ const styles = StyleSheet.create({
   pager: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   pagerText: { fontSize: 12, color: colors.textSoft },
   pagerBtns: { flexDirection: "row", gap: 6 },
-  pageBtn: { width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
-  sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  sheetLabel: { fontSize: 13, fontWeight: "700", color: colors.textMid },
-  selectAll: { fontSize: 13, fontWeight: "600", color: colors.link },
-  dialogList: { flexGrow: 0, paddingBottom: 6 },
-  dialogRow: { paddingHorizontal: 18, paddingVertical: 12 }
+  pageBtn: { width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" }
 });

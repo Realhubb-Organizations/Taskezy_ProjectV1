@@ -9,17 +9,21 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { Check, ChevronDown, Filter, Search, X } from "lucide-react-native";
 import { colors } from "../theme";
 import CenterDialog from "./CenterDialog";
+import PlatformLabel from "./PlatformLabel";
 
-export interface PickOption { value: string; label: string }
+/** disabled + hint: shown greyed out and not pickable, with the reason under it (SearchSelect only). */
+export interface PickOption { value: string; label: string; disabled?: boolean; hint?: string }
 export type OptionsInput = (string | PickOption)[];
 
 /**
  * pill = compact toolbar filter; field = full-width with the label above (filter sheet / forms);
  * header = a table column heading ("STATUS" + a solid funnel, navy while filtering) that
  * filters that column, like the website's inline SearchableMultiSelect (HeaderFilter) in a <th>; toolbar = the website's toolbar dropdown, which
- * reads just "Member ▾" until something is picked.
+ * reads just "Member ▾" until something is picked; toolbar-icon = the website's Reports
+ * filter button: "🏠 Property ▾" — optional blue icon, the label always shown, a small
+ * count once values are picked (SearchableMultiSelect variant="toolbar" with a label).
  */
-export type SelectVariant = "pill" | "field" | "header" | "toolbar";
+export type SelectVariant = "pill" | "field" | "header" | "toolbar" | "toolbar-icon";
 
 const normalize = (options: OptionsInput): PickOption[] =>
   options.map(o => (typeof o === "string" ? { value: o, label: o } : o));
@@ -31,8 +35,9 @@ function useFiltered(opts: PickOption[], query: string) {
 
 // ---------------------------------------------------------------- sheet shell
 
-function Sheet({ open, title, query, onQuery, searchable, onClose, children, footer }: {
+function Sheet({ open, title, query, onQuery, searchable, onClose, children, footer, searchPlaceholder = "Search..." }: {
   open: boolean;
+  searchPlaceholder?: string;
   title: string;
   query: string;
   onQuery: (q: string) => void;
@@ -54,7 +59,7 @@ function Sheet({ open, title, query, onQuery, searchable, onClose, children, foo
           <TextInput
             value={query}
             onChangeText={onQuery}
-            placeholder="Search..."
+            placeholder={searchPlaceholder}
             placeholderTextColor={colors.textFaint}
             style={styles.searchInput}
             autoCorrect={false}
@@ -77,8 +82,12 @@ function Empty({ none }: { none: boolean }) {
 
 // ---------------------------------------------------------------- triggers
 
-function Trigger({ variant, label, text, placeholderShown, active, onOpen, onClear, disabled, count = 0 }: {
+function Trigger({ variant, label, text, placeholderShown, active, onOpen, onClear, disabled, count = 0, icon, logos }: {
   variant: SelectVariant;
+  /** Show the picked value with its Meta / Google / Data logo (website renderLabel={PlatformLabel}). */
+  logos?: boolean;
+  /** toolbar-icon variant: shown before the label. */
+  icon?: React.ReactNode;
   label?: string;
   text: string;
   placeholderShown: boolean;
@@ -98,10 +107,28 @@ function Trigger({ variant, label, text, placeholderShown, active, onOpen, onCle
       </Pressable>
     );
   }
+  if (variant === "toolbar-icon") {
+    return (
+      <Pressable
+        onPress={onOpen}
+        disabled={disabled}
+        style={({ pressed }) => [styles.iconTool, active && styles.boxActive, pressed && styles.iconToolPressed, disabled && styles.disabled]}
+        hitSlop={4}
+        accessibilityLabel={`${label ?? ""} filter${count ? `, ${count} picked` : ""}`}
+      >
+        {icon}
+        <Text style={styles.iconToolText} numberOfLines={1}>{label}</Text>
+        {count > 0 && <View style={styles.countBadge}><Text style={styles.countText}>{count}</Text></View>}
+        <ChevronDown size={14} color={colors.textFaint} />
+      </Pressable>
+    );
+  }
   if (variant === "toolbar") {
     return (
       <Pressable onPress={onOpen} disabled={disabled} style={[styles.toolbar, active && styles.boxActive, disabled && styles.disabled]} hitSlop={4}>
-        <Text style={[styles.pillText, active && styles.pillValueOn]} numberOfLines={1}>{text}</Text>
+        {logos && !placeholderShown
+          ? <PlatformLabel text={text} size={14} fontSize={12.5} color={active ? colors.navy : colors.text} />
+          : <Text style={[styles.pillText, active && styles.pillValueOn]} numberOfLines={1}>{text}</Text>}
         {active && onClear ? (
           <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={14} color={colors.textSoft} /></Pressable>
         ) : (
@@ -115,7 +142,9 @@ function Trigger({ variant, label, text, placeholderShown, active, onOpen, onCle
       <View style={styles.fieldWrap}>
         {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
         <Pressable onPress={onOpen} disabled={disabled} style={[styles.fieldBox, active && styles.boxActive, disabled && styles.disabled]}>
-          <Text style={[styles.fieldValue, placeholderShown && styles.placeholder]} numberOfLines={1}>{text}</Text>
+          {logos && !placeholderShown
+            ? <View style={styles.fieldLogoValue}><PlatformLabel text={text} size={16} fontSize={14} color={colors.text} /></View>
+            : <Text style={[styles.fieldValue, placeholderShown && styles.placeholder]} numberOfLines={1}>{text}</Text>}
           {active && onClear ? (
             <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={16} color={colors.textSoft} /></Pressable>
           ) : (
@@ -127,10 +156,17 @@ function Trigger({ variant, label, text, placeholderShown, active, onOpen, onCle
   }
   return (
     <Pressable onPress={onOpen} disabled={disabled} style={[styles.pill, active && styles.boxActive, disabled && styles.disabled]} hitSlop={4}>
-      <Text style={styles.pillText} numberOfLines={1}>
-        {!!label && <Text style={styles.pillLabel}>{label}: </Text>}
-        <Text style={active ? styles.pillValueOn : undefined}>{text}</Text>
-      </Text>
+      {logos && !placeholderShown ? (
+        <View style={styles.pillLogoRow}>
+          {!!label && <Text style={[styles.pillText, styles.pillLabel]} numberOfLines={1}>{label}:</Text>}
+          <PlatformLabel text={text} size={14} fontSize={12.5} color={active ? colors.navy : colors.text} />
+        </View>
+      ) : (
+        <Text style={styles.pillText} numberOfLines={1}>
+          {!!label && <Text style={styles.pillLabel}>{label}: </Text>}
+          <Text style={active ? styles.pillValueOn : undefined}>{text}</Text>
+        </Text>
+      )}
       {active && onClear ? (
         <Pressable onPress={onClear} hitSlop={10} accessibilityLabel={`Clear ${label ?? ""}`}><X size={14} color={colors.textSoft} /></Pressable>
       ) : (
@@ -149,7 +185,9 @@ export function SearchMultiSelect({
   onChange,
   placeholder = "All",
   variant = "pill",
-  disabled
+  disabled,
+  icon,
+  logos
 }: {
   label: string;
   options: OptionsInput;
@@ -159,6 +197,10 @@ export function SearchMultiSelect({
   placeholder?: string;
   variant?: SelectVariant;
   disabled?: boolean;
+  /** toolbar-icon variant: icon before the label. */
+  icon?: React.ReactNode;
+  /** Options shown with their Meta / Google / Data logo (website renderLabel={PlatformLabel}). */
+  logos?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -184,6 +226,8 @@ export function SearchMultiSelect({
         onClear={() => onChange([])}
         disabled={disabled}
         count={selected.length}
+        icon={icon}
+        logos={logos && selected.length === 1}
       />
       <Sheet
         open={open}
@@ -214,7 +258,9 @@ export function SearchMultiSelect({
           return (
             <Pressable key={o.value} onPress={() => toggle(o.value)} style={styles.option}>
               <View style={[styles.box, on && styles.boxOn]}>{on && <Check size={12} color={colors.white} strokeWidth={3} />}</View>
-              <Text style={styles.optionText} numberOfLines={2}>{o.label}</Text>
+              {logos
+                ? <View style={styles.optionLogo}><PlatformLabel text={o.label} size={16} fontSize={14} color={colors.text} /></View>
+                : <Text style={styles.optionText} numberOfLines={2}>{o.label}</Text>}
             </Pressable>
           );
         })}
@@ -234,11 +280,17 @@ export function SearchSelect({
   variant = "pill",
   clearable = true,
   searchable = true,
-  disabled
+  disabled,
+  logos,
+  renderTrigger,
+  searchPlaceholder
 }: {
   label: string;
   options: OptionsInput;
   value: string;
+  /** Draw your own trigger (e.g. a status pill); call `open` to show the list. */
+  renderTrigger?: (open: () => void) => React.ReactNode;
+  searchPlaceholder?: string;
   onChange: (next: string) => void;
   placeholder?: string;
   variant?: SelectVariant;
@@ -247,6 +299,8 @@ export function SearchSelect({
   /** Short fixed lists (rows per page) don't need the search box. */
   searchable?: boolean;
   disabled?: boolean;
+  /** Options shown with their Meta / Google / Data logo (website renderLabel={PlatformLabel}). */
+  logos?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -255,10 +309,11 @@ export function SearchSelect({
   const current = opts.find(o => o.value === value);
   const hasValue = value !== "";
   const pick = (v: string) => { onChange(v); setOpen(false); };
+  const openList = () => { setQuery(""); setOpen(true); };
 
   return (
     <>
-      <Trigger
+      {renderTrigger ? renderTrigger(openList) : <Trigger
         variant={variant}
         label={label}
         text={current ? current.label : hasValue ? value : placeholder}
@@ -268,13 +323,15 @@ export function SearchSelect({
         onClear={clearable ? () => onChange("") : undefined}
         disabled={disabled}
         count={hasValue ? 1 : 0}
-      />
+        logos={logos && hasValue}
+      />}
       <Sheet
         open={open}
         title={label}
         query={query}
         onQuery={setQuery}
         searchable={searchable}
+        searchPlaceholder={searchPlaceholder}
         onClose={() => setOpen(false)}
         footer={clearable && hasValue ? (
           <View style={styles.footer}>
@@ -286,8 +343,15 @@ export function SearchSelect({
         {shown.length === 0 ? <Empty none={opts.length === 0} /> : shown.map(o => {
           const on = o.value === value;
           return (
-            <Pressable key={o.value} onPress={() => pick(o.value)} style={[styles.option, on && styles.optionOnRow]}>
-              <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>
+            <Pressable key={o.value} onPress={() => pick(o.value)} disabled={o.disabled} accessibilityState={{ disabled: !!o.disabled, selected: on }} style={[styles.option, on && styles.optionOnRow, o.disabled && styles.optionDisabled]}>
+              {logos
+                ? <View style={styles.optionLogo}><PlatformLabel text={o.label} size={16} fontSize={14} color={on ? colors.navy : colors.text} /></View>
+                : o.hint ? (
+                  <View style={styles.optionBody}>
+                    <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>
+                    <Text style={styles.optionHint}>{o.hint}</Text>
+                  </View>
+                ) : <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>}
               {on && <Check size={16} color={colors.navy} strokeWidth={2.6} />}
             </Pressable>
           );
@@ -304,6 +368,12 @@ const styles = StyleSheet.create({
   headerTextOn: { color: colors.navy },
   // website toolbar dropdown
   toolbar: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, height: 35, maxWidth: 200, backgroundColor: colors.white },
+  // website Reports filter button (toolbar-icon)
+  iconTool: { flexDirection: "row", alignItems: "center", gap: 7, borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, paddingHorizontal: 12, height: 40, maxWidth: 220, backgroundColor: colors.white },
+  iconToolPressed: { backgroundColor: "#F8FAFC" },
+  iconToolText: { fontSize: 13, fontWeight: "500", color: colors.text, flexShrink: 1 },
+  countBadge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: colors.navy, alignItems: "center", justifyContent: "center" },
+  countText: { fontSize: 10.5, fontWeight: "700", color: colors.white },
   // pill trigger (toolbar)
   pill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 7, paddingHorizontal: 10, height: 34, maxWidth: 220, backgroundColor: colors.white },
   pillText: { fontSize: 12.5, color: colors.text, flexShrink: 1 },
@@ -329,7 +399,14 @@ const styles = StyleSheet.create({
   box: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: "#94A3B8", alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   optionText: { flex: 1, fontSize: 14, color: colors.text },
+  optionLogo: { flex: 1, flexDirection: "row", minWidth: 0 },
+  fieldLogoValue: { flex: 1, flexDirection: "row", minWidth: 0 },
+  pillLogoRow: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 },
   optionOn: { color: colors.navy, fontWeight: "600" },
+  // website: disabled options opacity-40, reason shown (title tooltip there).
+  optionDisabled: { opacity: 0.45 },
+  optionBody: { flex: 1, paddingVertical: 8, gap: 3 },
+  optionHint: { fontSize: 11.5, color: colors.textSoft },
   footer: { flexDirection: "row", gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderTopColor: colors.border },
   btnGhost: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
   btnGhostText: { fontSize: 14, fontWeight: "600", color: colors.textMid },

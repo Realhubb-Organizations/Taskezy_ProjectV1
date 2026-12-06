@@ -20,13 +20,9 @@ import { useServerPages } from "../components/useServerPages";
 import { Sheet } from "../components/LeadActionSheets";
 import WebIcon from "../components/WebIcon";
 import { colors } from "../theme";
+import PlatformLabel from "../components/PlatformLabel";
 
 export const WHATSAPP_ICON = require("../../assets/icons/whatsapp.png");
-// Same Meta / Google icons the website's Campaigns column uses (ContactIcons.tsx).
-const PLATFORM_ICON: Record<AdPlatform, { uri: string }> = {
-  Meta: { uri: "https://img.icons8.com/?size=100&id=wA5rN96FVDtq&format=png&color=000000" },
-  Google: { uri: "https://img.icons8.com/?size=100&id=4hR4Ih04Je2t&format=png&color=000000" }
-};
 
 const fmtAdded = (iso: string) => {
   const d = new Date(iso);
@@ -219,7 +215,8 @@ export default function PropertiesScreen({
           {!!team && <View style={styles.cell}><WebIcon name="agent" size={14} /><Text style={styles.cellText} numberOfLines={1}>{team}</Text></View>}
           {showCampaigns && !!platforms.get(p.name)?.length && (
             <View style={styles.cell} accessibilityLabel={`Campaigns: ${platforms.get(p.name)!.join(" & ")}`}>
-              {platforms.get(p.name)!.map(pl => <Image key={pl} source={PLATFORM_ICON[pl]} style={styles.platformIcon} />)}
+              {/* Website Campaigns column: <MetaIcon /> / <GoogleIcon /> (ContactIcons.tsx). */}
+              {platforms.get(p.name)!.map(pl => <PlatformLabel key={pl} text={pl} iconOnly size={16} />)}
             </View>
           )}
         </View>
@@ -329,6 +326,5 @@ const styles = StyleSheet.create({
   menuText: { fontSize: 15, color: colors.text },
   menuDanger: { color: colors.error },
   waIcon: { width: 18, height: 18 },
-  platformIcon: { width: 16, height: 16 },
   menuLine: { height: 1, backgroundColor: "#F1F5F9", marginVertical: 4 }
 });

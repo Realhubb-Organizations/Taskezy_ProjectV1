@@ -5,7 +5,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Check } from "lucide-react-native";
+import { Check, CheckSquare, UserX, X } from "lucide-react-native";
 import { colors } from "../theme";
 import { useBackHandler } from "../backStack";
 
@@ -70,11 +70,22 @@ export function SelectableRow({ selecting, selected, onToggle, children }: {
   );
 }
 
-/** The small "Select" / "Cancel" text button for the list's header row. */
+/** "Select" / "Cancel" — an outlined toolbar button, same box as "All Time" / "Settings". */
 export function SelectButton({ selecting, onStart, onExit }: { selecting: boolean; onStart: () => void; onExit: () => void }) {
   return (
-    <Pressable onPress={selecting ? onExit : onStart} hitSlop={8} style={styles.selectBtn}>
+    <Pressable onPress={selecting ? onExit : onStart} hitSlop={4} style={styles.selectBtn} accessibilityLabel={selecting ? "Cancel select" : "Select"}>
+      {selecting ? <X size={13} color={colors.link} /> : <CheckSquare size={13} color={colors.link} />}
       <Text style={styles.selectText}>{selecting ? "Cancel" : "Select"}</Text>
+    </Pressable>
+  );
+}
+
+/** "Unassigned" quick filter for the toolbar — outlined; navy fill when on. */
+export function UnassignedButton({ on, onPress }: { on: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={4} style={[styles.selectBtn, on && styles.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel="Show unassigned leads">
+      <UserX size={13} color={on ? colors.white : colors.link} />
+      <Text style={[styles.selectText, on && styles.toggleOnText]}>Unassigned</Text>
     </Pressable>
   );
 }
@@ -127,8 +138,10 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   card: { flex: 1, borderRadius: 17, borderWidth: 1.5, borderColor: "transparent" },
   cardOn: { borderColor: colors.navy },
-  selectBtn: { paddingHorizontal: 4, paddingVertical: 2 },
-  selectText: { fontSize: 13, fontWeight: "700", color: colors.navy },
+  selectBtn: { height: 35, paddingHorizontal: 12, borderRadius: 6.5, borderWidth: 0.5, borderColor: "#000000", backgroundColor: colors.white, flexDirection: "row", alignItems: "center", gap: 7 },
+  selectText: { fontSize: 12.5, color: colors.text },
+  toggleOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  toggleOnText: { color: colors.white, fontWeight: "600" },
   bar: { backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, paddingHorizontal: 16, gap: 10 },
   barTop: { flexDirection: "row", alignItems: "center", gap: 16 },
   count: { flex: 1, fontSize: 14, fontWeight: "700", color: colors.text },

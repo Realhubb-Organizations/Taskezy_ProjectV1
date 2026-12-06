@@ -109,7 +109,7 @@ export default function AddLeadScreen({ user, onDone, onBulkClose }: {
           <SelectField label="Status" placeholder="Select Status" clearable value={status} onChange={setStatus}
             options={STATUS_OPTIONS.filter(s => s !== "Revived Lead").map(s => ({ value: s, label: s }))} />
         )}
-        <SelectField label="Source" placeholder="Select source" value={source} onChange={setSource} options={SOURCES.map(s => ({ value: s, label: s }))} />
+        <SelectField label="Source" placeholder="Select source" value={source} onChange={setSource} options={SOURCES.map(s => ({ value: s, label: s }))} logos />
         <SelectField label="Assigned To" required placeholder="Select Member" value={agentId} onChange={setAgentId} options={agentOptions} error={errors.agent} />
         <SelectField label="Property" placeholder="Unassigned Project" value={propertyId} onChange={setPropertyId}
           options={[{ value: NO_PROPERTY, label: "Unassigned Project" }, ...properties.map(p => ({ value: p.id, label: p.name }))]} />

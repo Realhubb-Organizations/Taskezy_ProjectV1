@@ -113,7 +113,7 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
     <View style={styles.wrap}>
       <View style={styles.rangeRow}>
         <Text style={styles.rangeLabel}>Report Date Range</Text>
-        <RangePicker value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
+        <RangePicker variant="toolbar" value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
       </View>
 
       <View style={styles.note}>
@@ -220,7 +220,7 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
 const LINE = "#EDEFF3";
 const styles = StyleSheet.create({
   wrap: { gap: 12 },
-  rangeRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
+  rangeRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 },
   rangeLabel: { fontSize: 12, fontWeight: "600", color: colors.textSoft },
   note: { backgroundColor: colors.white, borderRadius: 12, borderWidth: 1, borderColor: LINE, padding: 12 },
   noteText: { fontSize: 11.5, lineHeight: 17, color: colors.textSoft },

@@ -6,10 +6,11 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { Check, ChevronDown, Search, X } from "lucide-react-native";
 import { colors } from "../theme";
 import CenterDialog, { dialogStyles } from "./CenterDialog";
+import PlatformLabel from "./PlatformLabel";
 
 export interface Option { value: string; label: string }
 
-export default function SelectField({ label, required, placeholder, options, value, onChange, error, clearable }: {
+export default function SelectField({ label, required, placeholder, options, value, onChange, error, clearable, logos }: {
   label: string;
   required?: boolean;
   placeholder: string;
@@ -18,6 +19,8 @@ export default function SelectField({ label, required, placeholder, options, val
   onChange: (v: string) => void;
   error?: string;
   clearable?: boolean;
+  /** Options shown with their Meta / Google / Data logo (website renderLabel={PlatformLabel}). */
+  logos?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -28,7 +31,9 @@ export default function SelectField({ label, required, placeholder, options, val
     <View style={styles.wrap}>
       <Text style={styles.label}>{label}{required && <Text style={styles.star}> *</Text>}</Text>
       <Pressable onPress={() => { setQuery(""); setOpen(true); }} style={[styles.box, !!error && styles.boxError]}>
-        <Text style={[styles.value, !current && styles.placeholder]} numberOfLines={1}>{current ? current.label : placeholder}</Text>
+        {logos && current
+          ? <View style={styles.logoValue}><PlatformLabel text={current.label} size={16} fontSize={14} color={colors.text} /></View>
+          : <Text style={[styles.value, !current && styles.placeholder]} numberOfLines={1}>{current ? current.label : placeholder}</Text>}
         {clearable && !!value
           ? <Pressable onPress={() => onChange("")} hitSlop={10} accessibilityLabel={`Clear ${label}`}><X size={16} color={colors.textSoft} /></Pressable>
           : <ChevronDown size={16} color={colors.textSoft} />}
@@ -60,7 +65,9 @@ export default function SelectField({ label, required, placeholder, options, val
             const on = o.value === value;
             return (
               <Pressable key={o.value} onPress={() => { onChange(o.value); setOpen(false); }} style={[styles.option, on && styles.optionOnRow]}>
-                <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>
+                {logos
+                  ? <View style={styles.logoValue}><PlatformLabel text={o.label} size={16} fontSize={14.5} color={on ? colors.navy : colors.text} /></View>
+                  : <Text style={[styles.optionText, on && styles.optionOn]} numberOfLines={2}>{o.label}</Text>}
                 {on && <Check size={16} color={colors.navy} strokeWidth={2.6} />}
               </Pressable>
             );
@@ -78,6 +85,7 @@ const styles = StyleSheet.create({
   box: { height: 46, borderWidth: 1, borderColor: colors.border, borderRadius: 11, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: colors.white },
   boxError: { borderColor: "#FCA5A5" },
   value: { flex: 1, fontSize: 14, color: colors.text },
+  logoValue: { flex: 1, flexDirection: "row", minWidth: 0 },
   placeholder: { color: colors.textFaint },
   error: { fontSize: 12, color: colors.error },
   search: { marginHorizontal: 16, marginTop: 12, marginBottom: 6, height: 42, borderRadius: 9, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },

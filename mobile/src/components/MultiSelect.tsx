@@ -11,7 +11,9 @@ export default function MultiSelect({
   selected,
   onChange,
   variant = "pill",
-  disabled
+  disabled,
+  icon,
+  logos
 }: {
   label: string;
   allLabel?: string;
@@ -20,6 +22,10 @@ export default function MultiSelect({
   onChange: (next: string[]) => void;
   variant?: SelectVariant;
   disabled?: boolean;
+  /** toolbar-icon variant: icon before the label (website Reports filters). */
+  icon?: React.ReactNode;
+  /** Options shown with their Meta / Google / Data logo (website renderLabel={PlatformLabel}). */
+  logos?: boolean;
 }) {
   return (
     <SearchMultiSelect
@@ -30,6 +36,8 @@ export default function MultiSelect({
       onChange={onChange}
       variant={variant}
       disabled={disabled}
+      icon={icon}
+      logos={logos}
     />
   );
 }

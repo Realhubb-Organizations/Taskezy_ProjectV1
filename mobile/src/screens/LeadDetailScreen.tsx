@@ -1,24 +1,33 @@
-// Phone version of the website's LeadDetailDrawer: header (name, status,
-// phone/email with copy for Admin), Change Status, next call, Notes (edit),
-// details, Ad source (Admin) and Activity History.
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+// Phone version of the website's LeadDetailDrawer: header (name, phone/email
+// with copy for Admin, Campaign ▾ for Admin), Current Status pill (tap to
+// change), Notes ▾ (inline editor), Last Updated / Source, details and
+// Activity History.
+import CenterDialog from "../components/CenterDialog";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Image, Keyboard, Modal, Pressable, ScrollView, ScrollViewInstance, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ArrowRight, Check, Copy, Pencil, Phone, X } from "lucide-react-native";
+import { ArrowRight, Check, ChevronDown, Copy, Mail, Phone, X } from "lucide-react-native";
 import { apiGetLead, apiListAllProperties, apiUpdateLeadNote, ApiLeadRow, ApiPropertyRow } from "../api";
 import { PropertySheet, ReassignSheet, ScheduleCallSheet } from "../components/LeadActionSheets";
 import { displayEmail, displayPhone, formatTaskClock, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
 import { nextCallFor, normalizeCallResult } from "../dataCalling";
 import { fullName, useDirectory } from "../directory";
 import { changeLeadStatus } from "../leadStatusChange";
-import { CALL_SCHEDULE_STATUSES, canChangeLeadStatus, deriveActivityTimeline, LeadStatus, STATUS_LOCKED_HINT, statusChoices, statusOf } from "../leadStatus";
+import { CALL_SCHEDULE_STATUSES, canChangeLeadStatus, deriveActivityTimeline, LeadStatus, STATUS_LOCKED_HINT, statusBorder, statusChoices, statusColors, statusOf } from "../leadStatus";
 import StatusChip from "../components/StatusChip";
+import { SearchSelect } from "../components/SearchSelect";
+import KeyboardPage from "../components/KeyboardPage";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
 import WebIcon from "../components/WebIcon";
+import PlatformLabel from "../components/PlatformLabel";
 import LoadError from "../components/LoadError";
 import { colors } from "../theme";
 import { useKeyboardHeight } from "../useKeyboardHeight";
+
+// Website drawer: the note editor's disabled "Update note" — plain grey.
+const OFF_BG = "#E5E7EB";
+const OFF_TEXT = "#9CA3AF";
 
 const WHATSAPP_ICON = require("../../assets/icons/whatsapp.png");
 
@@ -40,14 +49,6 @@ const lastActivity = (l: ApiLeadRow): string => {
   return newest ? fmtLogTime(newest) : l.created_at ? fmtLogTime(l.created_at) : "—";
 };
 
-// Website ContactIcons platformFromText — the Admin's Source label.
-const platformOf = (text: string): string => {
-  if (/meta|facebook|instagram/i.test(text)) return "Meta";
-  if (/google/i.test(text)) return "Google";
-  if (/^(data|bulk upload)$/i.test(text.trim())) return "Data";
-  return text;
-};
-
 export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: string; user: SessionUser; onChanged: () => void }) {
   const { users, properties, ready: directoryReady } = useDirectory();
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -62,8 +63,12 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
   };
   const [lead, setLead] = useState<ApiLeadRow | null>(null);
   const [error, setError] = useState("");
-  const [statusOpen, setStatusOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [savingStatus, setSavingStatus] = useState(false);
+  // Website "Notes ▾" (note editor under the status row) and "Campaign ▾" (ad details) — both closed at first.
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [campaignOpen, setCampaignOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -71,6 +76,17 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
     apiGetLead(leadId).then(l => { setLead(l); setError(""); }).catch(err => setError(err instanceof Error ? err.message : "Could not load this lead."));
   }, [leadId]);
   useEffect(() => { load(); }, [load]);
+  // The box starts with the saved note (and again after it's saved / reloaded).
+  const savedNote = lead?.notes ?? "";
+  const [draftFor, setDraftFor] = useState<string | null>(null);
+  if (lead && draftFor !== savedNote) { setDraftFor(savedNote); setNoteDraft(savedNote); }
+
+  // Keep the note box and "Update note" above the keyboard: KeyboardPage
+  // shrinks the page, then this scrolls the panel into the visible part.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollY = useRef(0);
+  const viewH = useRef(0);
+  const headY = useRef(0);
 
   // Call / WhatsApp + the after-call feedback form (website callTrigger.ts + CallFeedbackGate).
   const calls = useCallFeedback(user, { onMessage: setMessage, onDone: () => { load(); onChanged(); } });
@@ -117,41 +133,94 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
     setTimeout(() => setCopied(null), 1500);
   };
 
-  const changeStatus = async (next: LeadStatus) => {
-    // Status + the calendar entry the website adds for Booked / EOI.
-    await changeLeadStatus(lead, next);
-    setMessage(`Status updated to: ${next}`);
-    load();
-    onChanged();
+  // ---- Current Status ▾ — website drawer: the current status (ticked) plus
+  // the statuses the rules allow from it (nextStatusOptions); greyed out with
+  // the reason: no going back after Followup/Site Visit, Dead Lead before
+  // 15 calling days (non-Admin) — withDeadLeadGate. ----
+  const choices = statusChoices(lead, admin);
+  const statusOptions = [
+    { value: status, label: status },
+    ...choices.map(c => ({ value: c.status, label: c.status, disabled: c.disabled, hint: c.hint }))
+  ];
+  const saveStatus = async (next: LeadStatus) => {
+    setSavingStatus(true);
+    try {
+      // Status + the calendar entry the website adds for Booked / EOI.
+      await changeLeadStatus(lead, next);
+      setMessage(`Status updated to: ${next}`);
+      load();
+      onChanged();
+    } catch (err) {
+      Alert.alert("Status not changed", err instanceof Error ? err.message : "Could not change the status. Please try again.");
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+  const pickStatus = (value: string) => {
+    const next = value as LeadStatus;
+    if (savingStatus || next === status) return;
+    const choice = choices.find(c => c.status === next);
+    if (!choice || choice.disabled) return;
+    // Website: an "Optional" step asks first.
+    if (choice.needsConfirm) {
+      Alert.alert(`Move to "${next}"?`, `This isn't a typical next step from "${status}" — confirm you want to do this anyway.`, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Yes, move it", onPress: () => { saveStatus(next); } }
+      ]);
+      return;
+    }
+    saveStatus(next);
   };
 
-  const saveNote = async (note: string) => {
-    await apiUpdateLeadNote(lead.id, note);
-    setMessage("Note saved.");
-    load();
-    onChanged();
+  // ---- Notes ▾ — website handleSaveNote ----
+  const noteChanged = !!noteDraft.trim() && noteDraft.trim() !== savedNote;
+  const saveNote = async () => {
+    const note = noteDraft.trim();
+    if (!note || note === savedNote || savingNote) return;
+    setSavingNote(true);
+    try {
+      await apiUpdateLeadNote(lead.id, note);
+      setNotesOpen(false);
+      Keyboard.dismiss();
+      setMessage("Note saved.");
+      load();
+      onChanged();
+    } catch (err) {
+      Alert.alert("Note not saved", err instanceof Error ? err.message : "Could not save the note. Please try again.");
+    } finally {
+      setSavingNote(false);
+    }
   };
+
+  // Campaign ▾ — website adFields: Admin only, only the fields the lead has.
+  const adFields = admin ? [
+    ...(lead.meta_page_name ? [{ label: "Meta Page", value: lead.meta_page_name }] : []),
+    ...(lead.meta_form_id ? [{ label: "Lead Form ID", value: lead.meta_form_id }] : []),
+    ...(lead.campaign ? [{ label: "Campaign", value: lead.campaign }] : [])
+  ] : [];
+  // Website callSubStatusOf: Qualified / Unqualified of a Connected call, shown before the status.
+  const callResult = normalizeCallResult(lead.call_status, lead.call_sub_status);
+  const subStatus = callResult.callStatus === "Connected" && (callResult.callSubStatus === "Qualified" || callResult.callSubStatus === "Unqualified") ? callResult.callSubStatus : null;
+  const pill = statusColors(status);
 
   const timeline = deriveActivityTimeline(lead.logs || []);
 
   return (
-    <View style={styles.flex}>
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-        <View style={styles.head}>
-          <View style={styles.titleRow}>
-            <View style={styles.nameRow}>
-              <Text style={styles.name}>{lead.name}</Text>
-              <StatusChip label={status} />
-              {/* MissedCountBadge: Admins and Managers only */}
-              {isAdminOrManager(user) && !!lead.missed_task_count && <Text style={styles.missed}>Missed ×{lead.missed_task_count}</Text>}
-            </View>
-            {/* Small "✎ Status" on the right — opens Change Status. */}
-            {canEdit && (
-              <Pressable onPress={() => setStatusOpen(true)} style={styles.statusBtn} accessibilityLabel="Change Status" hitSlop={6}>
-                <Pencil size={13} color={colors.white} />
-                <Text style={styles.statusBtnText}>Status</Text>
-              </Pressable>
-            )}
+    <KeyboardPage style={styles.flex}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.flex}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        onLayout={e => { viewH.current = e.nativeEvent.layout.height; }}
+        onScroll={e => { scrollY.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={32}
+      >
+        <View style={styles.head} onLayout={e => { headY.current = e.nativeEvent.layout.y; }}>
+          <View style={styles.nameRow}>
+            <Text style={styles.name}>{lead.name}</Text>
+            {/* MissedCountBadge: Admins and Managers only */}
+            {isAdminOrManager(user) && !!lead.missed_task_count && <Text style={styles.missed}>Missed ×{lead.missed_task_count}</Text>}
           </View>
           <View style={styles.contactRow}>
             <WebIcon name="calllog" size={15} />
@@ -161,14 +230,36 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
                 {copied === "phone" ? <Check size={15} color="#059669" /> : <Copy size={15} color={colors.textFaint} />}
               </Pressable>
             )}
-          </View>
-          <View style={styles.contactRow}>
-            <Text style={styles.email}>{lead.email ? displayEmail(lead.email, user) : "No email"}</Text>
-            {admin && !!lead.email && (
-              <Pressable onPress={() => copy("email", lead.email!)} hitSlop={10} accessibilityLabel="Copy email">
-                {copied === "email" ? <Check size={15} color="#059669" /> : <Copy size={15} color={colors.textFaint} />}
+            {/* Website: "Campaign ▾" at the right of the phone row — Admin only, when the lead has ad details. */}
+            {adFields.length > 0 && (
+              <Pressable onPress={() => setCampaignOpen(o => !o)} style={styles.toggle} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: campaignOpen }} accessibilityLabel="Campaign">
+                <Text style={styles.toggleText}>Campaign</Text>
+                <ChevronDown size={14} color={colors.text} style={campaignOpen ? styles.flip : undefined} />
               </Pressable>
             )}
+          </View>
+          {campaignOpen && adFields.length > 0 && (
+            <View style={styles.campaignBox}>
+              {adFields.map(f => (
+                <View key={f.label}>
+                  <Text style={styles.campaignLabel}>{f.label} :</Text>
+                  <Text style={styles.campaignValue} selectable>{f.value}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          <View style={styles.contactRow}>
+            <Mail size={15} color={lead.email ? colors.textSoft : "#CBD5E1"} />
+            {lead.email ? (
+              <>
+                <Text style={styles.email}>{displayEmail(lead.email, user)}</Text>
+                {admin && (
+                  <Pressable onPress={() => copy("email", lead.email!)} hitSlop={10} accessibilityLabel="Copy email">
+                    {copied === "email" ? <Check size={15} color="#059669" /> : <Copy size={15} color={colors.textFaint} />}
+                  </Pressable>
+                )}
+              </>
+            ) : <Text style={styles.noEmail}>No email</Text>}
           </View>
 
           {/* Website lead panel: WhatsApp and Call. The real number is used; only the text above is masked. */}
@@ -183,53 +274,139 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
             </Pressable>
           </View>
 
+          {/* Website: "Current Status :" + pill (tap to change) ... "Notes ▾" on the right. */}
+          <View style={styles.statusRow}>
+            <View style={styles.statusLeft}>
+              <Text style={styles.statusLabel}>Current Status :</Text>
+              {!!subStatus && (
+                <View style={[styles.subBadge, subStatus === "Qualified" ? styles.subOk : styles.subBad]}>
+                  <Text style={[styles.subText, { color: subStatus === "Qualified" ? "#047857" : "#DC2626" }]}>{subStatus}</Text>
+                </View>
+              )}
+              {canEdit ? (
+                <SearchSelect
+                  label="Change Status"
+                  options={statusOptions}
+                  value={status}
+                  onChange={pickStatus}
+                  clearable={false}
+                  searchPlaceholder="Search status..."
+                  renderTrigger={open => (
+                    <Pressable onPress={open} disabled={savingStatus} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Status: ${status}. Change status`}
+                      style={[styles.pill, { backgroundColor: pill.bg, borderColor: statusBorder(status) }, savingStatus && styles.dim]}>
+                      <Text style={[styles.pillText, { color: pill.fg }]} numberOfLines={1}>{savingStatus ? "Saving..." : status}</Text>
+                      <ChevronDown size={13} color={pill.fg} />
+                    </Pressable>
+                  )}
+                />
+              ) : (
+                <View style={[styles.pill, { backgroundColor: pill.bg, borderColor: statusBorder(status) }]} accessibilityLabel={`Status: ${status}`}>
+                  <Text style={[styles.pillText, { color: pill.fg }]} numberOfLines={1}>{status}</Text>
+                </View>
+              )}
+            </View>
+            <Pressable onPress={() => setNotesOpen(o => !o)} style={styles.toggle} hitSlop={8} accessibilityRole="button" accessibilityState={{ expanded: notesOpen }} accessibilityLabel="Notes">
+              <WebIcon name="notes" size={15} color={colors.text} />
+              <Text style={styles.toggleText}>Notes</Text>
+              <ChevronDown size={14} color={colors.text} style={notesOpen ? styles.flip : undefined} />
+            </Pressable>
+          </View>
+
           <View style={styles.updatedRow}>
             <Text style={styles.updated}>Last Updated : <Text style={styles.updatedValue}>{lastActivity(lead)}</Text></Text>
             {/* Ad-source attribution — Admin-only on the website. */}
             {admin && (
               <View style={styles.sourceRow}>
                 <Text style={styles.updated}>Source : </Text>
-                <WebIcon name="campaigns" size={13} />
-                <Text style={styles.updatedValue} numberOfLines={1}>{platformOf(lead.source || lead.campaign || "Direct / Manual Entry")}</Text>
+                {/* Website drawer: <PlatformLabel ... iconOnly /> — just the logo, text when no platform. */}
+                <PlatformLabel text={lead.source || lead.campaign || "Direct / Manual Entry"} iconOnly size={15} fontSize={12.5} color={colors.textSoft} />
               </View>
             )}
           </View>
+
+          {/* Notes ▾ — opens the lead's note in a centred popup. Owner / their manager / Admin edit it; others read it. */}
+          <CenterDialog
+            open={notesOpen}
+            title="Notes"
+            onClose={() => setNotesOpen(false)}
+            footer={canEdit ? (
+              <View style={styles.noteFoot}>
+                <Text style={styles.noteMeta} numberOfLines={2}>
+                  {lead.notes_updated_by_name ? `Last edited by ${lead.notes_updated_by_name}` : ""}
+                </Text>
+                <Pressable onPress={saveNote} disabled={!noteChanged || savingNote} style={[styles.noteBtn, !noteChanged && styles.noteBtnOff, savingNote && styles.dim]} accessibilityRole="button">
+                  <Text style={[styles.noteBtnText, !noteChanged && styles.noteBtnTextOff]}>{savingNote ? "Saving..." : savedNote ? "Update note" : "Save note"}</Text>
+                </Pressable>
+              </View>
+            ) : undefined}
+          >
+            <View style={styles.notePanel}>
+              {canEdit ? (
+                <TextInput
+                  value={noteDraft}
+                  onChangeText={setNoteDraft}
+                  placeholder="Write a note about this lead — e.g. Wants a 3BHK under 1.5 Cr, call after 6 pm"
+                  placeholderTextColor={colors.textFaint}
+                  multiline
+                  maxLength={2000}
+                  style={styles.noteBox}
+                  textAlignVertical="top"
+                  accessibilityLabel="Lead note"
+                />
+              ) : (
+                <>
+                  <Text style={styles.noteText}>{savedNote || "No note yet."}</Text>
+                  {!!lead.notes_updated_by_name && <Text style={styles.noteMeta}>Last edited by {lead.notes_updated_by_name}</Text>}
+                </>
+              )}
+            </View>
+          </CenterDialog>
 
           {!canEdit && <Text style={styles.locked}>{STATUS_LOCKED_HINT}</Text>}
         </View>
 
         {!!message && <View style={styles.banner}><Check size={15} color="#047857" /><Text style={styles.bannerText}>{message}</Text></View>}
 
-        <View style={[styles.nextBox, overdue && styles.nextBoxOverdue, dueNow && styles.nextBoxDue]}>
-          <WebIcon name="calllog" size={18} color={overdue ? "#B91C1C" : dueNow ? "#B45309" : undefined} />
-          <View style={styles.flex}>
-            <Text style={[styles.nextLabel, overdue && styles.overdueText, dueNow && styles.dueText]}>{overdue ? "NEXT CALL · OVERDUE" : dueNow ? "NEXT CALL · DUE NOW" : "NEXT CALL"}</Text>
-            <Text style={styles.nextValue}>{next ? fmtDateTime(lead.task_due_at) : "Not scheduled"}</Text>
-          </View>
-          {canSchedule && <Pressable onPress={() => setScheduleOpen(true)} hitSlop={8}><Text style={styles.link}>Schedule Call</Text></Pressable>}
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.cardTitleRow}>
-            <View style={styles.titleWithIcon}><WebIcon name="notes" size={15} color={colors.text} /><Text style={styles.cardTitle}>Notes</Text></View>
-            {canEdit && <Pressable onPress={() => setNoteOpen(true)} hitSlop={8}><Text style={styles.link}>{lead.notes ? "Edit" : "Add note"}</Text></Pressable>}
-          </View>
-          <Text style={styles.noteText}>{lead.notes || "No note yet."}</Text>
-          {!!lead.notes_updated_by_name && <Text style={styles.meta}>Last edited by {lead.notes_updated_by_name} · {fmtDateTime(lead.notes_updated_at)}</Text>}
-        </View>
-
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Details</Text>
-          <Row icon={<WebIcon name="agent" size={15} />} label="Assigned To" value={assignedTo} />
-          <Row icon={<WebIcon name="agent" size={15} />} label="Reassigned To" value={reassignedTo}
-            action={canReassign && reassignTargets.length > 0 ? { label: "Reassign", onPress: () => setReassignOpen(true) } : undefined} />
-          <Row icon={<WebIcon name="properties" size={15} />} label="Property" value={shownProperty || "Not set"}
-            tag={<View style={[styles.tag, shownProperty ? styles.tagOn : null]}><Text style={[styles.tagText, shownProperty ? styles.tagOnText : null]}>{shownProperty ? "Assigned" : "Unassigned"}</Text></View>}
-            action={canEditProperty ? { label: "Change", onPress: () => {
-              if (isDataCallingLead && !dcProperties) loadDcProperties();
-              setPropertyOpen(true);
-            } } : undefined} />
-          <Row icon={<WebIcon name="calendar" size={15} />} label="Captured at" value={fmtDateTime(lead.created_at)} last />
+          {/* Website LeadDetailDrawer grid: 2 columns of "Label :" over value. */}
+          <View style={styles.grid}>
+            <Field label="Assigned To">
+              <View style={styles.valueRow}><WebIcon name="agent" size={15} /><Text style={styles.fieldValue} numberOfLines={1}>{assignedTo}</Text></View>
+            </Field>
+            <Field label="Property" extra={
+              <View style={[styles.tag, shownProperty ? styles.tagOn : null]}><Text style={[styles.tagText, shownProperty ? styles.tagOnText : null]}>{shownProperty ? "Assigned" : "Unassigned"}</Text></View>
+            }>
+              {canEditProperty ? (
+                <Picker text={shownProperty || "Not set"} label="Change property" onPress={() => {
+                  if (isDataCallingLead && !dcProperties) loadDcProperties();
+                  setPropertyOpen(true);
+                }} />
+              ) : <Text style={styles.fieldValue} numberOfLines={2}>{shownProperty || "Not set"}</Text>}
+            </Field>
+            <Field label="Reassigned To">
+              {canReassign && reassignTargets.length > 0 ? (
+                <Picker text={reassignedTo === "—" ? "Select" : reassignedTo} label="Reassign" onPress={() => setReassignOpen(true)} />
+              ) : (
+                <View style={styles.valueRow}>
+                  {reassignedTo !== "—" && <WebIcon name="agent" size={15} />}
+                  <Text style={styles.fieldValue} numberOfLines={1}>{reassignedTo}</Text>
+                </View>
+              )}
+            </Field>
+            <Field label="Captured at"><Text style={styles.fieldValue}>{fmtDateTime(lead.created_at)}</Text></Field>
+            {/* Website lib/followups.ts nextCallFor colouring: amber "Due now", red "Overdue". */}
+            <Field label="Next Call Date">
+              <Text style={[styles.fieldValue, overdue && styles.overdueText, dueNow && styles.dueText]}>
+                {overdue && <Text style={styles.callFlag}>OVERDUE </Text>}
+                {dueNow && <Text style={styles.callFlag}>DUE NOW </Text>}
+                {next ? fmtDateTime(lead.task_due_at) : "—"}
+              </Text>
+            </Field>
+            {canSchedule && (
+              <Field label="Schedule Call"><Picker text="Select" label="Schedule Call" onPress={() => setScheduleOpen(true)} /></Field>
+            )}
+          </View>
         </View>
 
         {/* Where a lead from Data Calling started (website "Data Calling History"). */}
@@ -249,16 +426,6 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
             </View>
           );
         })()}
-
-        {/* Ad-source attribution — Admin-only on the website. */}
-        {admin && (lead.campaign || lead.meta_page_name || lead.meta_form_id) && (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Ad source</Text>
-            {!!lead.campaign && <Row icon={<WebIcon name="campaigns" size={15} />} label="Campaign" value={lead.campaign} />}
-            {!!lead.meta_page_name && <Row icon={<WebIcon name="campaigns" size={15} />} label="Meta Page" value={lead.meta_page_name} />}
-            {!!lead.meta_form_id && <Row icon={<WebIcon name="campaigns" size={15} />} label="Lead Form ID" value={lead.meta_form_id} last />}
-          </View>
-        )}
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Activity History</Text>
@@ -295,15 +462,13 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
         </View>
       </ScrollView>
 
-      <StatusSheet open={statusOpen} lead={lead} isAdmin={admin} onClose={() => setStatusOpen(false)} onSave={changeStatus} />
       <ScheduleCallSheet open={scheduleOpen} lead={lead} onClose={() => setScheduleOpen(false)} onSaved={afterAction} />
       <ReassignSheet open={reassignOpen} lead={lead} targets={reassignTargets} onClose={() => setReassignOpen(false)} onSaved={afterAction} />
       <PropertySheet open={propertyOpen} lead={lead} isDataCalling={isDataCallingLead} current={shownProperty}
         options={(isDataCallingLead ? dcProperties : directoryReady ? properties : null)?.map(p => ({ id: p.id, name: p.name })) ?? null}
         loadFailed={isDataCallingLead && dcPropertiesFailed} onRetry={loadDcProperties}
         onClose={() => setPropertyOpen(false)} onSaved={afterAction} />
-      <NoteSheet open={noteOpen} initial={lead.notes || ""} onClose={() => setNoteOpen(false)} onSave={saveNote} />
-    </View>
+    </KeyboardPage>
   );
 }
 
@@ -314,6 +479,26 @@ function Row({ icon, label, value, last, action, tag }: { icon: React.ReactNode;
       <Text style={styles.rowValue} numberOfLines={2}>{value}</Text>
       {action && <Pressable onPress={action.onPress} hitSlop={8}><Text style={styles.rowAction}>{action.label}</Text></Pressable>}
     </View>
+  );
+}
+
+// One cell of the Details grid (website metaFields): bold "Label :" over its value.
+function Field({ label, extra, children }: { label: string; extra?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <View style={styles.field}>
+      <View style={styles.fieldLabelRow}><Text style={styles.fieldLabel}>{label} :</Text>{extra}</View>
+      {children}
+    </View>
+  );
+}
+
+// Website inline SearchableSelect look: value + small grey chevron; tap opens the sheet.
+function Picker({ text, label, onPress }: { text: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityLabel={label} style={styles.valueRow}>
+      <Text style={[styles.fieldValue, styles.pickerText]} numberOfLines={1}>{text}</Text>
+      <ChevronDown size={15} color={colors.textFaint} />
+    </Pressable>
   );
 }
 
@@ -384,56 +569,44 @@ export function StatusSheet({ open, lead, isAdmin: admin, onClose, onSave }: { o
   );
 }
 
-function NoteSheet({ open, initial, onClose, onSave }: { open: boolean; initial: string; onClose: () => void; onSave: (n: string) => Promise<void> }) {
-  const [text, setText] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => { if (open) { setText(initial); setError(""); } }, [open, initial]);
-  const save = async () => {
-    setSaving(true);
-    setError("");
-    try {
-      await onSave(text.trim());
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the note.");
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Sheet open={open} title={initial ? "Edit note" : "Add note"} onClose={onClose}>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        placeholder="e.g. Wants a 3BHK under 1.5 Cr, call after 6 pm"
-        placeholderTextColor={colors.textFaint}
-        multiline
-        maxLength={2000}
-        style={styles.noteInput}
-        textAlignVertical="top"
-      />
-      {!!error && <Text style={styles.error}>{error}</Text>}
-      <Pressable onPress={save} disabled={saving || !text.trim()} style={[styles.primary, !text.trim() && styles.primaryOff, saving && styles.disabledBtn]}>
-        <Text style={[styles.primaryText, !text.trim() && styles.primaryTextOff]}>{saving ? "Saving..." : "Save note"}</Text>
-      </Pressable>
-    </Sheet>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.page },
   content: { backgroundColor: colors.page, paddingBottom: 32, gap: 14 },
   head: { backgroundColor: colors.white, padding: 16, paddingTop: 8, borderBottomWidth: 1, borderBottomColor: "#EDEFF3", gap: 8 },
-  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  nameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   name: { fontSize: 23, fontWeight: "800", color: colors.text, letterSpacing: -0.4, flexShrink: 1 },
   contactRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   phone: { fontSize: 14, color: colors.textMid },
   email: { fontSize: 13.5, color: colors.textSoft },
-  statusBtn: { marginTop: 2, height: 34, paddingHorizontal: 12, borderRadius: 9, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", gap: 6 },
-  statusBtnText: { color: colors.white, fontSize: 13, fontWeight: "700" },
+  noEmail: { fontSize: 14, color: colors.textFaint },
+  // "Campaign ▾" / "Notes ▾" toggles (website: plain text + chevron that turns over when open).
+  toggle: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 2 },
+  toggleText: { fontSize: 13.5, color: colors.text },
+  flip: { transform: [{ rotate: "180deg" }] },
+  campaignBox: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
+  campaignLabel: { fontSize: 13.5, fontWeight: "700", color: colors.textSoft },
+  campaignValue: { fontSize: 12.5, fontWeight: "500", color: colors.text },
+  // Current Status row — website: bold label, coloured rounded pill with its border.
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+  statusLeft: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", rowGap: 6 },
+  statusLabel: { fontSize: 14, fontWeight: "700", color: colors.text },
+  pill: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 3, maxWidth: 200 },
+  pillText: { fontSize: 12.5, fontWeight: "600", flexShrink: 1 },
+  subBadge: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 1 },
+  subOk: { backgroundColor: "#ECFDF5", borderColor: "#A7F3D0" },
+  subBad: { backgroundColor: "#FEF2F2", borderColor: "#FECACA" },
+  subText: { fontSize: 12, fontWeight: "800" },
+  dim: { opacity: 0.6 },
+  // Notes ▾ panel — website textarea + "Last edited by" + Update note.
+  notePanel: { gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
+  noteBox: { minHeight: 84, maxHeight: 180, backgroundColor: "#F8FAFC", borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingTop: 9, paddingBottom: 9, fontSize: 13.5, color: colors.text },
+  noteFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+  noteMeta: { flex: 1, fontSize: 12, color: colors.textFaint },
+  noteBtn: { height: 36, paddingHorizontal: 14, borderRadius: 8, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  noteBtnOff: { backgroundColor: OFF_BG },
+  noteBtnText: { color: colors.white, fontSize: 13, fontWeight: "600" },
+  noteBtnTextOff: { color: OFF_TEXT },
   actionRow: { flexDirection: "row", gap: 10, marginTop: 4 },
   callBtn: { flex: 1, height: 42, borderRadius: 10, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   callBtnText: { color: colors.white, fontSize: 14, fontWeight: "700" },
@@ -443,9 +616,6 @@ const styles = StyleSheet.create({
   locked: { marginTop: 6, fontSize: 12.5, color: colors.textSoft },
   banner: { marginHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#ECFDF5", borderWidth: 1, borderColor: "#D1FAE5", borderRadius: 12, padding: 10 },
   bannerText: { fontSize: 13, fontWeight: "600", color: "#047857" },
-  nextBox: { marginHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: "#EDEFF3", borderRadius: 14, padding: 14 },
-  nextBoxOverdue: { backgroundColor: "#FFF5F5", borderColor: "#FBD5D5" },
-  nextBoxDue: { backgroundColor: "#FFFBEB", borderColor: "#FDE68A" },
   dueText: { color: "#B45309" },
   missed: { fontSize: 11, fontWeight: "700", color: "#DC2626" },
   updatedRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" },
@@ -456,15 +626,10 @@ const styles = StyleSheet.create({
   tagOn: { borderColor: "#A7F3D0", backgroundColor: "#ECFDF5" },
   tagText: { fontSize: 10.5, fontWeight: "600", color: colors.textSoft },
   tagOnText: { color: "#047857" },
-  nextLabel: { fontSize: 11.5, fontWeight: "700", color: colors.textSoft },
   overdueText: { color: "#B91C1C" },
-  nextValue: { fontSize: 14, fontWeight: "600", color: colors.text, marginTop: 2 },
   card: { marginHorizontal: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: "#EDEFF3", borderRadius: 16, padding: 14, gap: 8 },
-  cardTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  titleWithIcon: { flexDirection: "row", alignItems: "center", gap: 8 },
   cardTitle: { fontSize: 15, fontWeight: "700", color: colors.text },
-  link: { fontSize: 13, fontWeight: "600", color: colors.link },
-  noteText: { fontSize: 14, lineHeight: 21, color: colors.textMid },
+  noteText: { fontSize: 13.5, lineHeight: 20, color: colors.textMid },
   meta: { fontSize: 11.5, color: colors.textFaint },
   row: { flexDirection: "row", alignItems: "center", minHeight: 46, gap: 10 },
   rowLine: { borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
@@ -473,6 +638,15 @@ const styles = StyleSheet.create({
   rowLabelText: { fontSize: 13.5, color: colors.textSoft },
   rowValue: { flex: 1, fontSize: 13.5, fontWeight: "600", color: colors.text, textAlign: "right" },
   rowAction: { fontSize: 12.5, fontWeight: "700", color: colors.link, marginLeft: 4 },
+  // Details grid — website LeadDetailDrawer metaFields (2 columns).
+  grid: { flexDirection: "row", flexWrap: "wrap", rowGap: 18, marginTop: 4 },
+  field: { width: "50%", paddingRight: 12, gap: 6 },
+  fieldLabelRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", rowGap: 4 },
+  fieldLabel: { fontSize: 15, fontWeight: "700", color: colors.text },
+  fieldValue: { fontSize: 15, color: colors.text, flexShrink: 1 },
+  valueRow: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", maxWidth: "100%" },
+  pickerText: { flexShrink: 1 },
+  callFlag: { fontSize: 12.5, fontWeight: "700" },
   // Activity History — website LeadDetailDrawer timeline.
   tlBox: { maxHeight: 420, borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 12, backgroundColor: "#F7F8FE" },
   tlBoxContent: { padding: 12 },
@@ -509,5 +683,4 @@ const styles = StyleSheet.create({
   // Nothing to save yet: plain grey, not faded navy.
   primaryOff: { backgroundColor: "#E5E7EB" },
   primaryTextOff: { color: "#9CA3AF" },
-  noteInput: { marginHorizontal: 20, minHeight: 120, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 14, color: colors.text }
 });

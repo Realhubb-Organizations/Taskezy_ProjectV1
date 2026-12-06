@@ -14,7 +14,7 @@
 // Every number opens the leads / tasks behind it (onOpenDetail).
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ChevronRight, SlidersHorizontal } from "lucide-react-native";
+import { FileText, House, Users } from "lucide-react-native";
 import {
   apiGetReportCampaigns, apiGetTeamReport, apiGetTenantEodTime, apiListTeamDataCallingLeads, apiUpdateMyEodReportTime,
   apiUpdateTenantEodTime, EMPTY_REPORT, MarketingSource, QUALIFIED_STATUS_FILTER, ReportLeadFilters, TeamDataCallingLeadRow,
@@ -26,11 +26,12 @@ import { formatDate, formatDateTime, formatPercent, normalizeCallResult, ReportD
 import RangePicker, { YmdRange } from "../components/RangePicker";
 import { TimePickerDialog } from "../components/AppDateTimePickers";
 import MultiSelect from "../components/MultiSelect";
+import KpiStrip, { KpiTile } from "../components/KpiStrip";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
 import LoadError from "../components/LoadError";
 import MissedTaskReport from "../components/MissedTaskReport";
 import { rowStyles, SvColumnKey } from "../components/ReportRows";
-import WebTable, { CellText, HeaderSearch, WebColumn } from "../components/WebTable";
+import WebTable, { CellText, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
 import { LeadNameCell } from "../components/TableCard";
 import { ColumnsSheet } from "./campaignsUi";
 import DownloadButton from "../components/DownloadButton";
@@ -74,29 +75,10 @@ const isLeadAssignable = (u: { role: string; status?: string; department: string
   return u.role === "ADMIN" && u.department === "SALES";
 };
 
-interface Kpi { key: string; label: string; value: string; color: string; onPress?: () => void }
+type Kpi = KpiTile;
 
-function KpiGrid({ cards, loading }: { cards: Kpi[]; loading: boolean }) {
-  const rows = Math.ceil(cards.length / 3);
-  const cells: (Kpi | null)[] = [...cards, ...Array((3 - (cards.length % 3)) % 3).fill(null)];
-  return (
-    <View style={styles.kpiGrid}>
-      {cells.map((c, i) => {
-        const edge = [i % 3 !== 2 && styles.rightLine, Math.floor(i / 3) < rows - 1 && styles.bottomLine];
-        if (!c) return <View key={`blank-${i}`} style={[styles.kpi, ...edge]} />;
-        return (
-          <Pressable key={c.key} disabled={!c.onPress} onPress={c.onPress} style={({ pressed }) => [styles.kpi, ...edge, pressed && styles.pressed]}>
-            <Text style={styles.kpiLabel} numberOfLines={2}>{c.label}</Text>
-            <View style={styles.kpiBottom}>
-              {loading ? <ActivityIndicator size="small" /> : <Text style={[styles.kpiValue, { color: c.color }]}>{c.value}</Text>}
-              {!!c.onPress && <ChevronRight size={13} color={colors.textFaint} />}
-            </View>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
+/** Website filter icon: lucide, blue-600. */
+const filterIcon = (Icon: typeof House) => <Icon size={16} color={colors.link} />;
 
 // "EOD Time 19:00 Save" — tapping the time opens the clock.
 function EodTime({ label, initial, onSave }: { label: string; initial: string; onSave: (time: string) => Promise<string> }) {
@@ -459,7 +441,32 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
         ))}
       </ScrollView>
 
-      {admin && <ReportDownloadHistory />}
+      {/* Download History with the EOD Time on its right (wraps only when there's no room). */}
+      {(admin || (manager && tab === "agent")) && (
+        <View style={styles.topRow}>
+          {admin && <ReportDownloadHistory />}
+          {tab === "agent" && admin && (
+            <EodTime
+              label="EOD Time"
+              initial={companyEod}
+              onSave={async t => {
+                try { await apiUpdateTenantEodTime(t); setCompanyEod(t); return "Company default EOD report time saved."; }
+                catch (e) { return e instanceof Error && e.message ? e.message : "Could not save the EOD report time. Please try again."; }
+              }}
+            />
+          )}
+          {tab === "agent" && manager && (
+            <EodTime
+              label="Your Team's EOD Time"
+              initial=""
+              onSave={async t => {
+                try { await apiUpdateMyEodReportTime(t); return "Your team's EOD report time saved."; }
+                catch (e) { return e instanceof Error && e.message ? e.message : "Could not save the EOD report time. Please try again."; }
+              }}
+            />
+          )}
+        </View>
+      )}
 
       {tab === "manager" && (
         <ManagerReportsTab user={user} range={range} onRangeChange={setRange} allTimeRange={allTimeRange} refreshKey={reloadKey} liveKey={liveKey} onOpenDetail={onOpenDetail} />
@@ -470,27 +477,6 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
 
       {tab === "agent" && (<>
 
-      {admin && (
-        <EodTime
-          label="EOD Time"
-          initial={companyEod}
-          onSave={async t => {
-            try { await apiUpdateTenantEodTime(t); setCompanyEod(t); return "Company default EOD report time saved."; }
-            catch (e) { return e instanceof Error && e.message ? e.message : "Could not save the EOD report time. Please try again."; }
-          }}
-        />
-      )}
-      {manager && (
-        <EodTime
-          label="Your Team's EOD Time"
-          initial=""
-          onSave={async t => {
-            try { await apiUpdateMyEodReportTime(t); return "Your team's EOD report time saved."; }
-            catch (e) { return e instanceof Error && e.message ? e.message : "Could not save the EOD report time. Please try again."; }
-          }}
-        />
-      )}
-
       <View style={styles.segment}>
         {([["LEADS", "Leads"], ["DATA_CALLING", "Data Calling"]] as const).map(([value, label]) => (
           <Pressable key={value} onPress={() => switchMode(value)} style={[styles.segBtn, mode === value && styles.segOn]}>
@@ -499,21 +485,20 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
         ))}
       </View>
 
+      {/* Website toolbar: right-aligned outlined filter buttons, blue icons. */}
       <View style={styles.filters}>
-        {!dataCalling && <MultiSelect label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
-        <RangePicker value={range} onChange={v => { if (v) setRange(v); }} allTimeRange={allTimeRange} />
-        <MultiSelect label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
-        {admin && <MultiSelect label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />}
+        {!dataCalling && <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
+        <RangePicker variant="toolbar" value={range} onChange={v => { if (v) setRange(v); }} allTimeRange={allTimeRange} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
+        {admin && <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />}
         {dataCalling
-          ? <MultiSelect label="Source" options={subSourceOptions} selected={subSourceFilter} onChange={setSubSourceFilter} />
-          : <MultiSelect label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} />}
+          ? <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={subSourceOptions} selected={subSourceFilter} onChange={setSubSourceFilter} />
+          : <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />}
       </View>
 
       {!!loadError && <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />}
 
-      <View style={styles.tilesCard}>
-        <KpiGrid cards={kpiCards} loading={loading} />
-      </View>
+      <KpiStrip tiles={kpiCards} loading={loading} />
 
       {/* Salesperson Leads Report */}
       <View style={styles.card} onLayout={onCardLayout("sales")}>
@@ -586,12 +571,9 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
               <View style={styles.titleRow}>
                 <Text style={[styles.cardTitle, styles.titleFlex]}>Salesperson Site Visit Report</Text>
                 <DownloadButton onDownload={downloadSiteVisitsCsv} />
-                <Pressable onPress={() => setSvColsOpen(true)} style={styles.colsBtn} hitSlop={4}>
-                  <SlidersHorizontal size={14} color={colors.navy} />
-                  <Text style={styles.colsText}>Columns</Text>
-                </Pressable>
+                <SettingsButton onPress={() => setSvColsOpen(true)} />
               </View>
-              <View style={styles.innerTiles}><KpiGrid cards={svCards} loading={loading} /></View>
+              <KpiStrip tiles={svCards} loading={loading} flat />
             </View>
           }
           empty={<Text style={styles.emptyText}>{svQuery ? `No lead matches "${svSearch.trim()}".` : "No site visits for these filters."}</Text>}
@@ -629,6 +611,7 @@ const styles = StyleSheet.create({
   mainTabOn: { borderBottomColor: colors.navy },
   mainTabText: { fontSize: 14, fontWeight: "600", color: colors.textSoft },
   mainTabTextOn: { color: colors.navy, fontWeight: "700" },
+  topRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 8 },
   eodWrap: { gap: 4 },
   eod: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 12, height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: "#CBD5E1", backgroundColor: colors.white },
   eodPick: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -643,17 +626,7 @@ const styles = StyleSheet.create({
   segOn: { backgroundColor: colors.white, elevation: 1 },
   segText: { fontSize: 13, fontWeight: "600", color: colors.textSoft },
   segTextOn: { color: colors.navy, fontWeight: "700" },
-  filters: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tilesCard: { backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: LINE, overflow: "hidden" },
-  innerTiles: { borderRadius: 12, borderWidth: 1, borderColor: LINE, overflow: "hidden" },
-  kpiGrid: { flexDirection: "row", flexWrap: "wrap" },
-  kpi: { width: "33.333%", height: 84, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "space-between" },
-  rightLine: { borderRightWidth: 1, borderRightColor: LINE },
-  bottomLine: { borderBottomWidth: 1, borderBottomColor: LINE },
-  pressed: { backgroundColor: colors.activeCard },
-  kpiLabel: { fontSize: 11.5, lineHeight: 15, color: colors.textSoft },
-  kpiBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  kpiValue: { fontSize: 20, lineHeight: 24, fontWeight: "700" },
+  filters: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 },
   card: { backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: LINE, padding: 14, gap: 12 },
   cardTitle: { fontSize: 15, fontWeight: "700", color: colors.text },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
@@ -671,8 +644,6 @@ const styles = StyleSheet.create({
   td: { fontSize: 13, color: colors.textMid, textAlign: "center" },
   tdLink: { color: colors.navy, fontWeight: "700", textDecorationLine: "underline" },
   tableEmpty: { width: 128 + 78 * 6 },
-  colsBtn: { flexDirection: "row", alignItems: "center", gap: 5, height: 32, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
-  colsText: { fontSize: 12.5, fontWeight: "600", color: colors.navy },
   moreBtn: { height: 40, alignItems: "center", justifyContent: "center" },
   moreText: { fontSize: 13, fontWeight: "600", color: colors.link },
   tableTop: { paddingHorizontal: 14, paddingTop: 14, paddingBottom: 12, gap: 12 },

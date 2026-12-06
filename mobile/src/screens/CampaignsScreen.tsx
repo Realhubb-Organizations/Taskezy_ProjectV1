@@ -5,12 +5,12 @@
 //   • Six tiles: Active Campaigns, Total Leads (with "reported by Meta/Google"),
 //     Qualified Leads, Site Visits, Follow Ups, Call Backs. Tapping Active
 //     Campaigns lists those campaigns here; the others open the real leads.
-//   • Campaigns tab: campaign cards, only Active ones unless campaigns are
+//   • Campaigns tab: the campaigns table, only Active ones unless campaigns are
 //     picked or a Status is chosen; "Settings" picks which numbers show.
 //   • Campaigns Analytics tab: see CampaignsAnalyticsTab.tsx.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { ChevronRight, SlidersHorizontal, X } from "lucide-react-native";
+import { ChevronRight, X } from "lucide-react-native";
 import type { LeadSummaryStats } from "../api";
 import {
   AdLevelLeadStat, AdLevelSpendRecord, AdSpendRecord, apiGetAdLevelLeadStats, apiGetCampaignDailyStats, apiGetCampaignLeadStats,
@@ -19,11 +19,13 @@ import {
 } from "../apiCampaigns";
 import { CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser, toYMD } from "../helpers";
 import DateRangeBar from "../components/DateRangeBar";
-import MultiSelect from "../components/MultiSelect";
+import { SearchMultiSelect } from "../components/SearchSelect";
+import WebTable, { CellText, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
+import PlatformLabel from "../components/PlatformLabel";
 import Pager, { DEFAULT_PAGE_SIZE } from "../components/Pager";
 import LoadError from "../components/LoadError";
 import CampaignsAnalyticsTab, { ChartCategory, CHART_CATEGORIES } from "./CampaignsAnalyticsTab";
-import { ColumnsSheet, Mini, SearchBox, StatusBadge, ui } from "./campaignsUi";
+import { ColumnsSheet, StatusBadge, ui } from "./campaignsUi";
 import { colors } from "../theme";
 
 /** What the drill-down lead list needs (see CampaignLeadsScreen). */
@@ -280,6 +282,54 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
     setVisibleCols(next);
   };
 
+  const pagedCampaigns = filteredCampaigns.slice((campPage - 1) * campSize, campPage * campSize);
+  const faint = (text: string) => <CellText faint>{text}</CellText>;
+  const v = visibleCols;
+  const campaignColumns: WebColumn<CampaignItem>[] = [
+    {
+      key: "name",
+      width: 170,
+      header: <HeaderSearch label="Campaign Name" value={searchQuery} onChange={setSearchQuery} placeholder="Filter campaign..." />,
+      render: r => <CellText strong lines={3}>{r.name}</CellText>
+    },
+    { key: "totalLeads", width: 90, header: "Total Leads", render: r => <CellText>{r.totalLeads}</CellText> },
+    ...(v.status ? [{
+      key: "status",
+      width: 150,
+      header: <SearchMultiSelect variant="header" label="Campaign Status" options={CAMPAIGN_STATUSES} selected={selectedStatuses} onChange={setSelectedStatuses} />,
+      render: (r: CampaignItem) => <StatusBadge status={r.status} />
+    }] : []),
+    ...(v.qualifiedLeads ? [{ key: "qualifiedLeads", width: 100, header: "Qualified Leads", render: (r: CampaignItem) => <CellText>{r.qualifiedLeads}</CellText> }] : []),
+    ...(v.unqualifiedLeads ? [{ key: "unqualifiedLeads", width: 110, header: "Unqualified Leads", render: (r: CampaignItem) => <CellText>{r.unqualifiedLeads}</CellText> }] : []),
+    ...(v.siteVisit ? [{ key: "siteVisit", width: 90, header: "Site Visit", render: (r: CampaignItem) => <CellText>{r.siteVisit}</CellText> }] : []),
+    ...(v.cpl ? [{ key: "cpl", width: 90, header: "CPL", render: (r: CampaignItem) => <CellText strong>{r.cpl.toFixed(2)}</CellText> }] : []),
+    ...(v.date ? [{ key: "date", width: 80, header: "Date", render: () => faint("—") }] : []),
+    ...(v.ctr ? [{
+      key: "ctr", width: 80, header: "CTR",
+      render: (r: CampaignItem) => (r.clicks !== null && r.impressions ? <CellText>{`${((r.clicks / r.impressions) * 100).toFixed(2)}%`}</CellText> : faint("—"))
+    }] : []),
+    ...(v.clicks ? [{ key: "clicks", width: 90, header: "Clicks", render: (r: CampaignItem) => (r.clicks !== null ? <CellText>{r.clicks.toLocaleString("en-IN")}</CellText> : faint("—")) }] : []),
+    ...(v.adSetName ? [{
+      key: "adSetName", width: 180, header: "Ad Set Name",
+      render: (r: CampaignItem) => {
+        const adSets = adSetsByCampaign[r.name.toLowerCase()] || [];
+        if (adSets.length === 0) return faint("—");
+        return (
+          <Text style={styles.cell} numberOfLines={3}>
+            {adSets[0]}
+            {adSets.length > 1 && <Text style={styles.more}>{`  +${adSets.length - 1} more`}</Text>}
+          </Text>
+        );
+      }
+    }] : []),
+    ...(v.impressions ? [{ key: "impressions", width: 110, header: "Impressions", render: (r: CampaignItem) => (r.impressions !== null ? <CellText>{r.impressions.toLocaleString("en-IN")}</CellText> : faint("—")) }] : []),
+    ...(v.source ? [{ key: "source", width: 110, header: "Source", render: (r: CampaignItem) => <PlatformLabel text={r.platform} /> }] : []),
+    ...(v.qcpl ? [{
+      key: "qcpl", width: 90, header: "QCPL",
+      render: (r: CampaignItem) => (r.qualifiedLeads > 0 ? <CellText>{computeCPL(r.spend, r.qualifiedLeads).toFixed(2)}</CellText> : faint("—"))
+    }] : [])
+  ];
+
   if (!isAdmin(user)) {
     return <View style={styles.page}><Text style={[ui.muted, styles.pad]}>Campaigns is for Admins only.</Text></View>;
   }
@@ -346,23 +396,28 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
 
         {/* Active Campaigns drill-down */}
         {selectedCategory === "Active Campaigns" && (
-          <View style={ui.card}>
-            <View style={styles.rowCenter}>
-              <Text style={ui.cardTitle}>Active Campaigns</Text>
-              <Pressable onPress={() => setSelectedCategory(null)} hitSlop={10} accessibilityLabel="Close"><X size={18} color={colors.textFaint} /></Pressable>
-            </View>
-            <View style={styles.row}><SearchBox value={drillSearch} onChange={setDrillSearch} placeholder="Search campaign..." /></View>
-            {drillCampaigns.length === 0 ? <Text style={ui.muted}>No campaigns found.</Text> : drillCampaigns.map((c, i) => (
-              <View key={c.id} style={[styles.drillRow, i > 0 && styles.topLine]}>
-                <Text style={styles.drillName}>{c.name}</Text>
-                <View style={ui.grid}>
-                  <Mini label="Total Leads" value={c.totalLeads} />
-                  <Mini label="Qualified Leads" value={c.qualifiedLeads} />
-                  <Mini label="Site Visit" value={c.siteVisit} />
-                </View>
+          <WebTable
+            columns={[
+              {
+                key: "name", width: 170,
+                header: <HeaderSearch label="Campaign Name" value={drillSearch} onChange={setDrillSearch} placeholder="Search campaign..." />,
+                render: (c: CampaignItem) => <CellText strong lines={3}>{c.name}</CellText>
+              },
+              { key: "totalLeads", width: 90, header: "Total Leads", render: (c: CampaignItem) => <CellText>{c.totalLeads}</CellText> },
+              { key: "qualifiedLeads", width: 100, header: "Qualified Leads", render: (c: CampaignItem) => <CellText>{c.qualifiedLeads}</CellText> },
+              { key: "siteVisit", width: 90, header: "Site Visit", render: (c: CampaignItem) => <CellText>{c.siteVisit}</CellText> }
+            ]}
+            rows={drillCampaigns}
+            rowKey={c => c.id}
+            stickyFirst
+            toolbar={
+              <View style={styles.drillHead}>
+                <Text style={ui.cardTitle}>Active Campaigns</Text>
+                <Pressable onPress={() => setSelectedCategory(null)} hitSlop={10} accessibilityLabel="Close"><X size={18} color={colors.textFaint} /></Pressable>
               </View>
-            ))}
-          </View>
+            }
+            empty={<Text style={styles.emptyText}>No campaigns found.</Text>}
+          />
         )}
 
         {activeTab === "Analytics" ? (
@@ -382,61 +437,27 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
             loading={loading}
             refreshKey={refreshKey}
             onOpenLeads={onOpenLeads}
+            dateButton={<DateRangeBar variant="button" range={range} customRange={customRange} onPresetChange={v => { setRange(v); setCustomRange(null); }} onCustomApply={r => { setCustomRange(r); setRange("custom"); }} />}
           />
         ) : (
-          <>
-            <View style={styles.filters}>
-              <MultiSelect label="Campaigns" options={campaignOptions} selected={campaignFilters} onChange={setCampaignFilters} />
-              <MultiSelect label="Campaign Status" allLabel={campaignFilterActive ? "All" : "Active"} options={CAMPAIGN_STATUSES} selected={selectedStatuses} onChange={setSelectedStatuses} />
-            </View>
-            <View style={styles.row} onLayout={e => { listY.current = e.nativeEvent.layout.y; }}>
-              <SearchBox value={searchQuery} onChange={setSearchQuery} placeholder="Filter campaign..." />
-              <Pressable onPress={() => setColsOpen(true)} style={styles.settingsBtn} accessibilityLabel="Settings">
-                <SlidersHorizontal size={18} color={colors.textMid} />
-              </Pressable>
-            </View>
-
-            {loading ? <ActivityIndicator style={styles.loader} /> : filteredCampaigns.length === 0 ? (
-              <Text style={ui.muted}>No campaigns found matching filter.</Text>
-            ) : (
-              filteredCampaigns.slice((campPage - 1) * campSize, campPage * campSize).map(row => {
-                const adSets = adSetsByCampaign[row.name.toLowerCase()] || [];
-                const v = visibleCols;
-                return (
-                  <View key={row.id} style={ui.card}>
-                    <View style={ui.cardHead}>
-                      <Text style={ui.name}>{row.name}</Text>
-                      {v.status && <StatusBadge status={row.status} />}
-                    </View>
-                    <View style={ui.grid}>
-                      <Mini label="Total Leads" value={row.totalLeads} />
-                      {v.qualifiedLeads && <Mini label="Qualified Leads" value={row.qualifiedLeads} color="#15803D" />}
-                      {v.unqualifiedLeads && <Mini label="Unqualified Leads" value={row.unqualifiedLeads} color="#B91C1C" />}
-                      {v.siteVisit && <Mini label="Site Visit" value={row.siteVisit} color={colors.navy} />}
-                      {v.cpl && <Mini label="CPL" value={row.cpl.toFixed(2)} />}
-                      {v.date && <Mini label="Date" value="—" faint />}
-                      {v.ctr && <Mini label="CTR" value={row.clicks !== null && row.impressions ? `${((row.clicks / row.impressions) * 100).toFixed(2)}%` : "—"} faint={!(row.clicks !== null && row.impressions)} />}
-                      {v.clicks && <Mini label="Clicks" value={row.clicks !== null ? row.clicks.toLocaleString("en-IN") : "—"} faint={row.clicks === null} />}
-                      {v.impressions && <Mini label="Impressions" value={row.impressions !== null ? row.impressions.toLocaleString("en-IN") : "—"} faint={row.impressions === null} />}
-                      {v.source && <Mini label="Source" value={row.platform} />}
-                      {v.qcpl && <Mini label="QCPL" value={row.qualifiedLeads > 0 ? computeCPL(row.spend, row.qualifiedLeads).toFixed(2) : "—"} faint={row.qualifiedLeads === 0} />}
-                      {v.adSetName && (
-                        <Mini
-                          wide
-                          label="Ad Set Name"
-                          value={adSets.length === 0 ? "—" : `${adSets[0]}${adSets.length > 1 ? `  +${adSets.length - 1} more` : ""}`}
-                          faint={adSets.length === 0}
-                        />
-                      )}
-                    </View>
-                  </View>
-                );
-              })
-            )}
-            {!loading && (
-              <Pager page={campPage} pageSize={campSize} total={filteredCampaigns.length} onPage={goCampPage} onPageSize={setCampSize} rowLabel="Campaign" />
-            )}
-          </>
+          <View onLayout={e => { listY.current = e.nativeEvent.layout.y; }}>
+            {/* Website Campaigns table: "All Campaigns" + Settings toolbar, then the table with its pager. */}
+            <WebTable
+              columns={campaignColumns}
+              rows={pagedCampaigns}
+              rowKey={r => r.id}
+              stickyFirst
+              loading={loading}
+              toolbar={
+                <View style={styles.toolbar}>
+                  <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="All Campaigns" options={campaignOptions} selected={campaignFilters} onChange={setCampaignFilters} logos />
+                  <SettingsButton onPress={() => setColsOpen(true)} />
+                </View>
+              }
+              empty={<Text style={styles.emptyText}>No campaigns found matching filter.</Text>}
+              footer={<Pager page={campPage} pageSize={campSize} total={filteredCampaigns.length} onPage={goCampPage} onPageSize={setCampSize} rowLabel="Campaign" layout="table" />}
+            />
+          </View>
         )}
       </ScrollView>
 
@@ -470,12 +491,9 @@ const styles = StyleSheet.create({
   tileBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   tileValue: { fontSize: 21, lineHeight: 24, fontWeight: "700" },
   tileSub: { fontSize: 9.5, lineHeight: 12, color: colors.textFaint, marginTop: 2 },
-  rowCenter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  row: { flexDirection: "row", gap: 8 },
-  drillRow: { gap: 8, paddingTop: 2 },
-  topLine: { borderTopWidth: 1, borderTopColor: "#F1F5F9", paddingTop: 10 },
-  drillName: { fontSize: 13.5, fontWeight: "700", color: colors.text },
-  filters: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  settingsBtn: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
-  loader: { paddingVertical: 20 }
+  drillHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
+  toolbar: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
+  emptyText: { fontSize: 13, color: colors.textFaint, fontStyle: "italic" },
+  cell: { fontSize: 13.5, color: "#334155" },
+  more: { fontSize: 10.5, fontWeight: "700", color: colors.textFaint }
 });

@@ -57,7 +57,11 @@ const T: Record<LeadStatus, { allowed: LeadStatus[]; optional: LeadStatus[] }> =
   "Different Location": { allowed: ["RNR", "Call Back", "Dead Lead", "Not Interested", "Followup", "EOI", "Site Visit Scheduled", "Site Visit Done", "Low Budget", "Other requirement", "Broker"], optional: ["Cancelled"] }
 };
 
-export interface StatusChoice { status: LeadStatus; disabled: boolean; hint?: string }
+/**
+ * disabled + hint: greyed out (website withDeadLeadGate). needsConfirm: an
+ * "Optional" step — the website asks "Move to …?" first (nextStatusOptions).
+ */
+export interface StatusChoice { status: LeadStatus; disabled: boolean; hint?: string; needsConfirm?: boolean }
 
 /** Statuses this lead may move to, with the website's greyed-out rules applied. */
 export function statusChoices(lead: ApiLeadRow, isAdmin: boolean): StatusChoice[] {
@@ -69,14 +73,15 @@ export function statusChoices(lead: ApiLeadRow, isAdmin: boolean): StatusChoice[
     : rule ? [...rule.allowed, ...rule.optional] : pickable;
   const callDays = Number(lead.dead_lead_call_days) || 0;
   return list.map(status => {
+    const needsConfirm = rule?.optional.includes(status) ?? false;
     if (lead.reached_followup_or_site_visit && NO_GOING_BACK.includes(status)) {
-      return { status, disabled: true, hint: NO_GOING_BACK_HINT };
+      return { status, disabled: true, hint: NO_GOING_BACK_HINT, needsConfirm };
     }
     if (!isAdmin && status === "Dead Lead" && callDays < DEAD_LEAD_MIN_CALL_DAYS) {
       const remaining = DEAD_LEAD_MIN_CALL_DAYS - callDays;
-      return { status, disabled: true, hint: `Needs ${remaining} more calling day${remaining === 1 ? "" : "s"} (${callDays}/${DEAD_LEAD_MIN_CALL_DAYS}) before this lead can be marked Dead Lead.` };
+      return { status, disabled: true, hint: `Needs ${remaining} more calling day${remaining === 1 ? "" : "s"} (${callDays}/${DEAD_LEAD_MIN_CALL_DAYS}) before this lead can be marked Dead Lead.`, needsConfirm };
     }
-    return { status, disabled: false };
+    return { status, disabled: false, needsConfirm };
   });
 }
 
@@ -97,6 +102,17 @@ export function statusColors(status: string): { fg: string; bg: string } {
     case "Revived Lead": return { fg: "#6D28D9", bg: "#F5F3FF" };
     case "Dead Lead": case "Cancelled": case "Not Interested": return { fg: "#B91C1C", bg: "#FEF2F2" };
     default: return STATUS_OPTIONS.includes(status as LeadStatus) ? { fg: "#B45309", bg: "#FFFBEB" } : { fg: "#334155", bg: "#F1F5F9" };
+  }
+}
+
+// Status pill border — the "-200" border of website statusBadgeClasses.
+export function statusBorder(status: string): string {
+  switch (status) {
+    case "Booked": return "#A7F3D0";
+    case "New Lead": return "#BFDBFE";
+    case "Revived Lead": return "#DDD6FE";
+    case "Dead Lead": case "Cancelled": case "Not Interested": return "#FECACA";
+    default: return STATUS_OPTIONS.includes(status as LeadStatus) ? "#FDE68A" : "#E2E8F0";
   }
 }
 

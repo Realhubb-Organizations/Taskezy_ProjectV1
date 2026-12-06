@@ -1,8 +1,8 @@
 // Small pieces shared by the Campaigns screen and its Analytics tab.
 import React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Search, X } from "lucide-react-native";
-import CenterDialog, { dialogStyles } from "../components/CenterDialog";
+import { ColumnSettingsSheet } from "../components/WebTable";
 import type { CampaignStatus } from "../apiCampaigns";
 import { colors } from "../theme";
 
@@ -66,7 +66,10 @@ export function PillChoice<T extends string>({ options, value, onChange }: { opt
   );
 }
 
-/** The website's Filter → "Settings" drawer: column chips + Select All. */
+/**
+ * The website's Filter → "Settings" drawer: column chips + Select All.
+ * Same right-side drawer as the Leads / Data Calling tables (one look app-wide).
+ */
 export function ColumnsSheet<K extends string>({ open, onClose, columns, visible, onToggle, onToggleAll }: {
   open: boolean;
   onClose: () => void;
@@ -76,34 +79,14 @@ export function ColumnsSheet<K extends string>({ open, onClose, columns, visible
   onToggleAll: () => void;
 }) {
   return (
-    // Centred pop-up so Done stays clear of the phone's nav bar.
-    <CenterDialog
+    <ColumnSettingsSheet
       open={open}
-      title="Settings"
       onClose={onClose}
-      footer={
-        <View style={dialogStyles.footer}>
-          <Pressable onPress={onClose} style={dialogStyles.btnPrimary}><Text style={dialogStyles.btnPrimaryText}>Done</Text></Pressable>
-        </View>
-      }
-    >
-      <ScrollView style={ui.sheetScroll} contentContainerStyle={ui.sheetBody}>
-        <View style={ui.colsTop}>
-          <Text style={ui.colsLabel}>Columns</Text>
-          <Pressable onPress={onToggleAll} hitSlop={8}><Text style={ui.selectAll}>Select All</Text></Pressable>
-        </View>
-        <View style={ui.chips}>
-          {columns.map(c => {
-            const on = visible[c.key];
-            return (
-              <Pressable key={c.key} onPress={() => onToggle(c.key)} style={[ui.chip, on && ui.chipOn]}>
-                <Text style={[ui.chipText, on && ui.chipTextOn]} numberOfLines={1}>{c.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </ScrollView>
-    </CenterDialog>
+      columns={columns}
+      visible={visible as Record<string, boolean>}
+      onToggle={k => onToggle(k as K)}
+      onToggleAll={onToggleAll}
+    />
   );
 }
 
@@ -131,17 +114,5 @@ export const ui = StyleSheet.create({
   link: { fontSize: 14.5, fontWeight: "700", color: colors.navy, textDecorationLine: "underline" },
   muted: { fontSize: 12.5, color: colors.textFaint, fontStyle: "italic", textAlign: "center", paddingVertical: 8 },
   more: { height: 40, borderRadius: 10, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
-  moreText: { fontSize: 13, fontWeight: "600", color: colors.navy },
-  sheetScroll: { flexGrow: 0 },
-  sheetBody: { paddingHorizontal: 18, gap: 14, paddingTop: 14, paddingBottom: 14 },
-  colsTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  colsLabel: { fontSize: 13, fontWeight: "700", color: colors.textMid },
-  selectAll: { fontSize: 13, fontWeight: "600", color: colors.link },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { height: 36, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
-  chipOn: { borderColor: colors.navy, backgroundColor: colors.tint },
-  chipText: { fontSize: 13, color: colors.textMid, fontWeight: "500" },
-  chipTextOn: { color: colors.navy, fontWeight: "700" },
-  done: { marginHorizontal: 20, height: 48, borderRadius: 12, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
-  doneText: { color: colors.white, fontSize: 15, fontWeight: "600" }
+  moreText: { fontSize: 13, fontWeight: "600", color: colors.navy }
 });

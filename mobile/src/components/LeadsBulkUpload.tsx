@@ -159,7 +159,7 @@ export default function LeadsBulkUpload({ user, onClose, onImported }: {
 
   return (
     <View style={styles.wrap}>
-      <SearchSelect label="Lead Source" variant="field" placeholder="Select source" options={SOURCES} value={source} onChange={setSource} clearable={false} />
+      <SearchSelect label="Lead Source" variant="field" placeholder="Select source" options={SOURCES} value={source} onChange={setSource} clearable={false} logos />
       <SearchSelect
         label="Property"
         variant="field"

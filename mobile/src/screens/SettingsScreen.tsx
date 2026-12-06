@@ -408,14 +408,9 @@ function About({ onLogout }: { onLogout: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  tabsWrap: { flexGrow: 0, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: "#EDEFF3" },
   flex: { flex: 1, backgroundColor: colors.page },
   content: { padding: 16, paddingBottom: 32, gap: 12 },
-  tabsWrap: { flexGrow: 0, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: "#EDEFF3" },
-  tabs: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
-  tab: { height: 36, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
-  tabOn: { backgroundColor: colors.navy, borderColor: colors.navy },
-  tabText: { fontSize: 13, fontWeight: "600", color: colors.textMid },
-  tabTextOn: { color: colors.white },
   header: { gap: 12, marginBottom: 12 },
   title: { fontSize: 16, fontWeight: "700", color: colors.text },
   btnRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
