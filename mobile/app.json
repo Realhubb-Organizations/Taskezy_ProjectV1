@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "TASKEZY Beta",
+    "slug": "taskezy-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ],
+      "package": "com.realcrm.taskezy.beta"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "@react-native-community/datetimepicker",
+      "expo-build-properties",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/leads.mp3",
+            "./assets/sounds/reminder.mp3",
+            "./assets/sounds/activity.mp3"
+          ]
+        }
+      ]
+    ]
+  }
+}
