@@ -9,7 +9,8 @@
     "build": "next build",
     "build:capacitor": "node scripts/write-version-env.js && cross-env CAPACITOR_BUILD=true NEXT_PUBLIC_API_URL=https://api.taskezy.in next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "TZ=Asia/Kolkata node --no-warnings --test tests/*.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",

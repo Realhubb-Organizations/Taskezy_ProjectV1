@@ -2,7 +2,10 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/context/AppContext";
-import { AlertTriangle, Users } from "lucide-react";
+import { AlertTriangle, FileText, Home, Users } from "lucide-react";
+import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
+import type { MarketingSource } from "@/lib/apiClient";
+import { REPORT_SOURCE_OPTIONS, renderReportSourceLabel, reportPropertyOptions, propertyFilterParams } from "./reportFilters";
 import ExpandChevron, { CollapsibleCell } from "@/components/ui/ExpandChevron";
 import { DateRange } from "./DateRangeFilter";
 import { computeROIMultiple, formatCurrency } from "@/lib/reportMetrics";
@@ -15,8 +18,18 @@ import ReportNumberLink from "./ReportNumberLink";
 const ZERO_AGENT_STATS = { leadsCount: 0, spend: 0, bookingValue: 0, missedCount: 0, missedFollowups: 0 };
 
 export default function ManagerReports({ dateRange }: { dateRange: DateRange }) {
-  const { users, currentUser, activeRole, isDataLoading } = useApp();
+  const { users, properties, currentUser, activeRole, isDataLoading } = useApp();
   const [expanded, setExpanded] = useState<string | null>(null);
+
+  // Source / Property filters — the same ones Team and Marketing Reports have.
+  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
+  const [propertyFilter, setPropertyFilter] = useState<string[]>([]);
+  const propertyOptions = useMemo(() => reportPropertyOptions(properties), [properties]);
+  const sourcePropertyFilters = useMemo(() => ({
+    ...(sourceFilter.length > 0 ? { sourceBucket: sourceFilter as MarketingSource[] } : {}),
+    ...propertyFilterParams(propertyFilter, properties)
+  }), [sourceFilter, propertyFilter, properties]);
+  const filtersKey = JSON.stringify(sourcePropertyFilters);
 
   // Per-agent numbers now come from the server (GET /leads/manager-report-stats)
   // instead of scanning the bulk leads/adSpendRecords/followupCalls arrays —
@@ -27,11 +40,13 @@ export default function ManagerReports({ dateRange }: { dateRange: DateRange }) 
   const { liveVersion: reportsLive } = useLiveRefresh("leads", "followups");
   useEffect(() => {
     let cancelled = false;
-    apiGetManagerReportStats(dateRange.from, dateRange.to)
+    apiGetManagerReportStats(dateRange.from, dateRange.to, sourcePropertyFilters)
       .then(result => { if (!cancelled) setAgentStats(result); })
       .catch(() => { /* leave the previous numbers showing on a transient failure */ });
     return () => { cancelled = true; };
-  }, [dateRange.from, dateRange.to, reportsLive]);
+    // filtersKey stands in for sourcePropertyFilters (same content, stable).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateRange.from, dateRange.to, reportsLive, filtersKey]);
   const statsByAgentId = useMemo(() => new Map(agentStats.map(s => [s.assignedAgentId, s])), [agentStats]);
   const userIdByName = useMemo(() => new Map(users.map(u => [u.name, u.id])), [users]);
   const statsForName = (name: string): ManagerReportAgentStats | typeof ZERO_AGENT_STATS => {
@@ -113,7 +128,7 @@ export default function ManagerReports({ dateRange }: { dateRange: DateRange }) 
     <ReportNumberLink
       tab="manager"
       value={value}
-      detail={{ view: "leads", title, filters: { assignedAgentId: agentIds, dateFrom: dateRange.from, dateTo: dateRange.to, missedOnly } }}
+      detail={{ view: "leads", title, filters: { assignedAgentId: agentIds, dateFrom: dateRange.from, dateTo: dateRange.to, missedOnly, excludeBulkUpload: true, ...sourcePropertyFilters } }}
     >
       {children}
     </ReportNumberLink>
@@ -122,17 +137,42 @@ export default function ManagerReports({ dateRange }: { dateRange: DateRange }) 
     <ReportNumberLink
       tab="manager"
       value={value}
-      detail={{ view: "missed-followups", title, agentIds: [agentId], dateFrom: dateRange.from, dateTo: dateRange.to }}
+      detail={{ view: "missed-followups", title, agentIds: [agentId], dateFrom: dateRange.from, dateTo: dateRange.to, ...sourcePropertyFilters }}
     >
       {children}
     </ReportNumberLink>
   );
   const groupIds = (row: (typeof managerRows)[number], group: "Individual" | "Team" | "Combined") =>
     group === "Individual" ? [row.managerId] : group === "Team" ? row.teamIds : [row.managerId, ...row.teamIds];
-  const managerPagination = usePagination(managerRows, 10, JSON.stringify(dateRange));
+  const managerPagination = usePagination(managerRows, 10, JSON.stringify(dateRange) + filtersKey);
+  const filterIcon = (Icon: typeof Home) => <Icon className="h-4 w-4 text-blue-600 shrink-0" />;
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Filters — Property and Source, same as the other report tabs. */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <SearchableMultiSelect variant="toolbar"
+          label="Property"
+          icon={filterIcon(Home)}
+          options={propertyOptions}
+          selected={propertyFilter}
+          onChange={setPropertyFilter}
+          searchPlaceholder="Search properties..."
+          panelWidth={240}
+          align="right"
+        />
+        <SearchableMultiSelect variant="toolbar"
+          label="Source"
+          icon={filterIcon(FileText)}
+          options={REPORT_SOURCE_OPTIONS}
+          selected={sourceFilter}
+          onChange={setSourceFilter}
+          searchPlaceholder="Search sources..."
+          renderLabel={renderReportSourceLabel}
+          panelWidth={200}
+          align="right"
+        />
+      </div>
       <div className="bg-white border border-slate-100 rounded-xl shadow-sm p-4">
         <p className="text-[11px] text-slate-500 leading-relaxed">
           Missed = a lead assigned to that person with no status update within the 20-minute SLA window. &quot;Individual&quot; reports only the
@@ -142,7 +182,8 @@ export default function ManagerReports({ dateRange }: { dateRange: DateRange }) 
       </div>
 
       <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 space-y-4">
-        <h3 className="ui-section-title flex items-center gap-1.5">
+        {/* Sticky heading spans the card's padding (-mx/px) so rows don't show beside it. */}
+        <h3 className="sticky-card-head ui-section-title flex items-center gap-1.5 -mx-6 px-6 -mt-6 pt-6 pb-2 rounded-t-2xl">
           <Users className="h-4 w-4 text-slate-500" />
           Manager / TL Performance
         </h3>

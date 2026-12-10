@@ -23,6 +23,7 @@ import { dateRangeLabel } from "@/lib/dateRangeLabel";
 import TaskSourceTabs, { TaskSource } from "@/components/dashboard/TaskSourceTabs";
 import { DateRangeValue, toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { isInPreset, presetBounds, type DateBounds } from "@/lib/datePresets";
 
 // CRM's own overview — moved out of the old bare /dashboard route (which
 // branched its content by department/activeSystem, so the same URL showed a
@@ -55,31 +56,9 @@ export default function CrmDashboardPage() {
     { value: "all", label: "All Time" }
   ];
 
-  const dateInRange = (dateStr: string | undefined, range: typeof dateRange, refNow: Date): boolean => {
-    if (!dateStr) return false;
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return false;
-    if (range === "all") return true;
-    if (range === "custom") {
-      if (!customRange) return true;
-      const day = toIsoDate(d);
-      return day >= customRange.start && day <= customRange.end;
-    }
-    const startOfToday = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate());
-    if (range === "today") return d.toDateString() === refNow.toDateString();
-    if (range === "yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return d.toDateString() === y.toDateString();
-    }
-    if (range === "week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return d >= weekAgo;
-    }
-    // month
-    return d.getMonth() === refNow.getMonth() && d.getFullYear() === refNow.getFullYear();
-  };
+  // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
+  const dateInRange = (dateStr: string | undefined, range: typeof dateRange, refNow: Date): boolean =>
+    isInPreset(dateStr, range, customRange, refNow);
 
   const isSalesMember = currentUser?.role_type === "Member" && currentUser?.role !== "ADMIN";
 
@@ -111,30 +90,7 @@ export default function CrmDashboardPage() {
   // same conversion LeadDashboard.tsx's adminServerDateBounds already does
   // for the admin Leads tab's own stat cards, just against this page's own
   // dateRange/customRange state shape.
-  const serverDateBounds = (): { dateFrom?: string; dateTo?: string } => {
-    const toYMD = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    if (dateRange === "all") return {};
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (dateRange === "today") return { dateFrom: toYMD(startOfToday), dateTo: toYMD(startOfToday) };
-    if (dateRange === "yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return { dateFrom: toYMD(y), dateTo: toYMD(y) };
-    }
-    if (dateRange === "week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return { dateFrom: toYMD(weekAgo), dateTo: toYMD(startOfToday) };
-    }
-    if (dateRange === "custom") {
-      if (!customRange) return {};
-      return { dateFrom: customRange.start, dateTo: customRange.end };
-    }
-    // month
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    return { dateFrom: toYMD(monthStart), dateTo: toYMD(monthEnd) };
-  };
+  const serverDateBounds = (): DateBounds => presetBounds(dateRange, customRange, now);
 
   // Stat-card numbers now come from the server (GET /leads/stats — the same
   // endpoint/shape LeadDashboard.tsx's admin Leads tab already uses) instead
@@ -236,7 +192,9 @@ export default function CrmDashboardPage() {
       phone: data.phone,
       email: data.email,
       assignedAgent: data.agent,
-      campaign: data.source,
+      // The chosen Source (Meta Ads, Google Ads, …) is the lead's source — it
+      // used to be saved as its campaign, leaving source empty ("—" in Reports).
+      source: data.source,
       property: data.property || undefined,
       initialStatus: data.status,
       initialNote: data.note,

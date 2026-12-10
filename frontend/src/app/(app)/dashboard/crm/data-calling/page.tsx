@@ -22,7 +22,7 @@ import LeadNoteCell from "@/components/crm/LeadNoteCell";
 import LeadRowActionsMenu from "@/components/crm/LeadRowActionsMenu";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
-import { apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, type ApiDeletedDataCallingLead } from "@/lib/apiClient";
+import { apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, type ApiDeletedDataCallingLead, type DataCallingAgentHistory } from "@/lib/apiClient";
 import { dbCodeToFrontendStatus } from "@/lib/leadStatusMapping";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
@@ -35,6 +35,7 @@ import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
 import { StatusHeaderFilter } from "@/components/finance/stShared";
 import SettingsButton from "@/components/ui/SettingsButton";
+import { isInPreset, presetFromLabel, type DatePreset } from "@/lib/datePresets";
 
 
 function formatDateTime(iso?: string): string {
@@ -295,46 +296,10 @@ function DataCallingPageContent() {
 
   const today = new Date();
 
-  const mapDateRangeToKey = (dr: typeof dateRange): "today" | "yesterday" | "week" | "month" | "all" | "custom" => {
-    switch (dr) {
-      case "Today": return "today";
-      case "Yesterday": return "yesterday";
-      case "This Week": return "week";
-      case "This Month": return "month";
-      case "Custom": return "custom";
-      default: return "all";
-    }
-  };
-  const dateInRange = (
-    dateStr: string | undefined,
-    range: "today" | "yesterday" | "week" | "month" | "all" | "custom",
-    refNow: Date,
-    customRange: DateRangeValue | null = null
-  ): boolean => {
-    if (!dateStr) return false;
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return false;
-    if (range === "all") return true;
-    // Custom: inclusive start..end, compared on the lead's local calendar day.
-    if (range === "custom") {
-      if (!customRange) return true;
-      const day = toIsoDate(d);
-      return day >= customRange.start && day <= customRange.end;
-    }
-    const startOfToday = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate());
-    if (range === "today") return d.toDateString() === refNow.toDateString();
-    if (range === "yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return d.toDateString() === y.toDateString();
-    }
-    if (range === "week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return d >= weekAgo;
-    }
-    return d.getMonth() === refNow.getMonth() && d.getFullYear() === refNow.getFullYear();
-  };
+  // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
+  const mapDateRangeToKey = (dr: typeof dateRange): DatePreset => presetFromLabel(dr);
+  const dateInRange = (dateStr: string | undefined, range: DatePreset, refNow: Date, customRange: DateRangeValue | null = null): boolean =>
+    isInPreset(dateStr, range, customRange, refNow);
   const leadInSelectedRange = (l: Lead) => dateInRange(l.createdAtStr, mapDateRangeToKey(dateRange), today, summaryCustomRange);
   // Call results (Qualified / Not Qualified / RNR) count on the day the call
   // status was set, not the upload day (lib/dataCallingResults.ts).
@@ -491,6 +456,17 @@ function DataCallingPageContent() {
       .catch(() => { /* keep the last list */ });
     return () => { cancelled = true; };
   }, [callsLiveVersion]);
+  // Each salesperson's own history (server migration 070): which leads they
+  // were given and their own results — kept when leads are reassigned or
+  // deleted, so Salesperson Performance never loses a salesperson's past.
+  const [agentHistory, setAgentHistory] = useState<DataCallingAgentHistory | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiGetDataCallingAgentHistory()
+      .then(h => { if (!cancelled) setAgentHistory(h); })
+      .catch(() => { /* keep the last history */ });
+    return () => { cancelled = true; };
+  }, [callsLiveVersion]);
   const analyticsLeads = useMemo(
     () => [...leads, ...mainLeads.filter(l => !!l.subSource && l.removedFromDataCalling), ...deletedDcLeads],
     [leads, mainLeads, deletedDcLeads]
@@ -625,6 +601,49 @@ function DataCallingPageContent() {
     "Not Qualified": subSourceScopedResultLeads.filter(isCallNotQualified)
   }), [subSourceScopedLeads, subSourceScopedResultLeads, analyticsCalls, analyticsLeads]);
 
+  // Salesperson Performance's leads, one copy per salesperson who had the
+  // lead (Bhavuk, Dec 2026): a lead counts for everyone it was given to, on
+  // the day they were given it, and each one's results stay theirs — a
+  // reassigned lead starts fresh for the new salesperson (server migration
+  // 070). The current owner's copy is the lead itself; an earlier owner's
+  // copy carries that owner's own last result and status.
+  const { salespersonUploaded, salespersonCalled } = useMemo(() => {
+    if (!agentHistory) return { salespersonUploaded: subSourceScopedLeads, salespersonCalled: subSourceScopedResultLeads };
+    const resultOf = new Map(agentHistory.results.map(r => [`${r[0]}|${r[1]}`, r]));
+    const copyFor = (base: Lead, agentId: string): Lead | null => {
+      if (base.assignedAgentId === agentId) return base;
+      const agentName = userNameById.get(agentId);
+      if (!agentName) return null;
+      const r = resultOf.get(`${base.id}|${agentId}`);
+      const { callStatus, callSubStatus } = normalizeCallResult(r?.[2], r?.[3]);
+      return {
+        ...base,
+        assignedAgent: agentName,
+        assignedAgentId: agentId,
+        callStatus,
+        callSubStatus,
+        callStatusAt: r?.[4] ?? undefined,
+        status: dbCodeToFrontendStatus(r?.[5] ?? "NEW_LEAD")
+      } as Lead;
+    };
+    const uploaded: Lead[] = [];
+    agentHistory.assignments.forEach(([leadId, agentId, assignedAt]) => {
+      const base = analyticsLeadById.get(leadId);
+      if (!base || !inAnalyticsSubSource(base) || !inAppliedRange(assignedAt)) return;
+      const copy = copyFor(base, agentId);
+      if (copy) uploaded.push(copy);
+    });
+    // The current owners' results, as before, plus earlier owners' own results.
+    const called: Lead[] = [...subSourceScopedResultLeads];
+    agentHistory.results.forEach(([leadId, agentId]) => {
+      const base = analyticsLeadById.get(leadId);
+      if (!base || base.assignedAgentId === agentId || !inAnalyticsSubSource(base)) return;
+      const copy = copyFor(base, agentId);
+      if (copy?.callStatus && inAppliedRange(callResultAt(copy))) called.push(copy);
+    });
+    return { salespersonUploaded: uploaded, salespersonCalled: called };
+  }, [agentHistory, analyticsLeadById, userNameById, subSourceScopedLeads, subSourceScopedResultLeads, appliedCustomRange, analyticsSubSources]);
+
   // Manager sees only their own direct reports' rows here — never other
   // managers' teams, and never a row for themself (this table is about
   // "my team's performance", not "my own"). Admin's rows are exactly what
@@ -659,11 +678,11 @@ function DataCallingPageContent() {
   };
   const salespersonRows = useMemo(() => {
     const rows = withCallsMade(
-      computeAnalyticsPerformanceRows(subSourceScopedLeads, subSourceScopedResultLeads, l => l.assignedAgent),
+      computeAnalyticsPerformanceRows(salespersonUploaded, salespersonCalled, l => l.assignedAgent),
       ([, agentId]) => userNameById.get(agentId)
     );
     return isAdmin ? rows : rows.filter(r => myTeamMemberNames.has(r.name));
-  }, [subSourceScopedLeads, subSourceScopedResultLeads, isAdmin, myTeamMemberNames, analyticsCalls, userNameById]);
+  }, [salespersonUploaded, salespersonCalled, isAdmin, myTeamMemberNames, analyticsCalls, userNameById]);
   const filteredSalespersonRows = useMemo(() => {
     const q = salespersonSearch.trim().toLowerCase();
     return q ? salespersonRows.filter(r => r.name.toLowerCase().includes(q)) : salespersonRows;
@@ -681,8 +700,8 @@ function DataCallingPageContent() {
   // + withCallsMade), so each list matches its number.
   const perfRowLeads = (by: PerfDetail["by"], name: string, metric: PerfMetric): Lead[] => {
     const inRow = (l: Lead) => (by === "salesperson" ? l.assignedAgent === name : l.source === name);
-    const uploaded = (by === "salesperson" ? subSourceScopedLeads : analyticsDateFilteredLeads).filter(inRow);
-    const called = (by === "salesperson" ? subSourceScopedResultLeads : analyticsResultLeads).filter(inRow);
+    const uploaded = (by === "salesperson" ? salespersonUploaded : analyticsDateFilteredLeads).filter(inRow);
+    const called = (by === "salesperson" ? salespersonCalled : analyticsResultLeads).filter(inRow);
     switch (metric) {
       case "total": return uploaded;
       case "siteVisits": return uploaded.filter(l => l.status === "Site Visit Scheduled" || l.status === "Site Visit Done");
@@ -1308,8 +1327,8 @@ function DataCallingPageContent() {
         const currentPage = Math.min(analyticsDrillPage, totalPages);
 
         return (
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden animate-fade-in">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip animate-fade-in">
+            <div className="mobile-sticky-head flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
               <h3 className="ui-section-title whitespace-nowrap">
                 {drillTitle}
                 <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
@@ -1588,8 +1607,8 @@ function DataCallingPageContent() {
         const currentPage = Math.min(drillPage, totalPages);
 
         return (
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden animate-fade-in">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip animate-fade-in">
+            <div className="mobile-sticky-head flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
               <h3 className="ui-section-title whitespace-nowrap">
                 {selectedCategory}
                 <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
@@ -1776,8 +1795,8 @@ function DataCallingPageContent() {
           {activeTab === "Analytics" ? (
           <div className="space-y-4">
             {/* Salesperson Performance */}
-            <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200/80">
+            <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip">
+              <div className="mobile-sticky-head px-5 py-3.5 border-b border-slate-200/80">
                 <h3 className="ui-section-title">Salesperson Performance</h3>
               </div>
               <div className="overflow-x-auto md:overflow-y-auto md:max-h-[55vh]">
@@ -1900,7 +1919,7 @@ function DataCallingPageContent() {
                 the Salesperson Performance/Performance Line Graph cards
                 above rather than standing out oversized. */}
             <div className="bg-white rounded-2xl p-5">
-              <h3 className="ui-section-title mb-4">Source Performance</h3>
+              <h3 className="ui-section-title mobile-sticky-head -mx-5 px-5 -mt-5 pt-5 pb-3 mb-1 rounded-t-2xl">Source Performance</h3>
               <div className="overflow-x-auto md:overflow-y-auto md:max-h-[55vh]">
                 <table className="table-fixed w-full text-left border-collapse" style={{ minWidth: (7 + ANALYTICS_COLUMNS.filter(c => c.key !== "qualifiedLeads" && analyticsVisibleColumns[c.key]).length) * 150 }}>
                   <colgroup>

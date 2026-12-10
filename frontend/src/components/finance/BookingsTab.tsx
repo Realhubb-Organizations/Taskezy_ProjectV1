@@ -1,19 +1,20 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, ChevronRight, Search } from "lucide-react";
+import { AlertTriangle, ChevronRight, Search, Trash2 } from "lucide-react";
 import TablePagination from "@/components/ui/TablePagination";
 import { TableRowsSkeleton } from "@/components/ui/Skeletons";
-import { apiStListBookings, StBooking, StBookingStage } from "@/lib/apiClient";
+import { apiStDeleteBookings, apiStListBookings, StBooking, StBookingStage } from "@/lib/apiClient";
+import { useDialog } from "@/components/ui/DialogProvider";
 import {
-  EmptyRow, FilterState, HeaderFilters, Lookups, PageCard, StageBadge, StatusHeaderFilter, TD, TH,
-  amt, pctText, toApiFilters, useDebounced
+  CHECKBOX, EmptyRow, FilterState, HeaderFilters, Lookups, PageCard, SelectAllCheckbox, StageBadge, StatusHeaderFilter, TD, TH,
+  amt, pctText, toApiFilters, useDebounced, useRowSelection
 } from "./stShared";
 
 // The design's three — cancelled bookings still show in the list, just not as a filter option.
 const STAGES: StBookingStage[] = ["IN_PROGRESS", "CLOSED", "PENDING"];
 
-const COLS = 9;
+const COLS = 10;
 
 const missingTypes = (b: StBooking) => (b.is_cancelled ? [] : b.brokerage_type.filter(t => !b.brokerages.some(x => x.type === t)));
 
@@ -32,14 +33,18 @@ export default function BookingsTab({
   onFiltersChange,
   lookups,
   refreshSignal,
-  onExplore
+  onExplore,
+  onDataChanged
 }: {
   filters: FilterState;
   onFiltersChange: (f: FilterState) => void;
   lookups: Lookups;
   refreshSignal: number;
   onExplore: (bookingId: string) => void;
+  /** After a delete: refreshes the tracker's other tabs and totals. */
+  onDataChanged: () => void;
 }) {
+  const { confirm, toast } = useDialog();
   const [rows, setRows] = useState<StBooking[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -47,6 +52,32 @@ export default function BookingsTab({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const selection = useRowSelection(rows.map(r => r.booking_id));
+
+  const deleteSelected = async () => {
+    const ids = Array.from(selection.selected);
+    const n = ids.length;
+    const ok = await confirm({
+      title: n === 1 ? "Delete booking?" : `Delete ${n} bookings?`,
+      message: `${n === 1 ? "This booking" : `These ${n} bookings`} will be permanently deleted, along with all their brokerage details and payments. This cannot be undone.`,
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+      danger: true
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      const { deleted } = await apiStDeleteBookings(ids);
+      toast(`${deleted} booking${deleted === 1 ? "" : "s"} deleted.`, "success");
+      selection.clear();
+      onDataChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't delete the bookings.", "error");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const search = useDebounced(filters.search);
   const apiFilters = toApiFilters({ ...filters, search });
@@ -76,15 +107,28 @@ export default function BookingsTab({
 
   return (
     <PageCard title="All Bookings" right={<HeaderFilters value={filters} onChange={onFiltersChange} lookups={lookups} />}>
-      <div className="flex items-center gap-2 max-w-xs">
-        <Search className="h-4 w-4 text-slate-400 shrink-0" />
-        <input
-          type="text"
-          value={filters.search}
-          onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-          placeholder="Search lead, phone, unit..."
-          className="w-full border-0 border-b border-slate-300 bg-transparent px-1 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B1E6E]"
-        />
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 max-w-xs flex-1">
+          <Search className="h-4 w-4 text-slate-400 shrink-0" />
+          <input
+            type="text"
+            value={filters.search}
+            onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+            placeholder="Search lead, phone, unit..."
+            className="w-full border-0 border-b border-slate-300 bg-transparent px-1 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B1E6E]"
+          />
+        </div>
+        {selection.count > 0 && (
+          <button
+            type="button"
+            onClick={deleteSelected}
+            disabled={deleting}
+            className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4 text-red-600" />
+            {deleting ? "Deleting..." : `Delete (${selection.count})`}
+          </button>
+        )}
       </div>
 
       <div>
@@ -92,6 +136,14 @@ export default function BookingsTab({
           <table className="w-full">
             <thead>
               <tr className="border-b border-slate-200">
+                <th className={`${TH} w-10`}>
+                  <SelectAllCheckbox
+                    checked={selection.allOnPage}
+                    indeterminate={selection.someOnPage}
+                    onChange={selection.toggleAll}
+                    disabled={loading || rows.length === 0}
+                  />
+                </th>
                 <th className={TH}>Lead Name</th>
                 <th className={TH}>Property</th>
                 <th className={TH}>Shared With</th>
@@ -139,6 +191,15 @@ export default function BookingsTab({
                         missing.length ? "bg-red-50/60 hover:bg-red-50" : "hover:bg-slate-50"
                       } ${b.is_cancelled ? "opacity-60" : ""}`}
                     >
+                      <td className={`${TD} w-10`} onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${b.lead_name}`}
+                          className={CHECKBOX}
+                          checked={selection.isSelected(b.booking_id)}
+                          onChange={() => selection.toggle(b.booking_id)}
+                        />
+                      </td>
                       <td className={TD}>
                         <p className="font-medium text-slate-900">{b.lead_name}</p>
                         {missing.length > 0 && <p className="text-[11px] font-semibold text-red-600 mt-0.5">Brokerage not added</p>}

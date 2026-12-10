@@ -121,8 +121,13 @@ function ReportsPageContent() {
   };
 
   return (
-    <div className="space-y-4 pb-12 animate-fade-in">
-      {detail && <ReportDetailView key={searchParams.get("detail") ?? ""} detail={detail} onBack={closeDetail} />}
+    <div className="report-pins space-y-4 pb-12 animate-fade-in">
+      {/* The detail page hides the tabs bar, so its card headings pin to the very top. */}
+      {detail && (
+        <div style={{ "--sticky-pin-top": "0px" } as React.CSSProperties}>
+          <ReportDetailView key={searchParams.get("detail") ?? ""} detail={detail} onBack={closeDetail} />
+        </div>
+      )}
       <div hidden={detailOpen} className="space-y-4">
       {/* Main section tabs — plain text tabs, the active one underlined
           (the top bar already shows "Reports"). */}

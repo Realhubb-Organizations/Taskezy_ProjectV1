@@ -197,6 +197,8 @@ export interface ApiUser {
   designation: string | null;
   status: string;
   must_reset_password: boolean;
+  /** May see campaign information in Reports (Super Admin always). */
+  can_view_campaigns?: boolean;
 }
 
 // A correct password either signs in, or — on a device that isn't trusted
@@ -480,6 +482,35 @@ export async function apiListLeadsPage(
   };
 }
 
+/**
+ * Leads page → Download (Managers only): every lead matching `filters` as a
+ * CSV file. `reason` is required; the server logs the export and emails Tech
+ * and Sanjeev before sending the file (Taskezy-Server leadExport.ts).
+ */
+export async function apiExportLeads(
+  filters: LeadListFilters,
+  reason: string,
+  allowRefreshRetry = true
+): Promise<{ blob: Blob; fileName: string }> {
+  const token = getAccessToken();
+  const res = await fetchWithTimeout(`${API_BASE_URL}/api/v1/leads/export?${buildLeadFilterParams(filters).toString()}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ reason })
+  }, 120_000);
+  if (res.status === 401 && allowRefreshRetry) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) return apiExportLeads(filters, reason, false);
+  }
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+    throw new ApiRequestError(res.status, errorMessageOf(json?.error), json?.error?.code);
+  }
+  const fileName = res.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "leads-export.csv";
+  return { blob: await res.blob(), fileName };
+}
+
 /** Filters of GET /missed-records (Taskezy-Server missedRecords.routes.ts). */
 export interface MissedRecordFilters {
   recordIds?: string[];
@@ -667,10 +698,24 @@ export interface ManagerReportAgentStats {
 // stay client-side, summing a manager's own row with their direct
 // reports' rows, same pattern LeadDashboard.tsx's Analytics tab already
 // uses for its own per-agent rollup.
-export function apiGetManagerReportStats(dateFrom?: string, dateTo?: string): Promise<ManagerReportAgentStats[]> {
+/** Source / Property filters a report can add (same formats as the leads list). */
+export interface ReportSourcePropertyFilters {
+  sourceBucket?: MarketingSource[];
+  propertyId?: string[];
+  noProperty?: boolean;
+}
+
+function appendSourcePropertyParams(params: URLSearchParams, f: ReportSourcePropertyFilters | undefined): void {
+  f?.sourceBucket?.forEach(s => params.append("sourceBucket", s));
+  f?.propertyId?.forEach(id => params.append("propertyId", id));
+  if (f?.noProperty) params.set("noProperty", "true");
+}
+
+export function apiGetManagerReportStats(dateFrom?: string, dateTo?: string, extra?: ReportSourcePropertyFilters): Promise<ManagerReportAgentStats[]> {
   const params = new URLSearchParams();
   if (dateFrom) params.set("dateFrom", dateFrom);
   if (dateTo) params.set("dateTo", dateTo);
+  appendSourcePropertyParams(params, extra);
   const qs = params.toString();
   return request<ManagerReportAgentStats[]>(`/api/v1/leads/manager-report-stats${qs ? `?${qs}` : ""}`);
 }
@@ -1492,6 +1537,10 @@ export interface FollowupListFilters {
   assignedToId?: string[];
   dateFrom?: string;
   dateTo?: string;
+  /** A report's Source / Property filters, applied through each call's lead. */
+  sourceBucket?: MarketingSource[];
+  propertyId?: string[];
+  noProperty?: boolean;
 }
 
 export interface FollowupsPageResult {
@@ -1514,6 +1563,7 @@ export async function apiListFollowupsPage(
   filters.assignedToId?.forEach(id => params.append("assignedToId", id));
   if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
   if (filters.dateTo) params.set("dateTo", filters.dateTo);
+  appendSourcePropertyParams(params, filters);
   params.set("page", String(page));
   params.set("pageSize", String(pageSize));
   const { data, meta } = await requestWithMeta<ApiFollowupRow>(`/api/v1/followups?${params.toString()}`);
@@ -2778,6 +2828,21 @@ export function apiGetDataCallingCallDays(): Promise<[string, string, string][]>
   return request<[string, string, string][]>("/api/v1/reports/data-calling/call-days");
 }
 
+/**
+ * Each salesperson's own Data Calling history (server migration 070) — kept
+ * when leads are reassigned or deleted. assignments: [leadId, agentId,
+ * assignedAt]; results: that salesperson's own last result on the lead,
+ * [leadId, agentId, callStatus, callSubStatus, callStatusAt, statusCode].
+ */
+export interface DataCallingAgentHistory {
+  assignments: [string, string, string][];
+  results: [string, string, string, string | null, string | null, string | null][];
+}
+
+export function apiGetDataCallingAgentHistory(): Promise<DataCallingAgentHistory> {
+  return request<DataCallingAgentHistory>("/api/v1/reports/data-calling/agent-history");
+}
+
 export function apiGetTeamReport(filters: TeamReportFilters): Promise<TeamReport> {
   return request<TeamReport>(`/api/v1/reports/team?${teamReportParams(filters)}`);
 }
@@ -3073,6 +3138,12 @@ export const apiStCreateBooking = (input: StBookingInput) =>
   request<StBookingDetail>("/api/v1/sales-tracker/bookings", { method: "POST", body: JSON.stringify(input) });
 export const apiStUpdateBooking = (id: string, input: StBookingInput) =>
   request<StBookingDetail>(`/api/v1/sales-tracker/bookings/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+/** Deletes bookings for good, with their brokerage details and payments. */
+export const apiStDeleteBookings = (ids: string[]) =>
+  request<{ deleted: number }>(`/api/v1/sales-tracker/bookings/delete`, { method: "POST", body: JSON.stringify({ ids }) });
+/** Deletes payments for good; their brokerage and booking statuses are worked out again. */
+export const apiStDeletePayments = (ids: string[]) =>
+  request<{ deleted: number }>(`/api/v1/sales-tracker/payments/delete`, { method: "POST", body: JSON.stringify({ ids }) });
 export const apiStCancelBooking = (id: string) =>
   request<StBookingDetail>(`/api/v1/sales-tracker/bookings/${id}/cancel`, { method: "POST" });
 export const apiStSaveBrokerage = (bookingId: string, items: { type: StBrokerageType; percentage: number; value: number }[]) =>

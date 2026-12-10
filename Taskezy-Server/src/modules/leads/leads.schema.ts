@@ -113,6 +113,19 @@ export const listLeadsQuerySchema = z.object({
 // `GET /` and `GET /stats` and get consistent, filter-matching results.
 export const leadStatsQuerySchema = listLeadsQuerySchema.omit({ page: true, pageSize: true, sortDir: true, sortField: true });
 
+// Leads page → Download (Managers only, leadExport.ts): the Leads table's
+// own filters in the query string, the mandatory reason in the body.
+export const exportLeadsQuerySchema = listLeadsQuerySchema.pick({
+  status: true, assignedAgentId: true, campaign: true, sourceBucket: true, propertyId: true, noProperty: true,
+  dateFrom: true, dateTo: true, search: true, excludeBulkUpload: true, sortDir: true,
+  qualifiedOnly: true, unqualifiedOnly: true
+});
+export const exportLeadsBodySchema = z.object({
+  reason: z.string().trim()
+    .min(5, "Enter a reason for exporting these leads (at least 5 characters).")
+    .max(500, "Keep the reason under 500 characters.")
+});
+
 // Drill-down panel's Campaign filter dropdown — same filter shape as
 // leadStatsQuerySchema minus search/campaign (irrelevant to "what campaigns
 // exist for this scope").
@@ -137,13 +150,16 @@ export const leadAnalyticsStatsQuerySchema = z.object({
   excludeBulkUpload: z.enum(["true", "false"]).optional().transform(v => v === "true")
 });
 
-// Manager report's per-agent rollup (ManagerReports.tsx) — just a date
-// range, same bounds format as every other stats endpoint; grouping by
-// agent/manager/team happens server-side (GROUP BY) or client-side
-// (the Individual/Team/Combined roll-up), not via a request filter here.
+// Manager report's per-agent rollup (ManagerReports.tsx) — a date range
+// plus the Source / Property filters every report has, same formats as the
+// leads list; grouping by agent/manager/team happens server-side (GROUP BY)
+// or client-side (the Individual/Team/Combined roll-up).
 export const managerReportStatsQuerySchema = z.object({
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateFrom must be YYYY-MM-DD").optional(),
-  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateTo must be YYYY-MM-DD").optional()
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateTo must be YYYY-MM-DD").optional(),
+  sourceBucket: listLeadsQuerySchema.shape.sourceBucket,
+  propertyId: listLeadsQuerySchema.shape.propertyId,
+  noProperty: listLeadsQuerySchema.shape.noProperty
 });
 
 export const leadIdParamSchema = z.object({

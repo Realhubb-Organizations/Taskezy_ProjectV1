@@ -55,7 +55,9 @@ export function createApp(): Express {
           callback(new ApiError(403, "Origin not allowed", "CORS_FORBIDDEN"));
         }
       },
-      credentials: true // required for the httpOnly refresh-token cookie
+      credentials: true, // required for the httpOnly refresh-token cookie
+      // Lets the browser read the file name of a download (Leads export).
+      exposedHeaders: ["Content-Disposition"]
     })
   );
   app.use(compression());

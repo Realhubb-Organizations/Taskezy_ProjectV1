@@ -15,6 +15,7 @@ import { assertNoScheduleConflict } from "./scheduleConflict";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL, MISSED_BY_JOIN_SQL } from "../reports/siteVisitSql";
+import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
 import { assertNoPendingFeedback } from "../call-attempts/feedbackLock";
 
 export const followupsRouter = Router();
@@ -107,7 +108,15 @@ const listFollowupsQuerySchema = z.object({
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateTo must be YYYY-MM-DD").optional(),
   // Every call ever missed, even if later handled or closed — the same set
   // getMissedFollowupCount counts (Manager Reports' Missed Follow-ups drill-down).
-  everMissed: z.enum(["true", "false"]).optional().transform(v => v === "true")
+  everMissed: z.enum(["true", "false"]).optional().transform(v => v === "true"),
+  // The report's Source / Property filters, applied through each call's
+  // lead — the same rule Manager Reports' Missed Follow-ups count uses, so
+  // the list behind a count always matches it.
+  sourceBucket: z.union([z.enum(["META", "GOOGLE", "DATA"]), z.array(z.enum(["META", "GOOGLE", "DATA"]))])
+    .optional()
+    .transform(v => v === undefined ? undefined : (Array.isArray(v) ? v : [v])),
+  propertyId: uuidToArray,
+  noProperty: z.enum(["true", "false"]).optional().transform(v => v === "true")
 });
 
 // Mirrors leads.service.ts's scopeForCaller rule: a Member only ever sees
@@ -120,9 +129,10 @@ followupsRouter.get(
   "/",
   validate({ query: listFollowupsQuerySchema }),
   asyncHandler(async (req, res) => {
-    const { page, pageSize, status, leadId, assignedToId, dateFrom, dateTo, everMissed } = req.query as unknown as {
+    const { page, pageSize, status, leadId, assignedToId, dateFrom, dateTo, everMissed, sourceBucket, propertyId, noProperty } = req.query as unknown as {
       page: number; pageSize: number; status?: ("MISSED" | "UPCOMING" | "COMPLETED")[]; leadId?: string[];
       assignedToId?: string[]; dateFrom?: string; dateTo?: string; everMissed?: boolean;
+      sourceBucket?: string[]; propertyId?: string[]; noProperty?: boolean;
     };
     const scopedAssigneeIds = await scopedAssigneeIdsForCaller(req.user!);
 
@@ -155,6 +165,17 @@ followupsRouter.get(
       conditions.push(`fc.scheduled_at < (($${params.length - 1}::date + 1)::timestamp AT TIME ZONE $${params.length})`);
     }
     if (everMissed) conditions.push(FOLLOWUP_EVER_MISSED_SQL);
+    // Source / Property — through the call's lead (subquery alias `l`, as the bucket SQL expects).
+    const leadConds: string[] = [];
+    if (sourceBucket && sourceBucket.length > 0) {
+      params.push(sourceBucket);
+      leadConds.push(`${LEAD_SOURCE_BUCKET_SQL} = ANY($${params.length}::text[])`);
+    }
+    if ((propertyId && propertyId.length > 0) || noProperty) {
+      params.push(propertyId ?? []);
+      leadConds.push(`(l.property_id = ANY($${params.length}::uuid[])${noProperty ? " OR l.property_id IS NULL" : ""})`);
+    }
+    if (leadConds.length > 0) conditions.push(`fc.lead_id IN (SELECT l.id FROM leads l WHERE ${leadConds.join(" AND ")})`);
     if (status && status.length > 0) {
       if (status.length === 1) {
         params.push(status[0]);

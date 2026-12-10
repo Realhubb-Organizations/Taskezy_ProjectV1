@@ -1,6 +1,7 @@
 import { PoolClient } from "pg";
 import { query, withTransaction } from "../../db/pool";
 import { ApiError } from "../../utils/ApiError";
+import { logger } from "../../utils/logger";
 
 // Finance → Sales Tracker (see migrations-archive/057_sales_tracker.sql for
 // the tables and the status rules). Statuses on brokerage_details and
@@ -145,7 +146,9 @@ export async function listBookedLeads() {
                 ORDER BY g.created_at DESC LIMIT 1),
               l.updated_at
             ) AS booked_at,
-            EXISTS (SELECT 1 FROM booked_users b WHERE b.lead_id = l.id AND NOT b.is_cancelled) AS has_booking,
+            -- A booking is unique per phone number, so a lead whose phone is already booked counts too.
+            EXISTS (SELECT 1 FROM booked_users b
+                     WHERE (b.lead_id = l.id OR b.lead_phone_number = l.phone) AND NOT b.is_cancelled) AS has_booking,
             COALESCE(ap.decision, 'PENDING') AS approval, ap.decided_at, ap.decided_by_name
        FROM leads l
        LEFT JOIN properties p ON p.id = l.property_id
@@ -446,6 +449,32 @@ async function assertApproved(client: PoolClient, leadId: string) {
   if (!rows[0]) throw ApiError.badRequest("Approve this lead in Booking Approval first.");
 }
 
+/**
+ * A booking is unique per phone number: only one active (not cancelled)
+ * booking may carry a given phone. Backed by uq_booked_users_phone (071).
+ */
+async function assertPhoneNotBooked(client: PoolClient, phone: string, exceptBookingId?: string) {
+  const { rows } = await client.query<{ lead_name: string; property_name: string; unit_number: string }>(
+    `SELECT lead_name, property_name, unit_number FROM booked_users
+      WHERE lead_phone_number = $1 AND NOT is_cancelled AND ($2::uuid IS NULL OR booking_id <> $2::uuid)
+      LIMIT 1`,
+    [phone, exceptBookingId ?? null]
+  );
+  if (rows[0]) {
+    const r = rows[0];
+    throw ApiError.conflict(
+      `A booking for ${phone} already exists (${r.lead_name} · ${r.property_name} · Unit ${r.unit_number}). Cancel it first to book this number again.`
+    );
+  }
+}
+
+/** Turns the unique-index violation (two saves racing) into the same message. */
+function isPhoneUniqueViolation(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "23505"
+    && (err as { constraint?: string }).constraint === "uq_booked_users_phone";
+}
+const PHONE_TAKEN = "A booking for this phone number already exists. Cancel it first to book this number again.";
+
 export async function createBooking(input: BookingInput, userId: string) {
   return withTransaction(async (client) => {
     await assertKnownBrokerageTypes(client, input.brokerageType);
@@ -454,6 +483,7 @@ export async function createBooking(input: BookingInput, userId: string) {
       throw ApiError.badRequest("Only leads with status Booked can be added to the Sales Tracker.");
     }
     await assertApproved(client, input.leadId);
+    await assertPhoneNotBooked(client, names.lead.phone);
     const { rows } = await client.query<{ booking_id: string }>(
       `INSERT INTO booked_users (
          lead_id, property_id, property_name, employee_id, salesperson_name, lead_name, lead_phone_number,
@@ -470,6 +500,9 @@ export async function createBooking(input: BookingInput, userId: string) {
       ]
     );
     return rows[0].booking_id;
+  }).catch(err => {
+    if (isPhoneUniqueViolation(err)) throw ApiError.conflict(PHONE_TAKEN);
+    throw err;
   });
 }
 
@@ -502,6 +535,7 @@ export async function updateBooking(bookingId: string, input: BookingInput) {
       }
       await assertApproved(client, input.leadId);
     }
+    await assertPhoneNotBooked(client, names.lead.phone, bookingId);
     await client.query(
       `UPDATE booked_users SET
          lead_id = $2, property_id = $3, property_name = $4, employee_id = $5, salesperson_name = $6,
@@ -520,6 +554,52 @@ export async function updateBooking(bookingId: string, input: BookingInput) {
     // Brokerage rows keep the booking's property.
     await client.query(`UPDATE brokerage_details SET property_id = $2 WHERE booking_id = $1`, [bookingId, input.propertyId]);
     await recomputeBooking(client, bookingId);
+  }).catch(err => {
+    if (isPhoneUniqueViolation(err)) throw ApiError.conflict(PHONE_TAKEN);
+    throw err;
+  });
+}
+
+/**
+ * Deletes bookings for good, with their brokerage details and payments
+ * (Bookings tab → select → Delete). Unlike Cancel, nothing is kept.
+ * Returns how many bookings were deleted (ids already gone are skipped).
+ */
+export async function deleteBookings(bookingIds: string[], userId: string): Promise<number> {
+  return withTransaction(async (client) => {
+    const ids = [...new Set(bookingIds)];
+    await client.query(
+      `DELETE FROM brokerage_payments
+        WHERE brokerage_id IN (SELECT brokerage_id FROM brokerage_details WHERE booking_id = ANY($1::uuid[]))`,
+      [ids]
+    );
+    await client.query(`DELETE FROM brokerage_details WHERE booking_id = ANY($1::uuid[])`, [ids]);
+    const { rows } = await client.query<{ booking_id: string; lead_name: string; lead_phone_number: string }>(
+      `DELETE FROM booked_users WHERE booking_id = ANY($1::uuid[]) RETURNING booking_id, lead_name, lead_phone_number`,
+      [ids]
+    );
+    logger.info({ userId, deleted: rows }, "Sales Tracker: bookings deleted");
+    return rows.length;
+  });
+}
+
+/**
+ * Deletes payments for good (Payments tab → select → Delete). Each affected
+ * brokerage, and its booking, has its status worked out again, since the
+ * deleted money no longer counts. Returns how many payments were deleted.
+ */
+export async function deletePayments(paymentIds: string[], userId: string): Promise<number> {
+  return withTransaction(async (client) => {
+    const ids = [...new Set(paymentIds)];
+    const { rows } = await client.query<{ payment_id: string; brokerage_id: string; invoice_number: string }>(
+      `DELETE FROM brokerage_payments WHERE payment_id = ANY($1::uuid[]) RETURNING payment_id, brokerage_id, invoice_number`,
+      [ids]
+    );
+    for (const brokerageId of new Set(rows.map(r => r.brokerage_id))) {
+      await recomputeBrokerage(client, brokerageId);
+    }
+    logger.info({ userId, deleted: rows }, "Sales Tracker: payments deleted");
+    return rows.length;
   });
 }
 

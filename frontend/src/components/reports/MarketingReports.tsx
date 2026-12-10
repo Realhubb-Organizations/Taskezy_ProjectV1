@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FileText, Home, Users } from "lucide-react";
 import ProjectReportTable, { type ProjectReportColumn } from "./ProjectReportTable";
 import ReportNumberLink from "./ReportNumberLink";
+import { usePinnedFilterRow } from "@/lib/usePinnedFilterRow";
+import { REPORT_SOURCE_OPTIONS, renderReportSourceLabel, reportTeamOptions } from "./reportFilters";
 import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
 import { useApp } from "@/context/AppContext";
 import { DateRange, reportsAllTimeRange } from "./DateRangeFilter";
@@ -32,11 +34,8 @@ import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "@/lib/qualif
 // /marketing-project-stats). Team narrows leads only; ads have no agent.
 
 const NOT_SET = "Not set";
-const SOURCE_OPTIONS: { value: MarketingSource; label: string }[] = [
-  { value: "META", label: "Meta" },
-  { value: "GOOGLE", label: "Google" },
-  { value: "DATA", label: "Data" }
-];
+// Google Ads / Meta Ads / Data Calling — shared with every report (reportFilters.tsx).
+const SOURCE_OPTIONS = REPORT_SOURCE_OPTIONS;
 
 // The one qualified / unqualified rule (lib/qualifiedLeads.ts) — drill-downs use its markers.
 const QUALIFIED_CODES = [QUALIFIED_STATUS_FILTER];
@@ -91,24 +90,29 @@ const siteVisitColumns = (leads: LeadLink, visits: VisitLink): ProjectReportColu
 ];
 
 export default function MarketingReports({ dateRange, onDateRangeChange }: { dateRange: DateRange; onDateRangeChange: (range: DateRange) => void }) {
-  const { properties, users, adSpendRecords } = useApp();
+  const { properties, users, adSpendRecords, currentUser } = useApp();
+  // Campaigns filter + Active Campaigns: only with campaign access (Settings > Access Control).
+  const canSeeCampaigns = !!currentUser?.canViewCampaigns;
+  // The pinned filter row's height, so card headings stick right under it.
+  const pinnedFilterRow = usePinnedFilterRow<HTMLDivElement>();
 
   // ---- Filters ----
   const [campaignFilter, setCampaignFilter] = useState<string[]>([]);
   const [propertyFilter, setPropertyFilter] = useState<string[]>([]);
-  const [teamFilter, setTeamFilter] = useState<string[]>([]); // manager ids
+  const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (whole teams or individual members)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]);
 
   // Campaign names from both sides: what the ad platforms report spend for,
   // and what leads in the CRM are tagged with.
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
+    if (!canSeeCampaigns) return;
     let cancelled = false;
     apiGetDistinctCampaigns({})
       .then(result => { if (!cancelled) setLeadCampaigns(result); })
       .catch(() => { /* the ad-spend names below still populate the list */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [canSeeCampaigns]);
   const campaignOptions = useMemo(() => {
     const byKey = new Map<string, string>();
     [...adSpendRecords.map(r => r.accountName), ...leadCampaigns].forEach(name => {
@@ -120,20 +124,9 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
 
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
 
-  // A team = a Manager plus everyone reporting to them.
-  const teamOptions = useMemo(
-    () => users.filter(u => u.role_type === "Manager").map(u => ({ value: u.id, label: `${u.name}'s team` })).sort((a, b) => a.label.localeCompare(b.label)),
-    [users]
-  );
-  const teamAgentIds = useMemo(() => {
-    if (teamFilter.length === 0) return undefined;
-    const ids = new Set<string>();
-    teamFilter.forEach(managerId => {
-      ids.add(managerId);
-      users.filter(u => u.managerId === managerId).forEach(u => ids.add(u.id));
-    });
-    return Array.from(ids);
-  }, [teamFilter, users]);
+  // Every team member by name, grouped by team (Marketing Reports is Admin-only: all teams).
+  const teamOptions = useMemo(() => reportTeamOptions(users, { isAdmin: true }), [users]);
+  const teamAgentIds = useMemo(() => (teamFilter.length > 0 ? Array.from(new Set(teamFilter)) : undefined), [teamFilter]);
 
   // ---- Data ----
   const [stats, setStats] = useState<MarketingProjectStats>(ZERO_STATS);
@@ -168,7 +161,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
   // status = the leads behind each card (undefined = every lead); Active
   // Campaigns lists campaigns instead of leads.
   const kpiCards: { label: string; value: number; color: string; status?: string[] }[] = [
-    { label: "Active Campaigns", value: stats.kpis.activeCampaigns, color: "text-slate-900" },
+    ...(canSeeCampaigns ? [{ label: "Active Campaigns", value: stats.kpis.activeCampaigns, color: "text-slate-900" }] : []),
     { label: "Total Leads", value: stats.kpis.totalLeads, color: "text-green-600" },
     { label: "Qualified Leads", value: stats.kpis.qualified, color: "text-[#FF0000]", status: QUALIFIED_CODES },
     { label: "RNR", value: stats.kpis.rnr, color: "text-[#FF8C00]", status: ["RNR"] },
@@ -229,18 +222,20 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
     <div className="bg-white rounded-3xl shadow-sm px-4 sm:px-6 py-5 space-y-5">
       {/* The filter row stays pinned under the tabs (desktop); the number
           cards and tables scroll underneath it. */}
-      <div className="md:sticky md:top-6 lg:top-4 md:z-[25] bg-white -mx-4 px-4 sm:-mx-6 sm:px-6 md:pt-4 md:-mt-4">
+      <div ref={pinnedFilterRow} className="md:sticky md:top-6 lg:top-4 md:z-[25] bg-white -mx-4 px-4 sm:-mx-6 sm:px-6 md:pt-4 md:-mt-4">
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-end gap-2 pb-5 border-b border-slate-200">
-        <SearchableMultiSelect variant="toolbar"
-          label="Campaigns"
-          options={campaignOptions}
-          selected={campaignFilter}
-          onChange={setCampaignFilter}
-          searchPlaceholder="Search campaigns..."
-          panelWidth={260}
-          align="right"
-        />
+        {canSeeCampaigns && (
+          <SearchableMultiSelect variant="toolbar"
+            label="Campaigns"
+            options={campaignOptions}
+            selected={campaignFilter}
+            onChange={setCampaignFilter}
+            searchPlaceholder="Search campaigns..."
+            panelWidth={260}
+            align="right"
+          />
+        )}
         <DateRangePicker
           value={{ start: dateRange.from, end: dateRange.to }}
           onChange={(v) => { if (v) onDateRangeChange({ from: v.start, to: v.end }); }}
@@ -265,8 +260,8 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
           options={teamOptions}
           selected={teamFilter}
           onChange={setTeamFilter}
-          searchPlaceholder="Search teams..."
-          panelWidth={240}
+          searchPlaceholder="Search people or teams..."
+          panelWidth={260}
           align="right"
         />
         <SearchableMultiSelect variant="toolbar"
@@ -276,7 +271,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
           selected={sourceFilter}
           onChange={setSourceFilter}
           searchPlaceholder="Search sources..."
-          renderLabel={(l) => <PlatformLabel text={l} />}
+          renderLabel={renderReportSourceLabel}
           panelWidth={200}
           align="right"
         />
@@ -287,7 +282,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
       {/* KPI cards — dark band on top, one bordered row of cards */}
       <div className="rounded-2xl overflow-hidden shadow-sm">
         <div className="h-6 bg-[#0B0E4F]" />
-        <div className="flex md:grid md:grid-cols-7 border-x border-b border-slate-300 rounded-b-2xl bg-white divide-x divide-slate-300 overflow-x-auto">
+        <div className={`flex md:grid ${canSeeCampaigns ? "md:grid-cols-7" : "md:grid-cols-6"} border-x border-b border-slate-300 rounded-b-2xl bg-white divide-x divide-slate-300 overflow-x-auto`}>
           {kpiCards.map(s => {
             const isActive = selectedCard === s.label;
             return (
@@ -314,8 +309,8 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
 
       {/* The selected card's list */}
       {selectedCard === "Active Campaigns" ? (
-        <div className="bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in">
-          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+        <div className="bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in overflow-clip">
+          <div className="sticky-card-head px-4 py-3 border-b border-slate-100 flex items-center justify-between">
             <h3 className="ui-title">Active Campaigns</h3>
             <button onClick={() => setSelectedCard(null)} className="text-[11px] font-bold text-slate-400 hover:text-slate-700">
               Close ✕
@@ -348,7 +343,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
           <TablePagination {...campaignPaginationProps} rowLabel="Campaign" />
         </div>
       ) : (
-        <LeadDrillDownPanel
+        <LeadDrillDownPanel showCampaign={canSeeCampaigns}
           title={selectedCard}
           baseFilters={selectedCard ? drillFilters : {}}
           onClose={() => setSelectedCard(null)}

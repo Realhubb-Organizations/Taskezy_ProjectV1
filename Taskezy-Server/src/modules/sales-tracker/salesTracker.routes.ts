@@ -168,6 +168,25 @@ salesTrackerRouter.patch(
   })
 );
 
+// Selected rows → Delete (after the confirm popup). For good, unlike Cancel.
+const deleteIdsSchema = z.object({ ids: z.array(z.string().uuid()).min(1, "Select at least one row").max(200) });
+
+salesTrackerRouter.post(
+  "/bookings/delete",
+  validate({ body: deleteIdsSchema }),
+  asyncHandler(async (req, res) => {
+    sendOk(res, { deleted: await service.deleteBookings(req.body.ids, req.user!.sub) });
+  })
+);
+
+salesTrackerRouter.post(
+  "/payments/delete",
+  validate({ body: deleteIdsSchema }),
+  asyncHandler(async (req, res) => {
+    sendOk(res, { deleted: await service.deletePayments(req.body.ids, req.user!.sub) });
+  })
+);
+
 salesTrackerRouter.post(
   "/bookings/:id/cancel",
   validate({ params: idParams }),

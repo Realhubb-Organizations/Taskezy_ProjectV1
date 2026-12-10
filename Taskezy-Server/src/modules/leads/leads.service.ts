@@ -501,11 +501,22 @@ export interface ManagerReportAgentStats {
 export async function getManagerReportStats(caller: AccessTokenPayload, filter: {
   dateFrom?: string;
   dateTo?: string;
+  sourceBucket?: string[];
+  propertyId?: string[];
+  noProperty?: boolean;
 }): Promise<ManagerReportAgentStats[]> {
   const scopedToAgentIds = await scopeForCaller(caller);
   const rows = await repo.getManagerReportStatsByAgent(
     // Leads count = the same leads as the Leads page (no Data Calling pool).
-    { dateFrom: filter.dateFrom, dateTo: filter.dateTo, scopedToAgentIds, excludeBulkUpload: true },
+    {
+      dateFrom: filter.dateFrom,
+      dateTo: filter.dateTo,
+      sourceBucket: filter.sourceBucket,
+      propertyId: filter.propertyId,
+      noProperty: filter.noProperty,
+      scopedToAgentIds,
+      excludeBulkUpload: true
+    },
     REPORT_SLA_MINUTES
   );
   return rows.map(r => ({

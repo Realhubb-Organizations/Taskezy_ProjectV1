@@ -59,6 +59,7 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import { QUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
 import SettingsButton from "@/components/ui/SettingsButton";
+import { isInPreset, presetBounds, presetForPickedRange, presetFromLabel, type DateBounds, type DatePreset } from "@/lib/datePresets";
 
 // Same icon URLs the admin leads page uses for these platforms (LeadDashboard.tsx).
 const PLATFORM_ICON_URL: Partial<Record<CampaignItem["platform"], string>> = {
@@ -224,17 +225,18 @@ export default function AdminCampaignsPage() {
 
   // Table Filters & Search
   const today = new Date();
-  const todayStr = today.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   const [appliedCustomRange, setAppliedCustomRange] = useState<{ start: string; end: string } | null>(null);
 
   // Shared handler for every <DateRangePicker/> instance on this page
   // (Campaigns tab toolbar + Analytics tab toolbar) — both control the same
   // appliedCustomRange/dateRange state so they can never disagree. Applying a
-  // range switches the preset to "Custom"; clearing it (the trigger's ×) drops
-  // back to "Today", same as the old popover's Reset.
+  // range switches the preset to "Custom". null comes from both the
+  // calendar's "All Time" quick range and the trigger's × — either way it
+  // means no date limit, so it must be "All Time" (it used to drop to
+  // "Today", so picking All Time showed only today's data).
   const handleDateRangeChange = (v: { start: string; end: string } | null) => {
     setAppliedCustomRange(v);
-    setDateRange(v ? "Custom" : "Today");
+    setDateRange(presetForPickedRange(v) === "custom" ? "Custom" : "All Time");
     setCurrentPage(1);
   };
 
@@ -275,74 +277,23 @@ export default function AdminCampaignsPage() {
   const [rowsPerPage, setRowsPerPage] = useState(100);
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Maps the "Date Range" pill's labels onto the bucket keys dateInRange
-  // understands. "Custom" is handled separately via appliedCustomRange.
-  const mapDateRangeToKey = (dr: typeof dateRange): "today" | "yesterday" | "week" | "month" | "all" => {
-    switch (dr) {
-      case "Today": return "today";
-      case "Yesterday": return "yesterday";
-      case "This Week": return "week";
-      case "This Month": return "month";
-      default: return "all";
-    }
-  };
+  // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
+  // The page's "Date Range" label ("This Week", "Custom", …) → preset; the
+  // applied calendar range is used only while that label is "Custom".
+  const selectedPreset = (): DatePreset => presetFromLabel(dateRange);
 
-  const dateInRange = (dateStr: string | undefined, range: "today" | "yesterday" | "week" | "month" | "all", refNow: Date): boolean => {
-    // "All Time" means no date restriction at all — it must include leads
-    // with a missing or unparseable date too, not just leads that happen to
-    // have a valid one. Every other bucket (Today/Week/Month/...) genuinely
-    // needs a real date to place a lead inside it, so only "all" short-circuits.
-    if (range === "all") return true;
-    if (!dateStr) return false;
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return false;
-    const startOfToday = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate());
-    if (range === "today") return d.toDateString() === refNow.toDateString();
-    if (range === "yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return d.toDateString() === y.toDateString();
-    }
-    if (range === "week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return d >= weekAgo;
-    }
-    return d.getMonth() === refNow.getMonth() && d.getFullYear() === refNow.getFullYear();
-  };
+  // A lead is "in range" if its created day falls in the selected range.
+  const leadInSelectedRange = (l: Lead): boolean =>
+    isInPreset(l.createdAtStr, selectedPreset(), appliedCustomRange, today);
 
-  // A lead is "in range" if it falls within the applied custom start/end
-  // (when Custom is active) or within the selected preset bucket otherwise.
-  const leadInSelectedRange = (l: Lead): boolean => {
-    if (dateRange === "Custom" && appliedCustomRange) {
-      if (!l.createdAtStr) return false;
-      const d = new Date(l.createdAtStr);
-      if (isNaN(d.getTime())) return false;
-      const start = new Date(appliedCustomRange.start);
-      const end = new Date(appliedCustomRange.end);
-      end.setHours(23, 59, 59, 999);
-      return d >= start && d <= end;
-    }
-    return dateInRange(l.createdAtStr, mapDateRangeToKey(dateRange), today);
-  };
-
-  // Same "in range" check as leadInSelectedRange, for a real record's own
-  // date — used to decide which campaigns actually had activity within the
-  // selected Date Range (for the top summary bar only; campaignsList itself
-  // stays all-time so the Campaigns tab table / chart / breakdown keep their
-  // full history). Typed generically (just needs a .date) so the same check
-  // works for AdSpendRecord and AdLevelSpendRecord alike.
-  const recordInSelectedRange = (r: { date: string }): boolean => {
-    if (dateRange === "Custom" && appliedCustomRange) {
-      const d = new Date(r.date);
-      if (isNaN(d.getTime())) return false;
-      const start = new Date(appliedCustomRange.start);
-      const end = new Date(appliedCustomRange.end);
-      end.setHours(23, 59, 59, 999);
-      return d >= start && d <= end;
-    }
-    return dateInRange(r.date, mapDateRangeToKey(dateRange), today);
-  };
+  // Same check for a real record's own date — used to decide which
+  // campaigns actually had activity within the selected Date Range (for the
+  // top summary bar only; campaignsList itself stays all-time so the
+  // Campaigns tab table / chart / breakdown keep their full history). Typed
+  // generically (just needs a .date) so it works for AdSpendRecord and
+  // AdLevelSpendRecord alike.
+  const recordInSelectedRange = (r: { date: string }): boolean =>
+    isInPreset(r.date, selectedPreset(), appliedCustomRange, today);
 
   // buildCampaignsList itself now lives in @/lib/campaignBuilder (imported
   // above) so the Campaign Deep Dive page can build the exact same real
@@ -353,30 +304,7 @@ export default function AdminCampaignsPage() {
   // above, just emitting dates for the server-backed campaign-lead-stats
   // call below instead of a client-side predicate. Undefined/undefined
   // means "All Time", matching campaignsListAllTime's own unscoped call.
-  const campaignServerDateBounds = (): { dateFrom?: string; dateTo?: string } => {
-    if (dateRange === "Custom") {
-      if (!appliedCustomRange) return {};
-      return { dateFrom: appliedCustomRange.start, dateTo: appliedCustomRange.end };
-    }
-    if (dateRange === "All Time") return {};
-    const toYMD = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    if (dateRange === "Today") return { dateFrom: toYMD(startOfToday), dateTo: toYMD(startOfToday) };
-    if (dateRange === "Yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return { dateFrom: toYMD(y), dateTo: toYMD(y) };
-    }
-    if (dateRange === "This Week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return { dateFrom: toYMD(weekAgo), dateTo: toYMD(startOfToday) };
-    }
-    // This Month
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-    const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-    return { dateFrom: toYMD(monthStart), dateTo: toYMD(monthEnd) };
-  };
+  const campaignServerDateBounds = (): DateBounds => presetBounds(selectedPreset(), appliedCustomRange, today);
 
   // Per-campaign lead-derived numbers (totalLeads/qualified/unqualified/
   // siteVisit) now come from the server instead of the bulk leads array —
@@ -1279,8 +1207,8 @@ export default function AdminCampaignsPage() {
             const shownCount = isCampaignsTable ? shownCampaigns.length : categoryDrillList.totalCount;
 
             return (
-              <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden animate-fade-in">
-                <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
+              <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip animate-fade-in">
+                <div className="mobile-sticky-head flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
                   <h3 className="ui-section-title whitespace-nowrap">
                     {selectedCategory}
                     <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
@@ -1411,8 +1339,8 @@ export default function AdminCampaignsPage() {
             </div>
 
             {(
-              <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80">
+              <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip">
+                <div className="mobile-sticky-head flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80">
                   <h3 className="ui-section-title">
                     Qualified Leads
                     <span className="text-slate-400 font-medium ml-1.5">({qualifiedLeadsList.totalCount}) — {analyticsDrillView.campaign.name}</span>
@@ -1636,8 +1564,8 @@ export default function AdminCampaignsPage() {
           </div>
 
           {/* Property / Status breakdown table */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80">
+          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip">
+            <div className="mobile-sticky-head flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80">
               <div className="flex items-center gap-4 text-sm">
                 <button
                   type="button"
@@ -1672,7 +1600,7 @@ export default function AdminCampaignsPage() {
                 <DateRangePicker
                   value={appliedCustomRange}
                   onChange={handleDateRangeChange}
-                  emptyLabel={todayStr}
+                  emptyLabel={dateRange === "Custom" ? "All Time" : dateRange}
                 />
                 <SearchableMultiSelect variant="toolbar"
                   options={breakdownCampaignOptions}
@@ -1977,8 +1905,8 @@ export default function AdminCampaignsPage() {
               until that campaign's own ad-level backfill has landed (real
               platform rate limits bound how fast that happens — see the
               Sync button below), never as an invented value. */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip">
+            <div className="mobile-sticky-head px-5 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
               <h3 className="ui-section-title">Campaign Deep Dive</h3>
               <div className="flex items-center gap-2">
                 {adSyncNote && <span className="text-[11px] text-slate-500 max-w-[320px] text-right">{adSyncNote}</span>}
@@ -2176,7 +2104,7 @@ export default function AdminCampaignsPage() {
               <DateRangePicker
                 value={appliedCustomRange}
                 onChange={handleDateRangeChange}
-                emptyLabel={todayStr}
+                emptyLabel={dateRange === "Custom" ? "All Time" : dateRange}
               />
 
               {/* Campaigns multi-select — filters the table and the summary cards */}

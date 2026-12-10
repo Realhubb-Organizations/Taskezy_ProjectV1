@@ -16,6 +16,8 @@ import {
   searchLeadsByPhonesSchema,
   distinctCampaignsQuerySchema,
   editLeadSchema,
+  exportLeadsBodySchema,
+  exportLeadsQuerySchema,
   leadAnalyticsStatsQuerySchema,
   leadIdParamSchema,
   leadStatsQuerySchema,
@@ -36,6 +38,7 @@ import {
   createLeadHandler,
   deleteLeadHandler,
   editLeadHandler,
+  exportLeadsHandler,
   fixSheetLeadTimestampsHandler,
   getAgentReportStatsHandler,
   getBulkDeleteStatusHandler,
@@ -100,6 +103,13 @@ leadsRouter.post(
   requireRole("ADMIN"),
   validate({ body: searchLeadsByPhonesSchema }),
   asyncHandler(searchLeadsByPhonesHandler)
+);
+// Leads page → Download: Managers only (checked in leadExport.ts), with a
+// mandatory reason; every export is logged and emailed to Tech and Sanjeev.
+leadsRouter.post(
+  "/export",
+  validate({ query: exportLeadsQuerySchema, body: exportLeadsBodySchema }),
+  asyncHandler(exportLeadsHandler)
 );
 leadsRouter.get("/:id", validate({ params: leadIdParamSchema }), asyncHandler(getLeadHandler));
 // Uploading leads (single entry or Data Calling's bulk Excel) is for admins
