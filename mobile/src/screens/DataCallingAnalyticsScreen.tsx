@@ -10,11 +10,13 @@
 //   - Managers see only their direct reports in Salesperson Performance
 //   - every number opens the leads behind it
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiListAllLeadRows } from "../apiDataCalling";
+import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Minus, Plus } from "lucide-react-native";
+import { apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiListAllLeadRows, type DataCallingAgentHistory } from "../apiDataCalling";
+import { statusOf } from "../leadStatus";
 import {
   CallDay, calledLeads, callResultAt, computePerformanceRows, countLeadDays, countLeads, DcLead, deletedToDcLead,
-  isCallNotQualified, isOnLeadsPage, isQualifiedCall, isSiteVisit, isUnqualifiedCall, PerformanceRow, toDcLead, useDcSharedRange, withCallsMade
+  isCallNotQualified, isOnLeadsPage, isQualifiedCall, isSiteVisit, isUnqualifiedCall, normalizeCallResult, PerformanceRow, toDcLead, useDcSharedRange, withCallsMade
 } from "../dataCalling";
 import { CustomRange, DateRangeKey, isAdmin, serverDateBounds, SessionUser, toYMD } from "../helpers";
 import { fullName, useDirectory } from "../directory";
@@ -24,6 +26,7 @@ import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
 import { SearchMultiSelect, SearchSelect } from "../components/SearchSelect";
 import DateRangeBar from "../components/DateRangeBar";
 import WebTable, { CellText, ColumnSettingsSheet, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
+import { StickyScrollView } from "../components/StickyCards";
 import DcLeadList from "../components/DcLeadList";
 import DcLineChart from "../components/DcLineChart";
 import LoadError from "../components/LoadError";
@@ -50,7 +53,12 @@ const ANALYTICS_DEFAULT_VISIBLE: Record<AnalyticsColKey, boolean> = {
 };
 
 type PerfMetric = "total" | "calls" | "connected" | "qualified" | "rnr" | "unqualified" | "siteVisits";
-interface PerfDetail { by: "salesperson" | "source"; name: string; metric: PerfMetric; label: string }
+// Analytics group by sub-source (website list rule: sub-source, else source).
+const subOf = (l?: DcLead) => (l ? l.subSource || l.source : undefined);
+// "sourceAgent" = one salesperson's numbers inside one sub-source (the +/− rows).
+interface PerfDetail { by: "salesperson" | "source" | "sourceAgent"; name: string; source?: string; metric: PerfMetric; label: string }
+// A Sub-Source Performance row; `parent` is set on a salesperson sub-row.
+type SourceRow = PerformanceRow & { parent?: string }
 
 const TILE_COLORS: Record<string, string> = {
   "Total Leads Assigned": "#0F172A", "Calls Made": "#0F172A", "Qualified Leads": "#E11D48", "Call Back": "#2563EB",
@@ -76,6 +84,7 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
   const [allLeads, setAllLeads] = useState<DcLead[]>([]);
   const [deleted, setDeleted] = useState<DcLead[]>([]);
   const [callDays, setCallDays] = useState<CallDay[]>([]);
+  const [agentHistory, setAgentHistory] = useState<DataCallingAgentHistory | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -85,14 +94,16 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
   const load = useCallback(async (force = true) => {
     setError("");
     try {
-      const [rows, days, del] = await Promise.all([
+      const [rows, days, del, hist] = await Promise.all([
         apiListAllLeadRows({ force }),
         apiGetDataCallingCallDays().catch(() => null),
-        apiGetDataCallingDeletedLeads().catch(() => null)
+        apiGetDataCallingDeletedLeads().catch(() => null),
+        apiGetDataCallingAgentHistory().catch(() => null)
       ]);
       setAllLeads(rows.filter(r => !!r.sub_source).map(toDcLead));
       if (days) setCallDays(days);
       if (del) setDeleted(del.map(deletedToDcLead));
+      if (hist) setAgentHistory(hist);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the analytics.");
     } finally {
@@ -131,12 +142,12 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     const day = toYMD(d);
     return day >= applied.start && day <= applied.end;
   }, [applied]);
-  const inSubSource = useCallback((l: DcLead) => subSources.length === 0 || (!!l.source && subSources.includes(l.source)), [subSources]);
+  const inSubSource = useCallback((l: DcLead) => subSources.length === 0 || (subSources.includes(subOf(l) ?? "")), [subSources]);
 
   const dateLeads = useMemo(() => analyticsLeads.filter(l => inApplied(l.createdAt)), [analyticsLeads, inApplied]);
   const resultLeads = useMemo(() => analyticsLeads.filter(l => inApplied(callResultAt(l))), [analyticsLeads, inApplied]);
   // Sub-Source options are the leads' sources, exactly like the website.
-  const sources = useMemo(() => Array.from(new Set(analyticsLeads.map(l => l.source).filter((s): s is string => !!s))).sort(), [analyticsLeads]);
+  const sources = useMemo(() => Array.from(new Set(analyticsLeads.map(l => subOf(l)).filter((s): s is string => !!s))).sort(), [analyticsLeads]);
   const scopedLeads = useMemo(() => dateLeads.filter(inSubSource), [dateLeads, inSubSource]);
   const scopedResults = useMemo(() => resultLeads.filter(inSubSource), [resultLeads, inSubSource]);
 
@@ -183,13 +194,52 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     return out;
   }, [calls]);
 
+  // Salesperson Performance: one copy of a lead per salesperson who had it
+  // (website, Dec 2026) — counted on the day they were given it, each keeping
+  // their own result; the current owner's copy is the lead itself.
+  const { salespersonUploaded, salespersonCalled } = useMemo(() => {
+    if (!agentHistory) return { salespersonUploaded: scopedLeads, salespersonCalled: scopedResults };
+    const resultOf = new Map(agentHistory.results.map(r => [`${r[0]}|${r[1]}`, r]));
+    const copyFor = (base: DcLead, agentId: string): DcLead | null => {
+      if (base.assignedAgentId === agentId) return base;
+      const agentName = userNameById.get(agentId);
+      if (!agentName) return null;
+      const r = resultOf.get(`${base.id}|${agentId}`);
+      const { callStatus, callSubStatus } = normalizeCallResult(r?.[2], r?.[3]);
+      return {
+        ...base,
+        assignedAgent: agentName,
+        assignedAgentId: agentId,
+        callStatus,
+        callSubStatus,
+        callStatusAt: r?.[4] ?? undefined,
+        status: statusOf(r?.[5] ?? "NEW_LEAD")
+      };
+    };
+    const uploaded: DcLead[] = [];
+    agentHistory.assignments.forEach(([leadId, agentId, assignedAt]) => {
+      const base = leadById.get(leadId);
+      if (!base || !inSubSource(base) || !inApplied(assignedAt)) return;
+      const copy = copyFor(base, agentId);
+      if (copy) uploaded.push(copy);
+    });
+    const called: DcLead[] = [...scopedResults];
+    agentHistory.results.forEach(([leadId, agentId]) => {
+      const base = leadById.get(leadId);
+      if (!base || base.assignedAgentId === agentId || !inSubSource(base)) return;
+      const copy = copyFor(base, agentId);
+      if (copy?.callStatus && inApplied(callResultAt(copy))) called.push(copy);
+    });
+    return { salespersonUploaded: uploaded, salespersonCalled: called };
+  }, [agentHistory, leadById, userNameById, scopedLeads, scopedResults, inSubSource, inApplied]);
+
   const myTeam = useMemo(() => new Set(users.filter(u => u.manager_id === user.id).map(fullName)), [users, user.id]);
   const salespersonRows = useMemo(() => {
-    const rows = addCalls(computePerformanceRows(scopedLeads, scopedResults, l => l.assignedAgent), ([, agentId]) => userNameById.get(agentId));
+    const rows = addCalls(computePerformanceRows(salespersonUploaded, salespersonCalled, l => l.assignedAgent), ([, agentId]) => userNameById.get(agentId));
     return admin ? rows : rows.filter(r => myTeam.has(r.name));
-  }, [addCalls, scopedLeads, scopedResults, userNameById, admin, myTeam]);
+  }, [addCalls, salespersonUploaded, salespersonCalled, userNameById, admin, myTeam]);
   const sourceRows = useMemo(
-    () => addCalls(computePerformanceRows(dateLeads, resultLeads, l => l.source), ([leadId]) => leadById.get(leadId)?.source),
+    () => addCalls(computePerformanceRows(dateLeads, resultLeads, l => subOf(l)), ([leadId]) => subOf(leadById.get(leadId))),
     [addCalls, dateLeads, resultLeads, leadById]
   );
   const [personSearch, setPersonSearch] = useState("");
@@ -199,11 +249,36 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
   // Website: usePagination(rows, …, [search, sub-sources, range]) on both tables; the app starts at 5 rows (user's choice).
   const peoplePg = usePagination(shownPeople, DEFAULT_PAGE_SIZE, [personSearch, subSources, range, customRange]);
   const sourcePg = usePagination(shownSources, DEFAULT_PAGE_SIZE, [sourceSearch, subSources, range, customRange]);
+  // Bhavuk: a + against each sub-source expands it into every salesperson
+  // working that sub-source, with their own numbers (managers: own team only).
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleSource = (name: string) => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name); else next.add(name);
+    return next;
+  });
+  const sourceTableRows = useMemo(() => {
+    const out: SourceRow[] = [];
+    sourcePg.pageRows.forEach(row => {
+      out.push(row);
+      if (!expanded.has(row.name)) return;
+      const inSource = (l: DcLead) => subOf(l) === row.name;
+      const people = addCalls(
+        computePerformanceRows(dateLeads.filter(inSource), resultLeads.filter(inSource), l => l.assignedAgent),
+        ([leadId, agentId]) => (subOf(leadById.get(leadId)) === row.name ? userNameById.get(agentId) : undefined)
+      );
+      (admin ? people : people.filter(p => myTeam.has(p.name))).forEach(p => out.push({ ...p, parent: row.name }));
+    });
+    return out;
+  }, [sourcePg.pageRows, expanded, addCalls, dateLeads, resultLeads, leadById, userNameById, admin, myTeam]);
 
   const perfLeads = (d: PerfDetail): DcLead[] => {
-    const inRow = (l: DcLead) => (d.by === "salesperson" ? l.assignedAgent === d.name : l.source === d.name);
-    const uploaded = (d.by === "salesperson" ? scopedLeads : dateLeads).filter(inRow);
-    const called = (d.by === "salesperson" ? scopedResults : resultLeads).filter(inRow);
+    const inRow = (l: DcLead) =>
+      d.by === "salesperson" ? l.assignedAgent === d.name
+        : d.by === "sourceAgent" ? subOf(l) === d.source && l.assignedAgent === d.name
+          : subOf(l) === d.name;
+    const uploaded = (d.by === "salesperson" ? salespersonUploaded : dateLeads).filter(inRow);
+    const called = (d.by === "salesperson" ? salespersonCalled : resultLeads).filter(inRow);
     switch (d.metric) {
       case "total": return uploaded;
       case "siteVisits": return uploaded.filter(isSiteVisit);
@@ -212,7 +287,10 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
       case "rnr": return called.filter(l => l.callStatus === "RNR");
       case "unqualified": return called.filter(isCallNotQualified);
       case "calls": return calledLeads(
-        calls.filter(([leadId, agentId]) => (d.by === "salesperson" ? userNameById.get(agentId) : leadById.get(leadId)?.source) === d.name),
+        calls.filter(([leadId, agentId]) =>
+          d.by === "salesperson" ? userNameById.get(agentId) === d.name
+            : d.by === "sourceAgent" ? subOf(leadById.get(leadId)) === d.source && userNameById.get(agentId) === d.name
+              : subOf(leadById.get(leadId)) === d.name),
         analyticsLeads
       );
     }
@@ -285,9 +363,9 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     );
   }
 
-  const num = (value: number | undefined, by: PerfDetail["by"], name: string, m: PerfMetric, label: string) =>
+  const num = (value: number | undefined, by: PerfDetail["by"], name: string, m: PerfMetric, label: string, source?: string) =>
     value ? (
-      <Pressable onPress={() => setPerf({ by, name, metric: m, label })} hitSlop={6}>
+      <Pressable onPress={() => setPerf({ by, name, source, metric: m, label })} hitSlop={6}>
         <Text style={styles.link}>{value.toLocaleString()}</Text>
       </Pressable>
     ) : <CellText>{(value ?? 0).toLocaleString()}</CellText>;
@@ -308,10 +386,13 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     { key: "rnr", width: 90, header: "RNR", render: r => num(r.rnr, "salesperson", r.name, "rnr", "RNR") },
     { key: "rate", width: NUM_W, header: "Qualification Rate", render: r => <CellText>{r.qualificationRate}</CellText> }
   ];
+  // Sub-Source table numbers: a sub-row drills into that salesperson within its sub-source.
+  const sn = (r: SourceRow, value: number | undefined, m: PerfMetric, label: string) =>
+    r.parent ? num(value, "sourceAgent", r.name, m, label, r.parent) : num(value, "source", r.name, m, label);
   const dash = () => <CellText faint>—</CellText>;
-  const optional: { key: AnalyticsColKey; header: string; render: (r: PerformanceRow) => React.ReactNode }[] = [
-    { key: "unqualifiedLeads", header: "Unqualified Leads", render: r => num(r.unqualifiedLeads, "source", r.name, "unqualified", "Not Qualified") },
-    { key: "siteVisit", header: "Site Visits", render: r => num(r.siteVisits, "source", r.name, "siteVisits", "Site Visits") },
+  const optional: { key: AnalyticsColKey; header: string; render: (r: SourceRow) => React.ReactNode }[] = [
+    { key: "unqualifiedLeads", header: "Unqualified Leads", render: r => sn(r, r.unqualifiedLeads, "unqualified", "Not Qualified") },
+    { key: "siteVisit", header: "Site Visits", render: r => sn(r, r.siteVisits, "siteVisits", "Site Visits") },
     // No per-source tracking for these on the website either — always "—".
     { key: "status", header: "Status", render: dash },
     { key: "cpl", header: "CPL", render: dash },
@@ -320,28 +401,37 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     { key: "clicks", header: "Clicks", render: dash },
     { key: "impressions", header: "Impressions", render: dash },
     { key: "adSetName", header: "Ad set name", render: dash },
-    { key: "source", header: "Source", render: r => <CellText>{r.name}</CellText> },
+    { key: "source", header: "Source", render: r => <CellText>{r.parent ?? r.name}</CellText> },
     { key: "date", header: "Date", render: dash }
   ];
-  const sourceColumns: WebColumn<PerformanceRow>[] = [
+  const sourceColumns: WebColumn<SourceRow>[] = [
     {
-      key: "name", width: 160,
-      header: <HeaderSearch label="Sub-Source Name" value={sourceSearch} onChange={setSourceSearch} placeholder="Filter source..." />,
-      render: r => <CellText>{r.name}</CellText>
+      key: "name", width: 190,
+      header: <HeaderSearch label="Sub-Source Name" value={sourceSearch} onChange={setSourceSearch} placeholder="Filter sub-source..." />,
+      render: r => r.parent ? (
+        <View style={styles.subRowName}><CellText>{r.name}</CellText></View>
+      ) : (
+        <Pressable onPress={() => toggleSource(r.name)} hitSlop={6} style={styles.expandRow}>
+          <View style={styles.expandBox}>
+            {expanded.has(r.name) ? <Minus size={12} color={colors.navy} strokeWidth={2.6} /> : <Plus size={12} color={colors.navy} strokeWidth={2.6} />}
+          </View>
+          <CellText strong>{r.name}</CellText>
+        </Pressable>
+      )
     },
-    { key: "total", width: NUM_W, header: "Total Leads", render: r => num(r.totalLeads, "source", r.name, "total", "Total Leads") },
-    { key: "unique", width: NUM_W, header: "Unique Calls Made", render: r => num(r.uniqueCallsMade, "source", r.name, "calls", "Leads Called") },
-    ...(visible.callsMade ? [{ key: "calls", width: NUM_W, header: "Calls Made", render: (r: PerformanceRow) => num(r.callsMade, "source", r.name, "calls", "Leads Called") }] : []),
-    { key: "connected", width: NUM_W, header: "Connected", render: r => num(r.connected, "source", r.name, "connected", "Connected") },
-    { key: "qualified", width: NUM_W, header: "Qualified Leads", render: r => num(r.qualifiedLeads, "source", r.name, "qualified", "Qualified Leads") },
-    { key: "rnr", width: 90, header: "RNR", render: r => num(r.rnr, "source", r.name, "rnr", "RNR") },
+    { key: "total", width: NUM_W, header: "Total Leads", render: r => sn(r, r.totalLeads, "total", "Total Leads") },
+    { key: "unique", width: NUM_W, header: "Unique Calls Made", render: r => sn(r, r.uniqueCallsMade, "calls", "Leads Called") },
+    ...(visible.callsMade ? [{ key: "calls", width: NUM_W, header: "Calls Made", render: (r: SourceRow) => sn(r, r.callsMade, "calls", "Leads Called") }] : []),
+    { key: "connected", width: NUM_W, header: "Connected", render: r => sn(r, r.connected, "connected", "Connected") },
+    { key: "qualified", width: NUM_W, header: "Qualified Leads", render: r => sn(r, r.qualifiedLeads, "qualified", "Qualified Leads") },
+    { key: "rnr", width: 90, header: "RNR", render: r => sn(r, r.rnr, "rnr", "RNR") },
     { key: "rate", width: NUM_W, header: "Qualification Rate", render: r => <CellText>{r.qualificationRate}</CellText> },
     ...optional.filter(o => visible[o.key] && pickable.some(p => p.key === o.key)).map(o => ({ key: o.key, width: NUM_W, header: o.header, render: o.render }))
   ];
 
   return (
     <>
-      <ScrollView
+      <StickyScrollView
         style={styles.page}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -399,15 +489,15 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
         </View>
 
         <WebTable
-          title="Source Performance"
+          title="Sub-Source Performance"
           columns={sourceColumns}
-          rows={sourcePg.pageRows}
-          rowKey={r => r.name}
+          rows={sourceTableRows}
+          rowKey={r => (r.parent ? `${r.parent}|${r.name}` : r.name)}
           loading={loading}
           empty={<Text style={styles.muted}>No data-call source activity found.</Text>}
-          footer={loading ? null : <Pager {...sourcePg.pagerProps} layout="table" rowLabel="Source" />}
+          footer={loading ? null : <Pager {...sourcePg.pagerProps} layout="table" rowLabel="Sub-Source" />}
         />
-      </ScrollView>
+      </StickyScrollView>
 
       <ColumnSettingsSheet
         open={settingsOpen}
@@ -440,5 +530,8 @@ const styles = StyleSheet.create({
   metricRow: { flexDirection: "row" },
   link: { fontSize: 13.5, fontWeight: "600", color: colors.navy, textDecorationLine: "underline" },
   muted: { fontSize: 13, color: colors.textFaint, fontStyle: "italic", textAlign: "center" },
-  caption: { fontSize: 11.5, color: colors.textSoft }
+  caption: { fontSize: 11.5, color: colors.textSoft },
+  expandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  expandBox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.2, borderColor: colors.navy, alignItems: "center", justifyContent: "center" },
+  subRowName: { paddingLeft: 26 }
 });

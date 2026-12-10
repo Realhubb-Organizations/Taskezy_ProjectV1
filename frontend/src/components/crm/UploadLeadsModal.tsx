@@ -229,6 +229,8 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
   const [file, setFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Sub-source is required (the server refuses a Data Calling upload without one).
+  const [subSourceError, setSubSourceError] = useState<string | null>(null);
   const [result, setResult] = useState<BulkImportSubmitResult | null>(null);
   // Set only when the precheck finds rows matching a previously-deleted
   // lead — holds the already-parsed rows so the chosen restore/skip button
@@ -254,6 +256,7 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
     setFile(null);
     setIsSubmitting(false);
     setErrorMsg(null);
+    setSubSourceError(null);
     setResult(null);
     setArchiveCheck(null);
     setParsedLeads(null);
@@ -286,7 +289,7 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
       return;
     }
     if (!subSource.trim()) {
-      setErrorMsg("Please enter a sub-source for this batch — it's how these leads can be filtered, reassigned, and reshuffled together later.");
+      setSubSourceError("Sub-source is required for Data Calling leads.");
       return;
     }
     if (agentIds.length === 0) {
@@ -378,7 +381,7 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
                 <div>
                   <p className="text-sm font-extrabold text-slate-900">{result.created} lead{result.created === 1 ? "" : "s"} imported</p>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {result.duplicates > 0 && `${result.duplicates} duplicate phone number${result.duplicates === 1 ? "" : "s"} skipped. `}
+                    {result.duplicates > 0 && `${result.duplicates} skipped (repeated in the file, or that salesperson already has the lead). `}
                     {result.restored > 0 && `${result.restored} restored from previously-deleted leads. `}
                     {result.skipped.length > 0 && `${result.skipped.length} row${result.skipped.length === 1 ? "" : "s"} skipped — see below.`}
                     {result.duplicates === 0 && result.restored === 0 && result.skipped.length === 0 && "Every row imported cleanly."}
@@ -413,9 +416,9 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <label className="block text-xs font-bold text-slate-700">Select Agent(s)</label>
-                    {/* Rows get round-robined evenly across whichever agents
-                        are checked (see leads.service.ts's bulkImportLeads),
-                        so more than one agent is a normal choice here. */}
+                    {/* Every selected salesperson gets their own copy of every
+                        row (see leads.service.ts's bulkImportLeads); one who
+                        already has that lead is skipped. */}
                     <SearchableMultiSelect
                       variant="field"
                       selected={agentIds}
@@ -424,10 +427,14 @@ export default function UploadLeadsModal({ isOpen, onClose, onSubmit, properties
                       placeholder="Select agent(s)"
                       searchPlaceholder="Search agents..."
                     />
+                    <p className="text-[10px] text-slate-400">Each selected salesperson gets every lead in the file.</p>
                   </div>
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700">Sub-source</label>
-                    <SourceSearchSelect value={subSource} onChange={setSubSource} />
+                    <label className="block text-xs font-bold text-slate-700">
+                      Sub-source <span className="text-red-600">*</span>
+                    </label>
+                    <SourceSearchSelect value={subSource} onChange={(v) => { setSubSource(v); if (v.trim()) setSubSourceError(null); }} />
+                    {subSourceError && <p className="text-[11px] text-red-600 font-semibold">{subSourceError}</p>}
                   </div>
                 </div>
 

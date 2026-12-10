@@ -3,13 +3,16 @@
 import type { ImageSourcePropType } from "react-native";
 import { Building, Radio, type LucideIcon } from "lucide-react-native";
 import { isAdmin, SessionUser } from "./helpers";
+import { hasSalesTrackerAccess } from "./salesTracker";
 
 export type CrmNavName =
   | "Dashboard" | "Properties" | "Leads" | "Campaigns" | "Data Calling"
   | "Call Log" | "Calendar" | "Settings" | "Reports";
 // The website's static sidebar links below the groups (layout.tsx staticBottomLinks).
 export type StaticNavName = "Organization" | "Team Activity";
-export type NavName = CrmNavName | StaticNavName;
+// Finance group: only the Sales Tracker, for its named accounts (salesTracker.ts).
+export type FinanceNavName = "Sales PNL";
+export type NavName = CrmNavName | StaticNavName | FinanceNavName;
 
 export const NAV_ICONS: Record<CrmNavName, ImageSourcePropType> = {
   Dashboard: require("../assets/nav/dashboard.png"),
@@ -44,6 +47,11 @@ function canOpen(user: SessionUser, name: CrmNavName): boolean {
 
 export function crmMenuItems(user: SessionUser): CrmNavName[] {
   return CRM_ITEMS.filter(n => canOpen(user, n));
+}
+
+// Website layout.tsx financeItems: Sales PNL, open to the Sales Tracker accounts alone.
+export function financeMenuItems(user: SessionUser): FinanceNavName[] {
+  return hasSalesTrackerAccess(user.email) ? ["Sales PNL"] : [];
 }
 
 // Website: SHOW_SIDEBAR_EXTRA_LINKS in app/(app)/layout.tsx — Organization

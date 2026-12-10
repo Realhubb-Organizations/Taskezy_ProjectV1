@@ -115,8 +115,8 @@ const TRANSITIONS: Record<LeadStatusCode, { allowed: LeadStatusCode[]; optional:
 export const DEAD_LEAD_MIN_CALL_DAYS = 15;
 
 // Once a lead has reached Followup or a Site Visit (now or at any time
-// before), it can never go back to RNR, Dead Lead or Call Back — whoever
-// is changing it, admins included (requested 2026-11-10).
+// before), it can never go back to RNR, Dead Lead or Call Back (requested
+// 2026-11-10). Admins are exempt since Dec 2026.
 const NO_GOING_BACK_TO: LeadStatusCode[] = ["RNR", "DEAD_LEAD", "CALL_BACK"];
 
 /**
@@ -168,9 +168,11 @@ export async function assertTransitionAllowed(fromCode: string, toCode: LeadStat
   if (toCode === REVIVED_CODE) {
     throw ApiError.badRequest(`"${LABEL.REVIVED}" is set automatically when a repeat enquiry comes in, and can't be chosen by hand.`);
   }
-  await assertNotGoingBack(toCode, leadId);
-  // Admins can move a lead to any status (no matrix, no Dead Lead call-days rule).
+  // Admins can move a lead to any status (no matrix, no Dead Lead call-days
+  // rule, and back to RNR / Call Back / Dead Lead after Followup or Site
+  // Visit — Bhavuk, Dec 2026).
   if (isAdmin) return;
+  await assertNotGoingBack(toCode, leadId);
 
   const rule = TRANSITIONS[fromCode as LeadStatusCode];
   if (!rule) return; // fromCode predates migration 030 or is otherwise unrecognized — don't block on a status this matrix doesn't know, the FK/enum elsewhere already guards valid codes going forward

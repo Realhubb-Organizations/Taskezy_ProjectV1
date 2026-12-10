@@ -149,7 +149,7 @@ export default function SalesPendingTasksTable({
     // Site Visit Scheduled (or Different Location), not from every status.
     // Reached Followup / Site Visit: never back to RNR, Dead Lead or Call Back.
     const options: string[] = [t.status, ...nextStatusOptions(t.status as LeadStatus, isAdmin).map(c => c.status)
-      .filter(st => !(t.reachedStage && NO_GOING_BACK_STATUSES.includes(st)))];
+      .filter(st => isAdmin || !(t.reachedStage && NO_GOING_BACK_STATUSES.includes(st)))];
     return (
       <SearchableSelect
         variant="inline"

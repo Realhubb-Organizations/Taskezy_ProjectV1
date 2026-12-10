@@ -12,7 +12,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import {
   apiGetReportCampaigns, apiGetTeamReport, apiListReportLeadsPage, apiListTeamMissedTasks, ReportLeadFilters, TeamMissedTaskRow, TeamSiteVisitLead
 } from "../apiReports";
-import { displayPhone, isAdminOrManager, SessionUser } from "../helpers";
+import { canViewCampaigns, displayPhone, isAdminOrManager, SessionUser } from "../helpers";
 import { statusOf } from "../leadStatus";
 import {
   CALL_TYPE_LABEL, formatDate, formatDateTime, ReportDetail, SITE_VISIT_CARD_COUNT, SITE_VISIT_CARD_MATCH, siteVisitsCount, siteVisitsMatch
@@ -49,6 +49,7 @@ export default function ReportDetailScreen({ detail, user, onOpenLead, onBack, o
         fetchPage={apiListReportLeadsPage}
         fetchCampaigns={apiGetReportCampaigns}
         user={user}
+        showCampaign={canViewCampaigns(user)}
         onOpenLead={onOpenLead}
         onClose={onBack}
         onLeadsChanged={onLeadsChanged}
@@ -152,7 +153,7 @@ function MissedFollowups({ detail, user, onOpenLead, back }: {
     <PagedTable
       title={detail.title}
       columns={columns}
-      fetchPage={(p, size) => apiListMissedFollowupsPage(p, size, { assignedToId: detail.agentIds, dateFrom: detail.dateFrom, dateTo: detail.dateTo })}
+      fetchPage={(p, size) => apiListMissedFollowupsPage(p, size, { assignedToId: detail.agentIds, dateFrom: detail.dateFrom, dateTo: detail.dateTo, sourceBucket: detail.sourceBucket, propertyId: detail.propertyId, noProperty: detail.noProperty })}
       resetKey={JSON.stringify(detail)}
       rowKey={r => r.id}
       emptyText="No missed follow-ups."

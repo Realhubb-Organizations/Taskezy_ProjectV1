@@ -15,12 +15,12 @@
 import LoadError from "../components/LoadError";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
-import { Building2, ChevronDown, Trash2, UserRoundCog, X } from "lucide-react-native";
+import { Building2, ChevronDown, Trash2, X } from "lucide-react-native";
 import { apiListAllProperties, ApiPropertyRow } from "../api";
 import { apiDeleteDataCallingLead, apiGetDataCallingCallDays, apiListDataCallingLeads } from "../apiDataCalling";
 import {
-  anySubStatusOf, CallDay, calledLeads, canEditCallStatus, canReassignThisLead, countLeadDays, dateInRange, DcLead,
-  isCallNotQualified, isLeadAssignableUser, isQualifiedCall, isUnqualifiedCall, toDcLead, callResultAt, ncLabel, nextCallFor, subStatusOptionsFor,
+  anySubStatusOf, CallDay, calledLeads, canEditCallStatus, countLeadDays, dateInRange, DcLead,
+  isCallNotQualified, isQualifiedCall, isUnqualifiedCall, toDcLead, callResultAt, ncLabel, nextCallFor, subStatusOptionsFor,
   useDcSharedRange
 } from "../dataCalling";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
@@ -34,7 +34,7 @@ import DcLeadList from "../components/DcLeadList";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
 import UpdateCallStatusSheet from "../components/UpdateCallStatusSheet";
 import LeadNoteSheet from "../components/LeadNoteSheet";
-import { PropertySheet, ReassignSheet } from "../components/LeadActionSheets";
+import { PropertySheet } from "../components/LeadActionSheets";
 import { useDcBulk } from "../components/DcBulkActions";
 import { UnassignedButton } from "../components/BulkActionBar";
 import { UploadLeadsButton } from "../components/BulkUploadSheet";
@@ -207,12 +207,6 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
     }
     return Array.from(new Set(leads.map(l => l.assignedAgent).filter((n): n is string => !!n))).sort();
   }, [leads, isTeamManager, users, user.id, user.name]);
-  // A manager can also hand a lead to any other manager.
-  const reassignOptions = useMemo(() => {
-    if (!isTeamManager) return assignedOptions;
-    const others = users.filter(u => u.id !== user.id && u.role_type === "MANAGER" && isLeadAssignableUser(u)).map(fullName);
-    return Array.from(new Set([...assignedOptions, ...others])).sort();
-  }, [assignedOptions, isTeamManager, users, user.id]);
   const propertyOptions = useMemo(() => {
     const names = Array.from(new Set(leads.map(l => l.property).filter((n): n is string => !!n))).sort();
     return leads.some(l => !l.property) ? [PROPERTY_NOT_SET, ...names] : names;
@@ -250,7 +244,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   const listRef = useRef<FlatList<DcLead>>(null);
   const headerH = useRef(0);
   const toRows = () => listRef.current?.scrollToOffset({ offset: headerH.current, animated: false });
-  // Admin select mode + bulk actions (Assign, Reshuffle, Set Property, Delete, Delete All).
+  // Admin select mode + bulk actions (Set Property, Delete, Delete All).
   const bulk = useDcBulk({ user, users, shown: filtered, pageLeads: pg.pageRows, onDone: savedAndReload });
 
   // Filters stay on when their column is hidden — these chips show and clear them.
@@ -281,7 +275,6 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   // ---------- row actions ----------
   const [statusLead, setStatusLead] = useState<DcLead | null>(null);
   const [noteLead, setNoteLead] = useState<DcLead | null>(null);
-  const [reassignLead, setReassignLead] = useState<DcLead | null>(null);
   const [propertyLead, setPropertyLead] = useState<DcLead | null>(null);
   // null = not loaded yet (the picker shows a spinner until then).
   const [dcProperties, setDcProperties] = useState<ApiPropertyRow[] | null>(null);
@@ -344,15 +337,14 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
 
   // ---------- table ----------
   const actionsCell = (l: DcLead) => {
-    const canReassign = canReassignThisLead(l, user, users) && !!l.row;
     return (
       <RowActionsMenu
         label="Lead actions"
         actions={[
           { label: "WhatsApp", icon: <Image source={WHATSAPP} style={styles.menuIcon} resizeMode="contain" />, onPress: () => whatsApp(l) },
           { label: "Call", icon: <CallGlyph size={15} color="#475569" />, onPress: () => call(l) },
-          // App extras the old card had: reassign (Admin / Manager) and property (Admin).
-          ...(canReassign ? [{ label: "Reassign", icon: <UserRoundCog size={16} color="#475569" />, onPress: () => setReassignLead(l) }] : []),
+          // App extra the old card had: property (Admin). No Reassign: each
+          // salesperson works their own copy of a Data Calling lead (074).
           ...(admin && !!l.row ? [{ label: "Change Property", icon: <Building2 size={16} color="#475569" />, onPress: () => openProperty(l) }] : []),
           ...(admin ? [{ label: "Delete", icon: <Trash2 size={16} color={colors.error} />, danger: true, onPress: () => confirmDelete(l) }] : [])
         ]}
@@ -394,9 +386,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
           : text;
       }
       case "assignedTo":
-        return canReassignThisLead(l, user, users) && !!l.row
-          ? <Pressable onPress={() => setReassignLead(l)} hitSlop={4} style={styles.inline}><CellText>{l.assignedAgent || "—"}</CellText><ChevronDown size={12} color={colors.textSoft} /></Pressable>
-          : <CellText>{l.assignedAgent || "—"}</CellText>;
+        return <CellText>{l.assignedAgent || "—"}</CellText>;
       case "date": return <DateTimeCell iso={l.createdAt} />;
       case "notes": return <NoteCell note={l.notes} editable={canEdit} onPress={() => setNoteLead(l)} />;
       case "nextCallDate": return <NextCallCell next={nextCallFor(l.taskDueAt)} />;
@@ -525,13 +515,6 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
     </View>
   );
 
-  const targets = reassignLead
-    ? reassignOptions
-      .filter(n => n !== reassignLead.assignedAgent)
-      .map(n => ({ id: users.find(u => fullName(u) === n)?.id ?? "", name: n }))
-      .filter(t => !!t.id)
-    : [];
-
   const table = (
     <WebTable
       columns={columns}
@@ -586,9 +569,6 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       />
       <UpdateCallStatusSheet lead={statusLead} users={users} onClose={() => setStatusLead(null)} onSaved={savedAndReload} />
       <LeadNoteSheet lead={noteLead} onClose={() => setNoteLead(null)} onSaved={savedAndReload} />
-      {reassignLead?.row && (
-        <ReassignSheet open lead={reassignLead.row} targets={targets} onClose={() => setReassignLead(null)} onSaved={savedAndReload} />
-      )}
       {propertyLead?.row && (
         <PropertySheet
           open

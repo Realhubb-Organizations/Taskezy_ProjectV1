@@ -18,6 +18,7 @@ import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Copy, FileText, Minus, Search, SlidersHorizontal, X } from "lucide-react-native";
 import { formatFollowupDate, formatFollowupTime, NextCall } from "../dataCalling";
+import { StickyCard } from "./StickyCards";
 import { colors } from "../theme";
 
 // Website palette for these tables.
@@ -167,9 +168,10 @@ export default function WebTable<T>({
   });
 
   return (
-    <View style={bare ? null : styles.card}>
-      {!!title && <Text style={styles.title}>{title}</Text>}
-      {toolbar}
+    <StickyCard
+      style={bare ? null : styles.card}
+      head={!!title || toolbar ? <>{!!title && <Text style={styles.title}>{title}</Text>}{toolbar}</> : null}
+    >
       <View onLayout={onLayout}>
         <Animated.ScrollView
           horizontal
@@ -188,7 +190,7 @@ export default function WebTable<T>({
         {loading ? <ActivityIndicator style={styles.loader} /> : rows.length === 0 && empty ? <View style={styles.empty}>{empty}</View> : null}
       </View>
       {footer}
-    </View>
+    </StickyCard>
   );
 }
 

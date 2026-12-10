@@ -7,7 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Calendar, Check, ChevronDown, ChevronRight } from "lucide-react-native";
 import { CustomRange, DATE_RANGE_OPTIONS, dateRangeLabel, DateRangeKey } from "../helpers";
 import { colors } from "../theme";
-import CenterDialog, { DialogOption } from "./CenterDialog";
+import CenterDialog, { afterDialogCloses, DialogOption } from "./CenterDialog";
 import { DateRangeDialog } from "./AppDateTimePickers";
 
 export default function DateRangeBar({
@@ -26,7 +26,8 @@ export default function DateRangeBar({
   const [open, setOpen] = useState(false);
 
   const [customOpen, setCustomOpen] = useState(false);
-  const chooseCustom = () => { setOpen(false); setCustomOpen(true); };
+  // The calendar opens after the preset list has closed (two pop-ups at once lag on Android).
+  const chooseCustom = () => { setOpen(false); afterDialogCloses(() => setCustomOpen(true)); };
 
   return (
     <View>

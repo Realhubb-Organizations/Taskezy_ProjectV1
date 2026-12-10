@@ -74,7 +74,7 @@ export function statusChoices(lead: ApiLeadRow, isAdmin: boolean): StatusChoice[
   const callDays = Number(lead.dead_lead_call_days) || 0;
   return list.map(status => {
     const needsConfirm = rule?.optional.includes(status) ?? false;
-    if (lead.reached_followup_or_site_visit && NO_GOING_BACK.includes(status)) {
+    if (!isAdmin && lead.reached_followup_or_site_visit && NO_GOING_BACK.includes(status)) {
       return { status, disabled: true, hint: NO_GOING_BACK_HINT, needsConfirm };
     }
     if (!isAdmin && status === "Dead Lead" && callDays < DEAD_LEAD_MIN_CALL_DAYS) {

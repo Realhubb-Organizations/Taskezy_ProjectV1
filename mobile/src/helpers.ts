@@ -13,6 +13,8 @@ export interface SessionUser {
   role: ApiUser["role"];
   roleType?: "Manager" | "Member";
   department: string | null;
+  /** May see campaign information on Leads and Reports — the server's fixed list (config/campaignAccess.ts). */
+  canViewCampaigns: boolean;
 }
 
 export function toSessionUser(u: ApiUser): SessionUser {
@@ -22,12 +24,15 @@ export function toSessionUser(u: ApiUser): SessionUser {
     email: u.email,
     role: u.role,
     roleType: u.role_type === "MANAGER" ? "Manager" : u.role_type === "MEMBER" ? "Member" : undefined,
-    department: u.department
+    department: u.department,
+    canViewCampaigns: u.can_view_campaigns ?? false
   };
 }
 
 export const isAdmin = (u: SessionUser) => u.role === "ADMIN";
 export const isSalesMember = (u: SessionUser) => u.roleType === "Member" && u.role !== "ADMIN";
+/** Campaigns filters / columns / Active Campaigns on Leads and Reports (website, Bhavuk Dec 2026). */
+export const canViewCampaigns = (u: SessionUser) => !!u.canViewCampaigns;
 export const isAdminOrManager = (u: SessionUser) => u.role === "ADMIN" || u.roleType === "Manager";
 
 // Round profile badge letters (app/(app)/layout.tsx initialsFor).

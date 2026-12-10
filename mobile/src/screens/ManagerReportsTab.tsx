@@ -6,12 +6,15 @@
 // opens the leads / missed follow-ups behind it (onOpenDetail).
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { AlertTriangle, ChevronDown, ChevronUp } from "lucide-react-native";
-import { apiGetManagerReportStats, ManagerReportAgentStats } from "../apiReportsAdmin";
+import { AlertTriangle, ChevronDown, ChevronUp, FileText, House } from "lucide-react-native";
+import { apiGetManagerReportStats, ManagerReportAgentStats, ReportSourcePropertyFilters } from "../apiReportsAdmin";
+import type { MarketingSource } from "../apiReports";
 import { isAdmin, SessionUser } from "../helpers";
 import { fullName, useDirectory } from "../directory";
 import type { ReportDetail } from "../reportDetail";
 import RangePicker, { YmdRange } from "../components/RangePicker";
+import { StickyCard } from "../components/StickyCards";
+import MultiSelect from "../components/MultiSelect";
 import Pager, { DEFAULT_PAGE_SIZE } from "../components/Pager";
 import LoadError from "../components/LoadError";
 import { rowStyles } from "../components/ReportRows";
@@ -26,6 +29,15 @@ const roiOf = (bookingValue: number, spend: number) => (spend === 0 ? 0 : bookin
 const formatCurrency = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
 
 type Group = "Individual" | "Team" | "Combined";
+
+// Source / Property filters — the same ones Team and Marketing Reports have (website, Dec 2026).
+const SOURCE_OPTIONS: { value: MarketingSource; label: string }[] = [
+  { value: "META", label: "Meta" },
+  { value: "GOOGLE", label: "Google" },
+  { value: "DATA", label: "Data" }
+];
+const NOT_SET = "Not set";
+const filterIcon = (Icon: typeof House) => <Icon size={16} color={colors.link} />;
 
 // A count that opens its list; zero stays plain.
 function Num({ value, onPress, text, style }: { value: number; onPress: () => void; text?: string; style?: object }) {
@@ -44,7 +56,20 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
   liveKey?: number;
   onOpenDetail: (d: ReportDetail) => void;
 }) {
-  const { users } = useDirectory();
+  const { users, properties } = useDirectory();
+  const [sourceFilter, setSourceFilter] = useState<string[]>([]); // labels
+  const [propertyFilter, setPropertyFilter] = useState<string[]>([]); // names, or "Not set"
+  const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
+  const sourcePropertyFilters = useMemo<ReportSourcePropertyFilters>(() => {
+    const sourceBucket = sourceFilter.map(l => SOURCE_OPTIONS.find(o => o.label === l)?.value).filter((x): x is MarketingSource => !!x);
+    const propertyId = properties.filter(p => propertyFilter.includes(p.name)).map(p => p.id);
+    return {
+      ...(sourceBucket.length ? { sourceBucket } : {}),
+      ...(propertyId.length ? { propertyId } : {}),
+      ...(propertyFilter.includes(NOT_SET) ? { noProperty: true } : {})
+    };
+  }, [sourceFilter, propertyFilter, properties]);
+  const filtersKey = JSON.stringify(sourcePropertyFilters);
   const [stats, setStats] = useState<ManagerReportAgentStats[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -59,14 +84,16 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
     const quiet = lastLive.current !== liveKey;
     lastLive.current = liveKey;
     if (!quiet) { setLoading(true); setLoadError(""); }
-    apiGetManagerReportStats(range.start, range.end)
+    apiGetManagerReportStats(range.start, range.end, sourcePropertyFilters)
       .then(r => { if (!cancelled) setStats(r); })
       // Keep the previous numbers on a transient failure; say so when there are none.
       .catch(err => { if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load the report."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [range.start, range.end, refreshKey, retryKey, liveKey]);
-  useEffect(() => { setPage(1); }, [range.start, range.end]);
+    // filtersKey stands in for sourcePropertyFilters (same content, stable).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.start, range.end, refreshKey, retryKey, liveKey, filtersKey]);
+  useEffect(() => { setPage(1); }, [range.start, range.end, filtersKey]);
 
   const byId = useMemo(() => new Map(stats.map(s => [s.assignedAgentId, s])), [stats]);
   const statsFor = (id: string) => byId.get(id) ?? ZERO;
@@ -103,9 +130,9 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
 
   const idsOf = (r: (typeof rows)[number], g: Group) => (g === "Individual" ? [r.id] : g === "Team" ? r.teamIds : [r.id, ...r.teamIds]);
   const openLeads = (agentIds: string[], title: string, missedOnly?: boolean) =>
-    onOpenDetail({ view: "leads", title, filters: { assignedAgentId: agentIds, dateFrom: range.start, dateTo: range.end, missedOnly } });
+    onOpenDetail({ view: "leads", title, filters: { assignedAgentId: agentIds, dateFrom: range.start, dateTo: range.end, missedOnly, excludeBulkUpload: true, ...sourcePropertyFilters } });
   const openMissedFollowups = (agentId: string, title: string) =>
-    onOpenDetail({ view: "missed-followups", title, agentIds: [agentId], dateFrom: range.start, dateTo: range.end });
+    onOpenDetail({ view: "missed-followups", title, agentIds: [agentId], dateFrom: range.start, dateTo: range.end, ...sourcePropertyFilters });
 
   const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
 
@@ -114,6 +141,8 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
       <View style={styles.rangeRow}>
         <Text style={styles.rangeLabel}>Report Date Range</Text>
         <RangePicker variant="toolbar" value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />
       </View>
 
       <View style={styles.note}>
@@ -124,8 +153,7 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
         </Text>
       </View>
 
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Manager / TL Performance</Text>
+      <StickyCard style={styles.card} head={<Text style={styles.cardTitle}>Manager / TL Performance</Text>}>
         {loading && stats.length === 0 ? (
           <ActivityIndicator style={styles.loader} color={colors.primary} />
         ) : stats.length === 0 && loadError ? (
@@ -212,7 +240,7 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
           </View>
         )}
         <Pager page={page} pageSize={pageSize} total={rows.length} onPage={setPage} onPageSize={setPageSize} rowLabel="Manager" />
-      </View>
+      </StickyCard>
     </View>
   );
 }

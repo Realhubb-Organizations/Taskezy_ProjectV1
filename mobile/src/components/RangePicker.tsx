@@ -9,7 +9,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { CalendarDays, Check, ChevronDown, ChevronRight } from "lucide-react-native";
 import { toYMD } from "../helpers";
 import { colors } from "../theme";
-import CenterDialog, { DialogOption } from "./CenterDialog";
+import CenterDialog, { afterDialogCloses, DialogOption } from "./CenterDialog";
 import { DateRangeDialog } from "./AppDateTimePickers";
 
 export interface YmdRange { start: string; end: string }
@@ -61,7 +61,8 @@ export default function RangePicker({ value, onChange, emptyLabel = "All Dates",
   const active = quick.find(q => same(q.range, value))?.label;
 
   const [customOpen, setCustomOpen] = useState(false);
-  const chooseCustom = () => { setOpen(false); setCustomOpen(true); };
+  // The calendar opens after the preset list has closed (two pop-ups at once lag on Android).
+  const chooseCustom = () => { setOpen(false); afterDialogCloses(() => setCustomOpen(true)); };
 
   return (
     <>

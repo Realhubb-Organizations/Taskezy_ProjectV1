@@ -21,6 +21,7 @@ import { CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, S
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
 import WebTable, { CellText, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
+import { StickyScrollView } from "../components/StickyCards";
 import PlatformLabel from "../components/PlatformLabel";
 import Pager, { DEFAULT_PAGE_SIZE } from "../components/Pager";
 import LoadError from "../components/LoadError";
@@ -345,7 +346,7 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
 
   return (
     <View style={styles.page}>
-      <ScrollView
+      <StickyScrollView
         ref={scrollRef}
         style={styles.page}
         contentContainerStyle={styles.content}
@@ -459,7 +460,7 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
             />
           </View>
         )}
-      </ScrollView>
+      </StickyScrollView>
 
       <ColumnsSheet open={colsOpen} onClose={() => setColsOpen(false)} columns={CAMPAIGN_COLUMNS} visible={visibleCols} onToggle={toggleCol} onToggleAll={toggleAllCols} />
     </View>
