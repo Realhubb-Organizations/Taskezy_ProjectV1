@@ -17,6 +17,8 @@ import {
   apiGetMarketingProjectStats, MarketingProjectRow, MarketingProjectStats, MarketingSiteVisitRow, ZERO_MARKETING_STATS
 } from "../apiReportsAdmin";
 import { fullName, useDirectory } from "../directory";
+import { reportTeamOptions } from "../reportTeam";
+import { canViewCampaigns, SessionUser } from "../helpers";
 import type { ReportDetail } from "../reportDetail";
 import RangePicker, { YmdRange } from "../components/RangePicker";
 import MultiSelect from "../components/MultiSelect";
@@ -125,7 +127,8 @@ function ProjectReport<R extends ProjectRow>({ title, projectLabel, columns, men
   );
 }
 
-export default function MarketingReportsTab({ range, onRangeChange, allTimeRange, refreshKey, liveKey = 0, onOpenDetail }: {
+export default function MarketingReportsTab({ user, range, onRangeChange, allTimeRange, refreshKey, liveKey = 0, onOpenDetail }: {
+  user: SessionUser;
   range: YmdRange;
   onRangeChange: (r: YmdRange) => void;
   allTimeRange: YmdRange;
@@ -135,22 +138,25 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
   onOpenDetail: (d: ReportDetail) => void;
 }) {
   const { users, properties } = useDirectory();
+  // Campaigns filter + Active Campaigns: only with campaign access (website canSeeCampaigns).
+  const canSeeCampaigns = canViewCampaigns(user);
 
   // ---- Filters ----
   const [campaignFilter, setCampaignFilter] = useState<string[]>([]);
   const [propertyFilter, setPropertyFilter] = useState<string[]>([]);
-  const [teamFilter, setTeamFilter] = useState<string[]>([]); // manager ids
+  const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (whole teams or individual people)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]); // labels
 
   // Campaign names from both sides: ad-platform spend and CRM leads.
   const [adNames, setAdNames] = useState<string[]>([]);
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
+    if (!canSeeCampaigns) return;
     let cancelled = false;
     apiGetDistinctCampaigns({}).then(r => { if (!cancelled) setLeadCampaigns(r); }).catch(() => {});
     apiListAdSpend().then(r => { if (!cancelled) setAdNames(r.map(x => x.accountName)); }).catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [canSeeCampaigns]);
   const campaignOptions = useMemo(() => {
     const byKey = new Map<string, string>();
     [...adNames, ...leadCampaigns].forEach(name => {
@@ -160,24 +166,16 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
     return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
   }, [adNames, leadCampaigns]);
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
-  const teamOptions = useMemo(
-    () => users.filter(u => u.role_type === "MANAGER").map(u => ({ id: u.id, label: `${fullName(u)}'s team` })).sort((a, b) => a.label.localeCompare(b.label)),
-    [users]
-  );
-  const teamAgentIds = useMemo(() => {
-    const managerIds = teamFilter;
-    if (managerIds.length === 0) return undefined;
-    const ids = new Set<string>();
-    managerIds.forEach(mid => { ids.add(mid); users.filter(u => u.manager_id === mid).forEach(u => ids.add(u.id)); });
-    return Array.from(ids);
-  }, [teamFilter, users]);
+  // Team filter: people grouped under "X's team" / "No team" (website reportTeamOptions); values are user ids.
+  const teamOptions = useMemo(() => reportTeamOptions(users, { isAdmin: true }), [users]);
+  const teamAgentIds = useMemo(() => (teamFilter.length > 0 ? Array.from(new Set(teamFilter)) : undefined), [teamFilter]);
   const sourceValues = sourceFilter.map(l => SOURCE_OPTIONS.find(o => o.label === l)?.value).filter((x): x is MarketingSource => !!x);
 
   // ---- Data ----
   const filters = {
     dateFrom: range.start,
     dateTo: range.end,
-    campaign: campaignFilter.length > 0 ? campaignFilter : undefined,
+    campaign: canSeeCampaigns && campaignFilter.length > 0 ? campaignFilter : undefined,
     propertyId: properties.filter(p => propertyFilter.includes(p.name)).map(p => p.id),
     noProperty: propertyFilter.includes(NOT_SET) || undefined,
     assignedAgentId: teamAgentIds,
@@ -224,7 +222,7 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
   useEffect(() => { setCampaignPage(1); }, [filtersKey]);
   const k = stats.kpis;
   const cards: { label: string; value: number; color: string; status?: string[] }[] = [
-    { label: "Active Campaigns", value: k.activeCampaigns, color: C.black },
+    ...(canSeeCampaigns ? [{ label: "Active Campaigns", value: k.activeCampaigns, color: C.black }] : []),
     { label: "Total Leads", value: k.totalLeads, color: C.green },
     { label: "Qualified Leads", value: k.qualified, color: C.red, status: QUALIFIED_CODES },
     { label: "RNR", value: k.rnr, color: C.orange, status: ["RNR"] },
@@ -292,10 +290,10 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
     <View style={styles.wrap}>
       {/* Website toolbar: right-aligned outlined filter buttons, blue icons. */}
       <View style={styles.filters}>
-        <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />
+        {canSeeCampaigns && <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
         <RangePicker variant="toolbar" value={range} onChange={v => { if (v) onRangeChange(v); }} allTimeRange={allTimeRange} />
         <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
-        <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />
+        <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions} selected={teamFilter} onChange={setTeamFilter} />
         <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />
       </View>
 
@@ -313,7 +311,7 @@ export default function MarketingReportsTab({ range, onRangeChange, allTimeRange
         }))}
       />
 
-      {campaignsOpen && (
+      {canSeeCampaigns && campaignsOpen && (
         <WebTable
           columns={campaignColumns}
           rows={campaignRows}

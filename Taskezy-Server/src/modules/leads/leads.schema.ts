@@ -342,6 +342,12 @@ export const bulkImportLeadsSchema = z
       // malformed/absurd request, not a real throughput limit.
       .max(200_000, "A single upload is limited to 200,000 rows")
   })
+  // Every Data Calling lead needs a sub-source (an upload without a real
+  // `source` is a Data Calling one).
+  .refine(d => !!d.source || !!d.subSource, {
+    message: "Sub-source is required for Data Calling leads",
+    path: ["subSource"]
+  })
   .refine(d => d.assignmentMode !== "PROPERTY" || !!d.propertyId || (!!d.subSource && !!d.dataCallingPropertyId), {
     message: "propertyId is required for Property assignment mode",
     path: ["propertyId"]

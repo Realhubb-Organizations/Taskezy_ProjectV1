@@ -12,7 +12,11 @@ import CenterDialog from "./CenterDialog";
 import PlatformLabel from "./PlatformLabel";
 
 /** disabled + hint: shown greyed out and not pickable, with the reason under it (SearchSelect only). */
-export interface PickOption { value: string; label: string; disabled?: boolean; hint?: string }
+export interface PickOption {
+  value: string; label: string; disabled?: boolean; hint?: string;
+  /** SearchMultiSelect: listed under this heading; tick the heading for the whole group (website Team filter). */
+  group?: string;
+}
 export type OptionsInput = (string | PickOption)[];
 
 /**
@@ -30,7 +34,7 @@ const normalize = (options: OptionsInput): PickOption[] =>
 
 function useFiltered(opts: PickOption[], query: string) {
   const q = query.trim().toLowerCase();
-  return q ? opts.filter(o => o.label.toLowerCase().includes(q)) : opts;
+  return q ? opts.filter(o => o.label.toLowerCase().includes(q) || !!o.group?.toLowerCase().includes(q)) : opts;
 }
 
 // ---------------------------------------------------------------- sheet shell
@@ -253,16 +257,31 @@ export function SearchMultiSelect({
             <Text style={styles.selectAllText}>Select All</Text>
           </Pressable>
         )}
-        {shown.length === 0 ? <Empty none={opts.length === 0} /> : shown.map(o => {
+        {shown.length === 0 ? <Empty none={opts.length === 0} /> : shown.map((o, i) => {
           const on = selected.includes(o.value);
-          return (
-            <Pressable key={o.value} onPress={() => toggle(o.value)} style={styles.option}>
+          // Grouped lists (Team filter): a heading row before each group's first option.
+          const heading = o.group && o.group !== shown[i - 1]?.group ? (() => {
+            const members = shown.filter(x => x.group === o.group).map(x => x.value);
+            const groupOn = members.every(v => selected.includes(v));
+            const flip = () => onChange(groupOn
+              ? selected.filter(v => !members.includes(v))
+              : Array.from(new Set([...selected, ...members])));
+            return (
+              <Pressable key={`group:${o.group}`} onPress={flip} style={[styles.option, styles.groupRow]}>
+                <View style={[styles.box, groupOn && styles.boxOn]}>{groupOn && <Check size={12} color={colors.white} strokeWidth={3} />}</View>
+                <Text style={styles.groupText} numberOfLines={1}>{o.group}</Text>
+              </Pressable>
+            );
+          })() : null;
+          const row = (
+            <Pressable key={o.value} onPress={() => toggle(o.value)} style={[styles.option, o.group ? styles.groupItem : null]}>
               <View style={[styles.box, on && styles.boxOn]}>{on && <Check size={12} color={colors.white} strokeWidth={3} />}</View>
               {logos
                 ? <View style={styles.optionLogo}><PlatformLabel text={o.label} size={16} fontSize={14} color={colors.text} /></View>
                 : <Text style={styles.optionText} numberOfLines={2}>{o.label}</Text>}
             </Pressable>
           );
+          return heading ? <React.Fragment key={`g:${o.value}`}>{heading}{row}</React.Fragment> : row;
         })}
       </Sheet>
     </>
@@ -395,6 +414,9 @@ const styles = StyleSheet.create({
   option: { minHeight: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 12 },
   optionOnRow: { backgroundColor: colors.tint, borderRadius: 6 },
   selectAll: { borderBottomWidth: 1, borderBottomColor: colors.border },
+  groupRow: { marginTop: 4, backgroundColor: "#F8FAFC", borderRadius: 6 },
+  groupText: { flex: 1, fontSize: 13, fontWeight: "700", color: colors.textMid },
+  groupItem: { paddingLeft: 30 },
   selectAllText: { fontSize: 13.5, color: colors.textMid, fontWeight: "600" },
   box: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: "#94A3B8", alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.navy, borderColor: colors.navy },

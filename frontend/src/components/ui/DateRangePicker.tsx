@@ -365,7 +365,9 @@ export function RangeCalendarPanel({
 }) {
   const hasPresets = !!presets && presets.length > 0;
   const panelWidth = hasPresets ? PANEL_WIDTH + PRESETS_WIDTH : PANEL_WIDTH;
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  // maxHeight: set only when the calendar is taller than the screen — it then
+  // scrolls inside itself (the page can't be scrolled to reach it: that closes it).
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight?: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   useCloseOnScroll(!!pos, onClose, panelRef);
 
@@ -378,16 +380,29 @@ export function RangeCalendarPanel({
     return new Date(anchor.getFullYear(), anchor.getMonth(), 1);
   });
 
-  // Place under the anchor, flipping above when there's no room below.
+  // Below the anchor if the calendar fits; else above it; else in the middle
+  // of the screen; and if even that doesn't fit (short laptop screens), at
+  // the top with the panel scrolling inside itself — so the dates and Apply
+  // are never cut off.
   useLayoutEffect(() => {
     const rect = anchorRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const panel = panelRef.current;
+    if (!rect || !panel) {
+      if (rect && !pos) setPos({ top: -9999, left: 0 }); // first pass: render hidden so it can be measured
+      return;
+    }
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - panelWidth - 8));
-    const h = panelRef.current?.offsetHeight ?? 0;
-    const fitsBelow = rect.bottom + 6 + h <= window.innerHeight - 8;
-    const top = !pos || fitsBelow || rect.top - 6 - h < 8 ? rect.bottom + 6 : rect.top - 6 - h;
-    if (!pos || pos.top !== top || pos.left !== left) setPos({ top, left });
-  }, [anchorRef, pos, panelWidth]);
+    const h = panel.scrollHeight; // full height, even while it's scrolling inside itself
+    const screenH = window.innerHeight;
+    let top = rect.bottom + 6;
+    let maxHeight: number | undefined;
+    if (top + h > screenH - 8) {
+      if (rect.top - 6 - h >= 8) top = rect.top - 6 - h;
+      else if (h <= screenH - 16) top = Math.round((screenH - h) / 2);
+      else { top = 8; maxHeight = screenH - 16; }
+    }
+    if (!pos || pos.top !== top || pos.left !== left || pos.maxHeight !== maxHeight) setPos({ top, left, maxHeight });
+  }, [anchorRef, panelWidth, pos, month]); // month: a 6-week month is taller
 
   const isDisabled = (iso: string) => (!!maxDate && iso > maxDate) || (!!minDate && iso < minDate);
 
@@ -416,7 +431,15 @@ export function RangeCalendarPanel({
             ref={panelRef}
             onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
             className="fixed z-[210] max-w-[calc(100vw-1rem)] bg-white rounded-2xl shadow-2xl border border-slate-100"
-            style={{ top: pos?.top ?? -9999, left: pos?.left ?? 0, width: panelWidth }}
+            style={{
+              top: pos?.top ?? -9999,
+              left: pos?.left ?? 0,
+              width: panelWidth,
+              maxHeight: pos?.maxHeight,
+              overflowY: pos?.maxHeight ? "auto" : undefined,
+              // Hidden until its spot is worked out, so it never flashes cut off.
+              visibility: pos && pos.top !== -9999 ? undefined : "hidden"
+            }}
           >
             <div className={hasPresets ? "flex flex-col sm:flex-row" : undefined}>
             {hasPresets && (

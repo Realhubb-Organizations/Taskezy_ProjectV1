@@ -51,6 +51,14 @@ import SideMenu from "./src/components/SideMenu";
 import BottomBar from "./src/components/BottomBar";
 import { crmMenuItems, hasCrmAccess, NavName } from "./src/nav";
 import NoCrmAccessScreen from "./src/screens/NoCrmAccessScreen";
+import SalesTrackerScreen from "./src/screens/SalesTrackerScreen";
+import SalesTrackerBookingDetail from "./src/screens/SalesTrackerBookingDetail";
+import SalesTrackerPaymentDetail from "./src/screens/SalesTrackerPaymentDetail";
+import SalesTrackerPaymentForm from "./src/screens/SalesTrackerPaymentForm";
+import { SalesTrackerAddBooking, SalesTrackerEditBooking } from "./src/screens/SalesTrackerBookingForm";
+import { apiStCancelBooking, StBookingDetail, StBrokerageRow } from "./src/apiSalesTracker";
+import { resetSalesTrackerLookups } from "./src/salesTracker";
+import { ConfirmDialog, ConfirmRequest } from "./src/components/SalesTrackerParts";
 import { colors } from "./src/theme";
 import { BackScope, runBackHandlers } from "./src/backStack";
 
@@ -67,10 +75,16 @@ type Inner =
   | { name: "propertyDetail"; id: string }
   | { name: "propertyForm"; editingId: string | null; kind: PropertyKind }
   | { name: "reportDetail"; detail: ReportDetail }
-  | { name: "alertLeads"; detail: AlertLeadsDetail };
+  | { name: "alertLeads"; detail: AlertLeadsDetail }
+  // Sales PNL pages
+  | { name: "stBooking"; id: string }
+  | { name: "stPayment"; paymentId: string; bookingId: string }
+  | { name: "stAddBooking" }
+  | { name: "stEditBooking"; booking: StBookingDetail }
+  | { name: "stAddPayment"; preset?: StBrokerageRow };
 
 // Sections built so far; the rest show "coming soon".
-const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Calendar", "Reports", "Organization", "Team Activity"];
+const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Calendar", "Reports", "Organization", "Team Activity", "Sales PNL"];
 
 // Live refresh (website AppContext data-changed / leads-changed + useLiveRefresh):
 // server changes arriving close together become one reload ~2s later.
@@ -94,6 +108,7 @@ function clearUserLeftovers() {
   resetCallFeedbackForSignOut();
   resetPropertyPlatformsForSignOut();
   clearExportFiles();
+  resetSalesTrackerLookups();
 }
 
 // Live refresh for pages kept mounted underneath: a hidden page keeps the
@@ -134,6 +149,12 @@ export default function App() {
   const [propertiesMessage, setPropertiesMessage] = useState("");
   // A notification's /dashboard/reports?agentId=…&tab=… — Reports opens with
   // that salesperson / tab picked (remounted through `key`).
+  // Sales PNL: bumped after any save / delete so its lists and pages reload;
+  // a note to show on the page underneath after a form closes.
+  const [stVersion, setStVersion] = useState(0);
+  const [stMessage, setStMessage] = useState<{ id: number; text: string } | null>(null);
+  const [stConfirm, setStConfirm] = useState<ConfirmRequest | null>(null);
+  const bumpSt = useCallback(() => setStVersion(v => v + 1), []);
   const [reportsInit, setReportsInit] = useState<{ key: number; agentId?: string; tab?: ReportsTab }>({ key: 0 });
 
   const signIn = useCallback((apiUser: ApiUser) => {
@@ -264,6 +285,11 @@ export default function App() {
     : top.name === "propertyForm" ? (top.editingId ? "Edit Property" : "Add Property")
     : top.name === "reportDetail" ? top.detail.title
     : top.name === "alertLeads" ? top.detail.title
+    : top.name === "stBooking" ? "Booking Details"
+    : top.name === "stPayment" ? "Payment Details"
+    : top.name === "stAddBooking" ? "Add Booking"
+    : top.name === "stEditBooking" ? "Edit Booking Details"
+    : top.name === "stAddPayment" ? "Create Payment"
     : "Lead";
   const bumpLeads = bumpLeadsVersion;
   // Only the page on screen reloads at once on a live change; hidden ones on return.
@@ -431,7 +457,77 @@ export default function App() {
             )}
             {section === "Organization" && <Page hidden={!!top}><OrganizationScreen /></Page>}
             {section === "Team Activity" && <Page hidden={!!top}><TeamActivityScreen /></Page>}
+            {section === "Sales PNL" && (
+              <Page hidden={!!top}>
+                <SalesTrackerScreen
+                  refreshSignal={stVersion}
+                  message={stMessage}
+                  onDataChanged={bumpSt}
+                  onOpenBooking={id => push({ name: "stBooking", id })}
+                  onOpenPayment={p => push({ name: "stPayment", paymentId: p.payment_id, bookingId: p.booking_id })}
+                  onAddBooking={() => push({ name: "stAddBooking" })}
+                  onAddPayment={() => push({ name: "stAddPayment" })}
+                />
+              </Page>
+            )}
             {!BUILT.includes(section) && !top && <ComingSoonScreen name={section} />}
+
+            {/* Sales PNL pages; a lower one stays mounted so Back keeps its place. */}
+            {inner.map((s, i) => s.name === "stBooking" && (
+              <View key={`stb-${s.id}-${i}`} style={[styles.root, s !== top && styles.hidden]}>
+                <SalesTrackerBookingDetail
+                  bookingId={s.id}
+                  refreshSignal={stVersion}
+                  onDataChanged={bumpSt}
+                  onEdit={b => push({ name: "stEditBooking", booking: b })}
+                  onAddPayment={preset => push({ name: "stAddPayment", preset })}
+                />
+              </View>
+            ))}
+            {top?.name === "stPayment" && <SalesTrackerPaymentDetail key={top.paymentId} paymentId={top.paymentId} bookingId={top.bookingId} refreshSignal={stVersion} onDataChanged={bumpSt} />}
+            {top?.name === "stAddBooking" && (
+              <SalesTrackerAddBooking
+                onClose={goBack}
+                // Show the new booking, with Back returning to the tracker.
+                onSaved={saved => { bumpSt(); setInner(prev => [...prev.slice(0, -1), { name: "stBooking", id: saved.booking_id }]); }}
+              />
+            )}
+            {top?.name === "stEditBooking" && (
+              <SalesTrackerEditBooking
+                key={top.booking.booking_id}
+                booking={top.booking}
+                onClose={goBack}
+                onSaved={() => { bumpSt(); setStMessage({ id: Date.now(), text: "Booking updated." }); goBack(); }}
+                onCancelBooking={() => {
+                  const b = top.booking;
+                  setStConfirm({
+                    title: "Cancel this booking?",
+                    message: "It stays in the tracker marked Cancelled and stops counting in the totals. This can't be undone.",
+                    confirmLabel: "Cancel Booking",
+                    cancelLabel: "Keep Booking",
+                    danger: true,
+                    onConfirm: async () => {
+                      try {
+                        await apiStCancelBooking(b.booking_id);
+                        bumpSt();
+                        setStMessage({ id: Date.now(), text: "Booking cancelled." });
+                        setInner(prev => prev.filter(x => x.name !== "stEditBooking"));
+                      } catch (err) {
+                        setStMessage({ id: Date.now(), text: err instanceof Error ? err.message : "Could not cancel the booking." });
+                      }
+                    }
+                  });
+                }}
+              />
+            )}
+            {top?.name === "stAddPayment" && (
+              <SalesTrackerPaymentForm
+                preset={top.preset}
+                onClose={goBack}
+                onSaved={() => { bumpSt(); setStMessage({ id: Date.now(), text: "Payment created." }); goBack(); }}
+              />
+            )}
+            <ConfirmDialog request={stConfirm} onClose={() => setStConfirm(null)} />
 
             {top?.name === "dataCallingAnalytics" && <DataCallingAnalyticsScreen user={user} onOpenLead={openLead} onBackToDataCalling={goBack} />}
             {top?.name === "campaignLeads" && <CampaignLeadsScreen params={top.params} user={user} onOpenLead={openLead} onClose={goBack} />}

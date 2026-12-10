@@ -91,13 +91,13 @@ export function isDeadLeadEligible(lead: Lead): boolean {
  * LeadDetailDrawer) so they can't drift onto different rules.
  */
 // Once a lead has reached Followup or a Site Visit, it can never go back to
-// these — for everyone, admins included (the server enforces the same rule).
+// these — except for admins (the server enforces the same rule).
 export const NO_GOING_BACK_STATUSES: LeadStatus[] = ["RNR", "Dead Lead", "Call Back"];
 export const NO_GOING_BACK_HINT = "This lead has already reached Followup or Site Visit, so it can't go back to this status.";
 
 export function withDeadLeadGate(options: LeadStatus[], lead: Lead, isAdmin: boolean): (LeadStatus | DropdownOption)[] {
   const gated = options.map((status): LeadStatus | DropdownOption =>
-    lead.reachedFollowupOrSiteVisit && status !== lead.status && NO_GOING_BACK_STATUSES.includes(status)
+    !isAdmin && lead.reachedFollowupOrSiteVisit && status !== lead.status && NO_GOING_BACK_STATUSES.includes(status)
       ? { value: status, label: status, disabled: true, disabledHint: NO_GOING_BACK_HINT }
       : status
   );

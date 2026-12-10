@@ -4,7 +4,7 @@ import React, { Suspense, useState, useRef, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
 import { useApp, Lead } from "@/context/AppContext";
-import { ArrowLeft, ChevronRight, ChevronDown, Search, Minus, X, Copy, Users, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, ChevronDown, Search, Minus, X, Copy, Plus, Check, Trash2, AlertTriangle, GripVertical, Building2 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from "recharts";
 import UploadLeadsModal from "@/components/crm/UploadLeadsModal";
 import LeadDetailDrawer from "@/components/crm/LeadDetailDrawer";
@@ -14,7 +14,7 @@ import { SearchableMultiSelect, SearchableSelect } from "@/components/ui/Searcha
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
 import DateRangePicker, { DateRangeValue, toIsoDate } from "@/components/ui/DateRangePicker";
 import DateRangeSelect from "@/components/ui/DateRangeSelect";
-import { canChangeLeadStatus, canReassignThisLead, canUploadLeads, isLeadAssignableUser, otherManagers, splitEvenly, uploadAssignableUsers, STATUS_LOCKED_HINT } from "@/lib/leadAssignment";
+import { canChangeLeadStatus, canUploadLeads, uploadAssignableUsers, STATUS_LOCKED_HINT } from "@/lib/leadAssignment";
 import { nextCallFor } from "@/lib/followups";
 import NextCallCell from "@/components/crm/NextCallCell";
 import { useDialog } from "@/components/ui/DialogProvider";
@@ -22,7 +22,7 @@ import LeadNoteCell from "@/components/crm/LeadNoteCell";
 import LeadRowActionsMenu from "@/components/crm/LeadRowActionsMenu";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
-import { apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, type ApiDeletedDataCallingLead, type DataCallingAgentHistory } from "@/lib/apiClient";
+import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, type ApiDeletedDataCallingLead, type DataCallingAgentHistory } from "@/lib/apiClient";
 import { dbCodeToFrontendStatus } from "@/lib/leadStatusMapping";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
@@ -44,18 +44,6 @@ function formatDateTime(iso?: string): string {
   if (isNaN(d.getTime())) return iso;
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-// leads.assigned_agent_id is NOT NULL at the DB level (leads.repository.ts
-// inner-joins users on it), so assignedAgent is always some real agent's
-// name even for a lead nobody has actually started working yet — that
-// pipeline state is tracked via isUnassignedInSystem instead (see
-// AppContext.tsx — the backend's internal UNASSIGNED sentinel, not one of
-// the 14 user-facing Lead Status values). That's the real signal the bulk
-// Assign button keys off; a missing/placeholder assignedAgent is kept as a
-// defensive fallback only.
-function isUnassignedLead(l: Lead): boolean {
-  return !!l.isUnassignedInSystem || !l.assignedAgent || l.assignedAgent === "Not Assigned";
 }
 
 // Togglable columns for the Data Calling table, driven by its own Filter
@@ -196,16 +184,19 @@ function deletedLeadForAnalytics(r: ApiDeletedDataCallingLead): Lead {
 
 // A lead's Data Calling property; older uploads only have a main one.
 const dcPropertyOf = (l: Lead) => l.dataCallingProperty || l.property;
+// Analytics group by sub-source (same rule as the list: sub-source, else source).
+const dcSubOf = (l?: Lead) => (l ? l.subSource || l.source : undefined);
 
 // A Performance-table number's own page (?perf=…): whose row, which number.
 type PerfMetric = "total" | "calls" | "connected" | "qualified" | "rnr" | "unqualified" | "siteVisits";
-interface PerfDetail { by: "salesperson" | "source"; name: string; metric: PerfMetric; label: string }
+// `agent` narrows a Sub-Source row to one salesperson (its expanded sub-row).
+interface PerfDetail { by: "salesperson" | "source"; name: string; metric: PerfMetric; label: string; agent?: string }
 const PERF_METRICS: PerfMetric[] = ["total", "calls", "connected", "qualified", "rnr", "unqualified", "siteVisits"];
 function parsePerfDetail(raw: string | null): PerfDetail | null {
   if (!raw) return null;
   try {
     const d = JSON.parse(raw) as PerfDetail;
-    return d && (d.by === "salesperson" || d.by === "source") && typeof d.name === "string" && PERF_METRICS.includes(d.metric) && typeof d.label === "string" ? d : null;
+    return d && (d.by === "salesperson" || d.by === "source") && typeof d.name === "string" && PERF_METRICS.includes(d.metric) && typeof d.label === "string" && (d.agent === undefined || typeof d.agent === "string") ? d : null;
   } catch {
     return null;
   }
@@ -229,13 +220,11 @@ function DataCallingPageContent() {
   // AppContext.tsx), aliased to `leads` here so the rest of this large file
   // needs no other changes.
   const {
-    dataCallingLeads: leads, leads: mainLeads, properties, users, currentUser, activeRole, updateLeadStatus, reassignLead,
+    dataCallingLeads: leads, leads: mainLeads, properties, users, currentUser, activeRole, updateLeadStatus,
     bulkImportLeads, removeLeadsLocally, removeFromDataCallingLocally, isDataLoading, recordCallEnded, recordWhatsAppOpened
   } = useApp();
-  const { toast, confirm, prompt: promptDialog } = useDialog();
-  // Bulk select + Assign/Reshuffle are an admin-only workflow — a sales
-  // agent has no one to hand leads off to in that sense, so the checkbox
-  // column and both toolbar buttons stay admin-only.
+  const { toast, confirm } = useDialog();
+  // Bulk select (Set Property, Delete) is an admin-only workflow.
   const isAdmin = activeRole === "ADMIN";
   // Member-only column-default narrowing (Task A, 2026-10-10) — a sales
   // agent doesn't need Property/Sub-status cluttering the row by default;
@@ -402,13 +391,13 @@ function DataCallingPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const perf = parsePerfDetail(searchParams.get("perf"));
-  const openPerfDetail = (by: PerfDetail["by"], name: string, metric: PerfMetric, label: string) => {
+  const openPerfDetail = (by: PerfDetail["by"], name: string, metric: PerfMetric, label: string, agent?: string) => {
     savedAnalyticsScroll = document.querySelector("main")?.scrollTop ?? 0;
     setAnalyticsSelectedCategory(null);
     setAnalyticsDrillSearchQuery("");
     setAnalyticsDrillCallResults([]);
     setAnalyticsDrillPage(1);
-    router.push(`/dashboard/crm/data-calling?perf=${encodeURIComponent(JSON.stringify({ by, name, metric, label }))}`, { scroll: false });
+    router.push(`/dashboard/crm/data-calling?perf=${encodeURIComponent(JSON.stringify({ by, name, metric, label, agent }))}`, { scroll: false });
   };
   const closePerfDetail = () => {
     if (window.history.length > 1) router.back();
@@ -551,26 +540,26 @@ function DataCallingPageContent() {
   );
 
   const dataCallSources = useMemo(
-    () => Array.from(new Set(analyticsLeads.map(l => l.source).filter((s): s is string => !!s))).sort(),
+    () => Array.from(new Set(analyticsLeads.map(l => dcSubOf(l)).filter((s): s is string => !!s))).sort(),
     [analyticsLeads]
   );
 
   const subSourceScopedLeads = useMemo(
     () => analyticsSubSources.length === 0
       ? analyticsDateFilteredLeads
-      : analyticsDateFilteredLeads.filter(l => !!l.source && analyticsSubSources.includes(l.source)),
+      : analyticsDateFilteredLeads.filter(l => analyticsSubSources.includes(dcSubOf(l) ?? "")),
     [analyticsDateFilteredLeads, analyticsSubSources]
   );
   const subSourceScopedResultLeads = useMemo(
     () => analyticsSubSources.length === 0
       ? analyticsResultLeads
-      : analyticsResultLeads.filter(l => !!l.source && analyticsSubSources.includes(l.source)),
+      : analyticsResultLeads.filter(l => analyticsSubSources.includes(dcSubOf(l) ?? "")),
     [analyticsResultLeads, analyticsSubSources]
   );
 
   // Analytics Calls Made: Sub-Source scope + the calendar applied to the call's day.
   const analyticsCallDayOk = (day: string) => !appliedCustomRange || (day >= appliedCustomRange.start && day <= appliedCustomRange.end);
-  const inAnalyticsSubSource = (l: Lead) => analyticsSubSources.length === 0 || (!!l.source && analyticsSubSources.includes(l.source));
+  const inAnalyticsSubSource = (l: Lead) => analyticsSubSources.length === 0 || (analyticsSubSources.includes(dcSubOf(l) ?? ""));
   const analyticsCalls = useMemo(
     () => callsWhere(analyticsCallDayOk, inAnalyticsSubSource, analyticsLeadById),
     [callDays, analyticsLeadById, appliedCustomRange, analyticsSubSources]
@@ -690,16 +679,43 @@ function DataCallingPageContent() {
 
   const sourceRows = useMemo(
     () => withCallsMade(
-      computeAnalyticsPerformanceRows(analyticsDateFilteredLeads, analyticsResultLeads, l => l.source),
-      ([leadId]) => analyticsLeadById.get(leadId)?.source
+      computeAnalyticsPerformanceRows(analyticsDateFilteredLeads, analyticsResultLeads, l => dcSubOf(l)),
+      ([leadId]) => dcSubOf(analyticsLeadById.get(leadId))
     ),
     [analyticsDateFilteredLeads, analyticsResultLeads, analyticsCalls, analyticsLeadById]
   );
+  // Sub-Source Performance: each sub-source row expands (+) into one row per
+  // salesperson with their numbers within that sub-source. Each Data Calling
+  // lead row is one salesperson's own copy, so a lead counts once per
+  // salesperson it was given to. A manager sees only their direct reports
+  // and themself; an admin sees everyone.
+  const [expandedSubSources, setExpandedSubSources] = useState<Set<string>>(() => new Set());
+  const toggleSubSource = (name: string) => setExpandedSubSources(prev => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name); else next.add(name);
+    return next;
+  });
+  const subSourceSalespersonRows = useMemo(() => {
+    const visible = (name: string) => isAdmin || myTeamMemberNames.has(name) || name === currentUser?.name;
+    const out = new Map<string, AnalyticsPerformanceRow[]>();
+    sourceRows.forEach(({ name: sub }) => {
+      const rows = withCallsMade(
+        computeAnalyticsPerformanceRows(
+          analyticsDateFilteredLeads.filter(l => dcSubOf(l) === sub),
+          analyticsResultLeads.filter(l => dcSubOf(l) === sub),
+          l => l.assignedAgent
+        ),
+        ([leadId, agentId]) => (dcSubOf(analyticsLeadById.get(leadId)) === sub ? userNameById.get(agentId) : undefined)
+      );
+      out.set(sub, rows.filter(r => visible(r.name)).sort((a, b) => a.name.localeCompare(b.name)));
+    });
+    return out;
+  }, [sourceRows, analyticsDateFilteredLeads, analyticsResultLeads, analyticsCalls, analyticsLeadById, userNameById, isAdmin, myTeamMemberNames, currentUser]);
   // The leads behind a Salesperson / Source Performance number — the same
   // lists and rules those numbers are counted from (computeAnalyticsPerformanceRows
   // + withCallsMade), so each list matches its number.
-  const perfRowLeads = (by: PerfDetail["by"], name: string, metric: PerfMetric): Lead[] => {
-    const inRow = (l: Lead) => (by === "salesperson" ? l.assignedAgent === name : l.source === name);
+  const perfRowLeads = (by: PerfDetail["by"], name: string, metric: PerfMetric, agent?: string): Lead[] => {
+    const inRow = (l: Lead) => (by === "salesperson" ? l.assignedAgent === name : dcSubOf(l) === name && (agent === undefined || l.assignedAgent === agent));
     const uploaded = (by === "salesperson" ? salespersonUploaded : analyticsDateFilteredLeads).filter(inRow);
     const called = (by === "salesperson" ? salespersonCalled : analyticsResultLeads).filter(inRow);
     switch (metric) {
@@ -710,15 +726,17 @@ function DataCallingPageContent() {
       case "rnr": return called.filter(l => l.callStatus === "RNR");
       case "unqualified": return called.filter(isCallNotQualified);
       case "calls": return calledLeads(
-        analyticsCalls.filter(([leadId, agentId]) => (by === "salesperson" ? userNameById.get(agentId) : analyticsLeadById.get(leadId)?.source) === name),
+        analyticsCalls.filter(([leadId, agentId]) =>
+          (by === "salesperson" ? userNameById.get(agentId) : dcSubOf(analyticsLeadById.get(leadId))) === name &&
+          (agent === undefined || userNameById.get(agentId) === agent)),
         analyticsLeads
       );
     }
   };
   /** A Performance-table number that opens its leads (0 stays plain). */
-  const perfNum = (value: number | undefined, by: PerfDetail["by"], name: string, metric: PerfMetric, label: string) =>
+  const perfNum = (value: number | undefined, by: PerfDetail["by"], name: string, metric: PerfMetric, label: string, agent?: string) =>
     value ? (
-      <button type="button" onClick={() => openPerfDetail(by, name, metric, label)} className="text-[#0B1E6E] hover:underline">
+      <button type="button" onClick={() => openPerfDetail(by, name, metric, label, agent)} className="text-[#0B1E6E] hover:underline">
         {value.toLocaleString()}
       </button>
     ) : (value ?? 0).toLocaleString();
@@ -863,8 +881,7 @@ function DataCallingPageContent() {
   );
 
   const [assignedFilters, setAssignedFilters] = useState<string[]>([]);
-  // Managers: only themselves and their direct reports — for both the
-  // Assigned To filter and the per-row reassign picker that share this list
+  // Managers: only themselves and their direct reports in the Assigned To filter
   const isTeamManager = currentUser?.role_type === "Manager" && currentUser?.role !== "ADMIN";
   // (the team roster itself, so it isn't empty before anyone has leads).
   const assignedOptions = useMemo(() => {
@@ -874,19 +891,11 @@ function DataCallingPageContent() {
     }
     return Array.from(new Set(leads.map(l => l.assignedAgent).filter(Boolean))).sort();
   }, [leads, isTeamManager, currentUser, users]);
-  // Per-row reassign picker: a manager can also hand a lead to any other
-  // manager (they look after different locations) — the filter above stays team-only.
-  const reassignOptions = useMemo(
-    () => isTeamManager && currentUser
-      ? Array.from(new Set([...assignedOptions, ...otherManagers(users, currentUser.id).map(u => u.name)])).sort()
-      : assignedOptions,
-    [assignedOptions, isTeamManager, currentUser, users]
-  );
 
   // Data Call Source filter — bulk upload's per-batch sub-source (e.g.
   // "Kashmiri Data") when set, else the ingestion source (Meta, Google Ads
   // Sheet, Bulk Upload, etc.). This is what lets an admin pull up one bulk
-  // upload batch to filter → select all → Assign/Reshuffle as a group.
+  // upload batch to filter → select all → act on it as a group.
   const [dataCallSourceFilters, setDataCallSourceFilters] = useState<string[]>([]);
   // Property column-header filter.
   const [propertyFilters, setPropertyFilters] = useState<string[]>([]);
@@ -1083,47 +1092,6 @@ function DataCallingPageContent() {
     }
   };
 
-  // Bulk "Assign" toolbar button — only surfaces once the selection actually
-  // contains an unassigned lead (per product decision: it's for handing out
-  // fresh/unassigned leads, not for reassigning already-worked ones).
-  // "Reshuffle" is the mirror image — only surfaces once the selection
-  // contains a lead that's already assigned to someone, for handing an
-  // already-worked lead to a different agent.
-  const selectedUnassignedIds = useMemo(
-    () => leads.filter(l => selectedIds.has(l.id) && isUnassignedLead(l)).map(l => l.id),
-    [leads, selectedIds]
-  );
-  const selectedAssignedIds = useMemo(
-    () => leads.filter(l => selectedIds.has(l.id) && !isUnassignedLead(l)).map(l => l.id),
-    [leads, selectedIds]
-  );
-
-  // Assign/Reshuffle share one modal. `assignFlowMode` picks which of the
-  // two button clicks opened it, which in turn picks the target lead set,
-  // the modal's copy, and whether confirming also clears "Unassigned"
-  // status. Data Calling never picks agents by property: any agent can be
-  // chosen directly. A Data Calling property is set separately (Set
-  // Property below), and never changes who has the lead.
-  const [assignFlowMode, setAssignFlowMode] = useState<"assign" | "reshuffle" | null>(null);
-  const flowTargetIds = assignFlowMode === "reshuffle" ? selectedAssignedIds : selectedUnassignedIds;
-  const [assignSelectedAssigneeIds, setAssignSelectedAssigneeIds] = useState<string[]>([]);
-
-  // Admin's Reshuffle needs no note. Same as the Leads page.
-  const adminReshuffle = isAdmin && assignFlowMode === "reshuffle";
-  const eligibleAssignees = useMemo(() => users.filter(isLeadAssignableUser), [users]);
-  const [assignNote, setAssignNote] = useState("");
-  const canConfirmAssign = assignSelectedAssigneeIds.length > 0 && (adminReshuffle || assignNote.trim().length > 0);
-  const [assignSubmitting, setAssignSubmitting] = useState(false);
-  const [assignError, setAssignError] = useState("");
-
-  const openAssignFlow = (mode: "assign" | "reshuffle") => {
-    setAssignSelectedAssigneeIds([]);
-    setAssignNote("");
-    setAssignError("");
-    setAssignFlowMode(mode);
-  };
-  const closeAssignFlow = () => { if (!assignSubmitting) setAssignFlowMode(null); };
-
   // Set Property: tags the selected leads with one Data Calling property
   // (or clears it). Admins and the Super Admin only; the server enforces it too.
   const canSetDataCallingProperty = isAdmin;
@@ -1158,57 +1126,6 @@ function DataCallingPageContent() {
       setSetPropertySubmitting(false);
     }
   };
-  // Queued server-side (POST /leads/bulk-reassign — see jobs/queue.ts's
-  // bulk-reassign-leads worker) instead of firing one reassignLead call per
-  // selected lead from here: that used to be an unawaited fire-and-forget
-  // forEach, so a large selection meant hundreds of concurrent requests
-  // with no single place to see how many actually went through. The
-  // UNASSIGNED->NEW_LEAD promotion for the Assign flow now happens
-  // server-side too (leads.service.ts's bulkReassignLeads), so it's no
-  // longer a second call from here. Every moved lead still broadcasts
-  // leads-changed same as before, so AppContext's existing per-lead
-  // refetch listener picks up the change without an explicit refetch here.
-  const confirmBulkAssign = async () => {
-    if (!canConfirmAssign || !assignFlowMode || assignSubmitting) return;
-    // Several assignees: leads are dealt out evenly, one bulk-reassign job each.
-    const agentIds = assignSelectedAssigneeIds;
-    const agentName = agentIds.length === 1 ? users.find(u => u.id === agentIds[0])?.name || "" : `${agentIds.length} members`;
-    // Admin's Reshuffle sends no note: the lead's own note stays, history just says "Reassigned to <agent>".
-    const note = adminReshuffle ? undefined : assignNote.trim();
-    const targetIds = flowTargetIds;
-    const mode = assignFlowMode;
-
-    setAssignSubmitting(true);
-    setAssignError("");
-    try {
-      const shares = splitEvenly(targetIds, agentIds.length);
-      const result = { moved: 0, skipped: 0, failed: [] as { reason: string }[] };
-      for (let i = 0; i < agentIds.length; i++) {
-        if (shares[i].length === 0) continue;
-        const r = await apiBulkReassignLeads(shares[i], agentIds[i], note);
-        result.moved += r.moved;
-        result.skipped += r.skipped;
-        result.failed.push(...r.failed);
-      }
-      setSelectedIds(prev => {
-        const next = new Set(prev);
-        targetIds.forEach(id => next.delete(id));
-        return next;
-      });
-      setAssignFlowMode(null);
-      toast(
-        `${mode === "reshuffle" ? "Reshuffled" : "Assigned"} ${result.moved} lead${result.moved === 1 ? "" : "s"} to ${agentName}` +
-          (result.skipped > 0 ? ` (${result.skipped} already with ${agentIds.length === 1 ? agentName : "the same member"}, skipped)` : "") +
-          (result.failed.length > 0 ? ` — ${result.failed.length} could not be moved.` : ""),
-        result.failed.length > 0 ? "error" : "success"
-      );
-    } catch (err) {
-      setAssignError(err instanceof Error ? err.message : "Could not complete this action. Please try again.");
-    } finally {
-      setAssignSubmitting(false);
-    }
-  };
-
   // Individual lead view — same LeadDetailDrawer the main admin dashboard
   // uses, opened by clicking a lead's name, but scoped to Data Calling's
   // own Call Status model (see callStatusOptions/restrictedCallStatuses below).
@@ -1221,27 +1138,6 @@ function DataCallingPageContent() {
 
   const copyToClipboard = (text: string) => {
     if (text) navigator.clipboard?.writeText(text).catch(() => {});
-  };
-
-  // Changing "Assigned To" in a row asks for the required note first.
-  const reassignWithNote = async (l: Lead, agentName: string) => {
-    if (!agentName || agentName === l.assignedAgent) return;
-    const note = await promptDialog({
-      title: `Reassign to ${agentName}`,
-      message: l.name,
-      label: "Note (required)",
-      placeholder: "Note for the new agent — e.g. Prefers WhatsApp, call after 6 pm",
-      confirmLabel: "Reassign",
-      multiline: true,
-      validate: (v) => (!v ? "Please write a note." : null)
-    });
-    if (note === null) return;
-    try {
-      await reassignLead(l.id, agentName, note);
-      toast(`${l.name} reassigned to ${agentName}.`, "success");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not reassign this lead. Please try again.", "error");
-    }
   };
 
   // Date column sort (DateSortButton); undefined = the normal order.
@@ -1442,7 +1338,7 @@ function DataCallingPageContent() {
             <ArrowLeft className="h-4 w-4" />
             Back to Data Calling Analytics
           </button>
-          {renderAnalyticsLeadList(`${perf.name} · ${perf.label}`, perfRowLeads(perf.by, perf.name, perf.metric), closePerfDetail)}
+          {renderAnalyticsLeadList(`${perf.agent ? `${perf.agent} · ` : ""}${perf.name} · ${perf.label}`, perfRowLeads(perf.by, perf.name, perf.metric, perf.agent), closePerfDetail)}
         </div>
       )}
       <div hidden={!!perf} className="space-y-4">
@@ -1710,32 +1606,12 @@ function DataCallingPageContent() {
         );
       })()}
 
-      {/* Action Toolbar (Bulk Assign/Reshuffle, Date Picker Pill, Filter Button) —
+      {/* Action Toolbar (Set Property, Date Picker Pill, Filter Button) —
               shared by both tabs; the Filter button targets whichever tab's own
               column drawer is relevant, and the calendar always drives the
               same appliedCustomRange so both tabs agree on "when". */}
           <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
             <div className="flex flex-wrap items-center justify-end gap-2.5 ml-auto">
-              {activeTab === "DataCalling" && isAdmin && selectedUnassignedIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => openAssignFlow("assign")}
-                  className="ui-btn ui-btn-secondary"
-                >
-                  <Users className="h-4 w-4 text-blue-600" />
-                  Assign
-                </button>
-              )}
-              {activeTab === "DataCalling" && isAdmin && selectedAssignedIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => openAssignFlow("reshuffle")}
-                  className="ui-btn ui-btn-secondary"
-                >
-                  <Users className="h-4 w-4 text-blue-600" />
-                  Reshuffle
-                </button>
-              )}
               {activeTab === "DataCalling" && canSetDataCallingProperty && selectedIds.size > 0 && (
                 <button
                   type="button"
@@ -1915,11 +1791,11 @@ function DataCallingPageContent() {
               </div>
             </div>
 
-            {/* Source Performance — flat, borderless card, sized to match
+            {/* Sub-Source Performance — flat, borderless card, sized to match
                 the Salesperson Performance/Performance Line Graph cards
                 above rather than standing out oversized. */}
             <div className="bg-white rounded-2xl p-5">
-              <h3 className="ui-section-title mobile-sticky-head -mx-5 px-5 -mt-5 pt-5 pb-3 mb-1 rounded-t-2xl">Source Performance</h3>
+              <h3 className="ui-section-title mobile-sticky-head -mx-5 px-5 -mt-5 pt-5 pb-3 mb-1 rounded-t-2xl">Sub-Source Performance</h3>
               <div className="overflow-x-auto md:overflow-y-auto md:max-h-[55vh]">
                 <table className="table-fixed w-full text-left border-collapse" style={{ minWidth: (7 + ANALYTICS_COLUMNS.filter(c => c.key !== "qualifiedLeads" && analyticsVisibleColumns[c.key]).length) * 150 }}>
                   <colgroup>
@@ -1994,13 +1870,30 @@ function DataCallingPageContent() {
                     ) : filteredSourceRows.length === 0 ? (
                       <tr>
                         <td colSpan={7 + ANALYTICS_COLUMNS.filter(c => c.key !== "qualifiedLeads" && analyticsVisibleColumns[c.key]).length} className="px-4 py-8 text-center text-slate-400 italic">
-                          No data-call source activity found.
+                          No data-call sub-source activity found.
                         </td>
                       </tr>
                     ) : (
-                      sourcePagination.pageRows.map(r => (
-                        <tr key={r.name} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="px-4 py-3 font-medium text-slate-900 [overflow-wrap:anywhere]">{r.name}</td>
+                      sourcePagination.pageRows.map(r => {
+                        const open = expandedSubSources.has(r.name);
+                        const people = subSourceSalespersonRows.get(r.name) ?? [];
+                        return (
+                        <React.Fragment key={r.name}>
+                        <tr className="hover:bg-slate-50/50 transition-colors">
+                          <td className="px-4 py-3 font-medium text-slate-900 [overflow-wrap:anywhere]">
+                            <div className="flex items-start gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleSubSource(r.name)}
+                                aria-expanded={open}
+                                aria-label={`${open ? "Hide" : "Show"} salespeople for ${r.name}`}
+                                className="mt-0.5 shrink-0 inline-flex h-4 w-4 items-center justify-center rounded border border-slate-300 text-slate-600 hover:border-[#0B1E6E] hover:text-[#0B1E6E]"
+                              >
+                                {open ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                              </button>
+                              <span>{r.name}</span>
+                            </div>
+                          </td>
                           <td className="px-4 py-3">{perfNum(r.totalLeads, "source", r.name, "total", "Total Leads")}</td>
                           <td className="px-4 py-3">{perfNum(r.uniqueCallsMade, "source", r.name, "calls", "Leads Called")}</td>
                           {analyticsVisibleColumns.callsMade && <td className="px-4 py-3">{perfNum(r.callsMade, "source", r.name, "calls", "Leads Called")}</td>}
@@ -2020,12 +1913,46 @@ function DataCallingPageContent() {
                           {analyticsVisibleColumns.source && <td className="px-4 py-3 [overflow-wrap:anywhere]">{r.name}</td>}
                           {analyticsVisibleColumns.date && <td className="px-4 py-3 text-slate-300" title="Not applicable — this is an aggregate row, not a single lead">—</td>}
                         </tr>
-                      ))
+                        {open && (people.length === 0 ? (
+                          <tr className="bg-slate-50/60">
+                            <td colSpan={7 + ANALYTICS_COLUMNS.filter(c => c.key !== "qualifiedLeads" && analyticsVisibleColumns[c.key]).length} className="pl-10 pr-4 py-2.5 text-[12px] text-slate-400 italic">
+                              No salesperson activity in this sub-source.
+                            </td>
+                          </tr>
+                        ) : people.map(p => {
+                          const sub = r.name;
+                          return (
+                          <tr key={`${sub}|${p.name}`} className="bg-slate-50/60 hover:bg-slate-100/60 transition-colors text-[12.5px]">
+                            <td className="pl-10 pr-4 py-2.5 text-slate-700 [overflow-wrap:anywhere]">{p.name}</td>
+                          <td className="px-4 py-2.5">{perfNum(p.totalLeads, "source", sub, "total", "Total Leads", p.name)}</td>
+                          <td className="px-4 py-2.5">{perfNum(p.uniqueCallsMade, "source", sub, "calls", "Leads Called", p.name)}</td>
+                          {analyticsVisibleColumns.callsMade && <td className="px-4 py-2.5">{perfNum(p.callsMade, "source", sub, "calls", "Leads Called", p.name)}</td>}
+                          <td className="px-4 py-2.5">{perfNum(p.connected, "source", sub, "connected", "Connected", p.name)}</td>
+                          <td className="px-4 py-2.5">{perfNum(p.qualifiedLeads, "source", sub, "qualified", "Qualified Leads", p.name)}</td>
+                          <td className="px-4 py-2.5">{perfNum(p.rnr, "source", sub, "rnr", "RNR", p.name)}</td>
+                          <td className="px-4 py-2.5">{p.qualificationRate}</td>
+                          {analyticsVisibleColumns.unqualifiedLeads && <td className="px-4 py-2.5">{perfNum(p.unqualifiedLeads, "source", sub, "unqualified", "Not Qualified", p.name)}</td>}
+                          {analyticsVisibleColumns.siteVisit && <td className="px-4 py-2.5">{perfNum(p.siteVisits, "source", sub, "siteVisits", "Site Visits", p.name)}</td>}
+                          {analyticsVisibleColumns.status && <td className="px-4 py-2.5 text-slate-300" title="Not applicable — this is an aggregate row, not a single lead">—</td>}
+                          {analyticsVisibleColumns.cpl && <td className="px-4 py-2.5 text-slate-300" title="No spend tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.qcpl && <td className="px-4 py-2.5 text-slate-300" title="No spend tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.ctr && <td className="px-4 py-2.5 text-slate-300" title="No click/impression tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.clicks && <td className="px-4 py-2.5 text-slate-300" title="No click tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.impressions && <td className="px-4 py-2.5 text-slate-300" title="No impression tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.adSetName && <td className="px-4 py-2.5 text-slate-300" title="No ad-set tracking exists for data-call sources">—</td>}
+                          {analyticsVisibleColumns.source && <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{sub}</td>}
+                          {analyticsVisibleColumns.date && <td className="px-4 py-2.5 text-slate-300" title="Not applicable — this is an aggregate row, not a single lead">—</td>}
+                          </tr>
+                          );
+                        }))}
+                        </React.Fragment>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
-              <TablePagination {...sourcePagination.paginationProps} rowLabel="Source" className="-mx-5 -mb-5 mt-2" />
+              <TablePagination {...sourcePagination.paginationProps} rowLabel="Sub-Source" className="-mx-5 -mb-5 mt-2" />
             </div>
           </div>
           ) : (
@@ -2368,21 +2295,7 @@ function DataCallingPageContent() {
                             key: "assignedTo" as const,
                             node: (
                               <td className="px-4 py-3.5">
-                                {/* Agents see who has it; only admins/managers can move it. */}
-                                {canReassignThisLead(l, currentUser, users) ? (
-                                  <SearchableSelect
-                                    variant="inline"
-                                    value={l.assignedAgent || ""}
-                                    onChange={(v) => reassignWithNote(l, v)}
-                                    options={reassignOptions}
-                                    placeholder="—"
-                                    searchPlaceholder="Search agents..."
-                                    panelWidth={176}
-                                    className="max-w-full text-slate-700"
-                                  />
-                                ) : (
-                                  <span className="text-slate-700 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</span>
-                                )}
+                                <span className="text-slate-700 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</span>
                               </td>
                             )
                           },
@@ -2528,87 +2441,6 @@ function DataCallingPageContent() {
         document.body
       )}
 
-      {/* Assign/Reshuffle Leads modal — pick one or more agents directly
-          (Data Calling never assigns by property). Same modal for both
-          flows; assignFlowMode picks the copy and the target lead set. */}
-      {isAdmin && assignFlowMode && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-slate-900/40" onClick={closeAssignFlow} />
-          <div className="relative bg-white rounded-[24px] shadow-[0_4px_4px_rgba(0,0,0,0.25)] w-full max-w-[400px] px-6 pt-8 pb-7">
-            <div className="px-6 pb-3 border-b border-slate-200">
-              <h3 className="text-[20px] font-bold text-black">
-                {assignFlowMode === "reshuffle" ? "Reshuffle Leads" : "Assign Leads"}
-              </h3>
-            </div>
-            <div className="px-6 pt-6 space-y-6">
-              <p className="text-xs text-slate-500">
-                {assignFlowMode === "reshuffle"
-                  ? `Reshuffling ${flowTargetIds.length} assigned lead${flowTargetIds.length > 1 ? "s" : ""}.`
-                  : `Assigning ${flowTargetIds.length} unassigned lead${flowTargetIds.length > 1 ? "s" : ""}.`}
-              </p>
-
-              {/* Select Assignee */}
-              <div className="space-y-2">
-                <label className="block text-[12.5px] font-bold text-black">
-                  {assignFlowMode === "reshuffle" ? "Select Reshuffle Assignee" : "Select Assignee"}
-                </label>
-                <SearchableMultiSelect
-                  variant="boxed"
-                    className="disabled:!bg-[#E5E5E5] disabled:!opacity-100 [&_svg]:text-slate-900"
-                  selected={assignSelectedAssigneeIds}
-                  onChange={setAssignSelectedAssigneeIds}
-                  options={eligibleAssignees.map(u => ({ value: u.id, label: u.name }))}
-                  placeholder="Select Member"
-                  searchPlaceholder="Search assignee..."
-                />
-                {assignSelectedAssigneeIds.length > 1 && (
-                  <p className="text-[11px] text-slate-400">Leads will be split evenly between the {assignSelectedAssigneeIds.length} selected members.</p>
-                )}
-              </div>
-
-              {!adminReshuffle && (
-              <div className="space-y-2">
-                <label htmlFor="dc-assign-note" className="block text-[12.5px] font-bold text-black">
-                  Note <span className="text-red-600">*</span>
-                </label>
-                <textarea
-                  id="dc-assign-note"
-                  value={assignNote}
-                  onChange={(e) => setAssignNote(e.target.value)}
-                  rows={3}
-                  maxLength={2000}
-                  placeholder={assignFlowMode === "reshuffle" ? "Why are these leads being reshuffled? e.g. Agent on leave this week" : "Anything the agent should know? e.g. Call in the evening"}
-                  className="w-full bg-white border border-slate-200 rounded-md shadow-md px-3 py-2 text-xs text-slate-800 resize-y focus:outline-none focus:border-[#0B1E6E]"
-                />
-                <p className="text-[11px] text-slate-400">Required. Saved as the lead&apos;s note and in its activity history.</p>
-              </div>
-              )}
-              {assignError && <p className="text-[11px] text-red-600 font-semibold">{assignError}</p>}
-            </div>
-            <div className="flex items-center justify-end gap-3 px-6 pt-8">
-              <button
-                type="button"
-                disabled={assignSubmitting}
-                onClick={closeAssignFlow}
-                className="ui-btn ui-btn-secondary sm:min-w-[110px] disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!canConfirmAssign || assignSubmitting}
-                onClick={confirmBulkAssign}
-                className={`ui-btn ui-btn-primary sm:min-w-[110px] ${
- canConfirmAssign && !assignSubmitting ? " " : "!bg-[#B3B3B3] cursor-not-allowed"
- }`}
-              >
-                {assignSubmitting ? "Working…" : assignFlowMode === "reshuffle" ? "Reshuffle" : "Assign"}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
 
       {/* Set Property modal — tags the selected leads with one Data Calling
           property, or clears it. Never changes who has the lead. */}
@@ -2742,7 +2574,7 @@ function DataCallingPageContent() {
           const result = await bulkImportLeads(input);
           setUploadSuccessMsg(
             `${result.created} lead${result.created === 1 ? "" : "s"} imported` +
-              (result.duplicates > 0 ? `, ${result.duplicates} duplicate${result.duplicates === 1 ? "" : "s"} skipped` : "") +
+              (result.duplicates > 0 ? `, ${result.duplicates} already with that salesperson or repeated, skipped` : "") +
               (result.restored > 0 ? `, ${result.restored} restored from previously-deleted leads` : "") +
               (result.skipped.length > 0 ? `, ${result.skipped.length} row${result.skipped.length === 1 ? "" : "s"} skipped` : "") +
               "."

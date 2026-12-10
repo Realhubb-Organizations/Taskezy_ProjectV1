@@ -6,21 +6,22 @@
 // Then the Property Name table and RNR Analysis. Data Calling (bulk) leads
 // are left out, like the website. Default range: This Month.
 // Toolbar (website renderAnalyticsToolbar): download (off, like the
-// website), Settings (columns), date, Member, Property, Campaigns (Admin).
+// website), Settings (columns), date, Member, Property, Campaigns (campaign access only).
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { CircleMinus, CirclePlus, Download } from "lucide-react-native";
 import {
   AgentAnalyticsStats, AnalyticsFilters, apiGetDistinctCampaigns, apiGetLeadAnalyticsPropertyStats, collectPages,
   apiGetLeadAnalyticsStats, apiGetLeadStats, apiGetRnrCallAverages, apiListLeadsPage, LeadListFilters, PropertyAnalyticsStats,
   QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER
 } from "../api";
-import { CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser } from "../helpers";
+import { canViewCampaigns, CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser } from "../helpers";
 import { fullName, useDirectory } from "../directory";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
 import WebTable, { CellText, ColumnSettingsSheet, HeaderSearch, IconToolButton, SettingsButton, WebColumn } from "../components/WebTable";
+import { StickyScrollView } from "../components/StickyCards";
 import LoadError from "../components/LoadError";
 import { colors } from "../theme";
 
@@ -105,6 +106,8 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
 }) {
   const { users, properties } = useDirectory();
   const admin = isAdmin(user);
+  // Campaigns: only Tech Admin, Ajith, Bhawesh, Bhavuk (website canSeeCampaigns).
+  const canSeeCampaigns = canViewCampaigns(user);
   const [range, setRange] = useState<DateRangeKey>("month");
   const [customRange, setCustomRange] = useState<CustomRange | null>(null);
   const [members, setMembers] = useState<string[]>([]); // names, like the website
@@ -148,8 +151,8 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
   const memberPool = useMemo(() => (admin ? salesTeam : salesTeam.filter(u => u.id === user.id || u.manager_id === user.id)), [admin, salesTeam, user.id]);
 
   useEffect(() => {
-    if (admin) apiGetDistinctCampaigns().then(setCampaignOptions).catch(() => {});
-  }, [admin]);
+    if (canSeeCampaigns) apiGetDistinctCampaigns().then(setCampaignOptions).catch(() => {});
+  }, [canSeeCampaigns]);
 
   useEffect(() => {
     let cancelled = false;
@@ -314,7 +317,7 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
       <SearchMultiSelect variant="toolbar" label="Property" placeholder="Property" options={properties.map(p => p.name)}
         selected={propIds.map(id => properties.find(p => p.id === id)?.name ?? "")}
         onChange={names => setPropIds(names.map(n => properties.find(p => p.name === n)?.id).filter((x): x is string => !!x))} />
-      {admin && <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} logos />}
+      {canSeeCampaigns && <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} logos />}
     </View>
   );
   const noLeads = <Empty />;
@@ -347,7 +350,7 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
 
   return (
     <>
-      <ScrollView
+      <StickyScrollView
         style={styles.page}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -395,7 +398,7 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
 
         <WebTable toolbar={rnrToolbar} columns={rnrColumns} rows={[{ id: "rnr" }]} rowKey={r => r.id} />
         <Text style={styles.foot}>{`${rangeLabel} · Data Calling leads aren't counted here, same as the website.`}</Text>
-      </ScrollView>
+      </StickyScrollView>
 
       <ColumnSettingsSheet
         open={settingsOpen}

@@ -870,7 +870,7 @@ export async function findManyByPhones(phones: string[]): Promise<LeadListRow[]>
 }
 
 export async function findByPhone(phone: string): Promise<{ id: string } | undefined> {
-  const { rows } = await query<{ id: string }>(`SELECT id FROM leads WHERE phone = $1`, [phone]);
+  const { rows } = await query<{ id: string }>(`SELECT id FROM leads WHERE phone = $1 ORDER BY (data_calling_lead_id IS NULL) DESC LIMIT 1`, [phone]);
   return rows[0];
 }
 
@@ -906,6 +906,8 @@ export interface BulkCreateLeadRow {
    * back to 'UNASSIGNED' when the property has no assignable team, same
    * convention as sheet-import. */
   statusCode: string;
+  /** Data Calling: the lead this row is a salesperson's copy of (migration 074); null starts a new one. */
+  dataCallingLeadId?: string | null;
 }
 
 /**
@@ -932,16 +934,44 @@ export async function createBulkLeadsChunk(
   const emails = rows.map(r => r.email);
   const agentIds = rows.map(r => r.assignedAgentId);
   const statusCodes = rows.map(r => r.statusCode);
+  const dcLeadIds = rows.map(r => r.dataCallingLeadId ?? null);
 
-  const { rows: inserted } = await pool.query<{ id: string; phone: string }>(
-    `INSERT INTO leads (name, phone, email, source, sub_source, property_id, data_calling_property_id, assigned_agent_id, status_code, assigned_at, uploaded_by_user_id)
-     SELECT n, p, e, $1, $2, $3, $10, a, s, now(), $9
-     FROM unnest($4::text[], $5::text[], $6::text[], $7::uuid[], $8::text[]) AS t(n, p, e, a, s)
-     ON CONFLICT (phone) DO NOTHING
-     RETURNING id, phone`,
-    [common.source, common.subSource, common.propertyId, names, phones, emails, agentIds, statusCodes, common.uploadedByUserId, common.dataCallingPropertyId]
+  // Ordinary leads: a phone already on an ordinary lead is skipped. Data
+  // Calling copies (sub_source set) may share a phone — the caller already
+  // dropped any salesperson who has that lead.
+  const { rows: inserted } = await pool.query<{ id: string; phone: string; assigned_agent_id: string }>(
+    `INSERT INTO leads (name, phone, email, source, sub_source, property_id, data_calling_property_id, assigned_agent_id, status_code, assigned_at, uploaded_by_user_id, data_calling_lead_id)
+     SELECT n, p, e, $1, $2, $3, $10, a, s, now(), $9, d
+     FROM unnest($4::text[], $5::text[], $6::text[], $7::uuid[], $8::text[], $11::uuid[]) AS t(n, p, e, a, s, d)
+     ${common.subSource ? "" : "ON CONFLICT (phone) WHERE data_calling_lead_id IS NULL DO NOTHING"}
+     RETURNING id, phone, assigned_agent_id`,
+    [common.source, common.subSource, common.propertyId, names, phones, emails, agentIds, statusCodes, common.uploadedByUserId, common.dataCallingPropertyId, dcLeadIds]
   );
-  return new Map(inserted.map(r => [r.phone, r.id]));
+  return new Map(inserted.map(r => [bulkRowKey(r.phone, r.assigned_agent_id), r.id]));
+}
+
+/** One uploaded row = one phone for one salesperson. */
+export const bulkRowKey = (phone: string, agentId: string) => `${phone}|${agentId}`;
+
+/**
+ * Data Calling copies already holding these phones: per phone, the Data
+ * Calling lead they belong to and the salespeople who have it.
+ */
+export async function findDataCallingCopiesByPhones(phones: string[]): Promise<Map<string, { dataCallingLeadId: string; agentIds: Set<string> }>> {
+  const out = new Map<string, { dataCallingLeadId: string; agentIds: Set<string> }>();
+  if (phones.length === 0) return out;
+  const { rows } = await pool.query<{ phone: string; data_calling_lead_id: string; assigned_agent_id: string }>(
+    `SELECT phone, data_calling_lead_id, assigned_agent_id FROM leads
+     WHERE phone = ANY($1::text[]) AND data_calling_lead_id IS NOT NULL
+     ORDER BY created_at`,
+    [phones]
+  );
+  for (const r of rows) {
+    const g = out.get(r.phone) ?? { dataCallingLeadId: r.data_calling_lead_id, agentIds: new Set<string>() };
+    g.agentIds.add(r.assigned_agent_id);
+    out.set(r.phone, g);
+  }
+  return out;
 }
 
 /** How many of the given phones already belong to an active lead — informational count for bulk-import's precheck, never gates the real import. */

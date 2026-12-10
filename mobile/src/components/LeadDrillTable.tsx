@@ -44,7 +44,7 @@ export interface DrillFilters {
   sortDir?: "asc" | "desc";
 }
 
-export default function LeadDrillTable<F extends DrillFilters>({ title, desc, filters, fetchPage, fetchCampaigns, user, onOpenLead, onClose, above, onLeadsChanged }: {
+export default function LeadDrillTable<F extends DrillFilters>({ title, desc, filters, fetchPage, fetchCampaigns, user, onOpenLead, onClose, above, onLeadsChanged, showCampaign }: {
   title: string;
   /** Line under the title, e.g. "(This Week)". */
   desc?: string;
@@ -60,9 +60,12 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
   above?: React.ReactNode;
   /** A lead's status was changed here — App reloads the other lists and counts. */
   onLeadsChanged?: () => void;
+  /** Campaign column + filter. Default: admins. Reports pass the user's campaign access instead (website showCampaign). */
+  showCampaign?: boolean;
 }) {
   const { users } = useDirectory();
   const admin = isAdmin(user);
+  const campaignCol = showCampaign ?? admin;
   // Website: a Manager sees the status but can't change it from this table.
   const isManager = user.roleType === "Manager" && !admin;
   const [searchText, setSearchText] = useState("");
@@ -88,13 +91,13 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
     return () => clearTimeout(t);
   }, [message]);
 
-  // Campaign column / filter: Admin only (website); options from this box's own leads.
+  // Campaign column / filter (see showCampaign); options from this box's own leads.
   useEffect(() => {
-    if (!admin) return;
+    if (!campaignCol) return;
     let cancelled = false;
     fetchCampaigns(filters).then(r => { if (!cancelled) setCampaignOptions(r); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [admin, filters]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [campaignCol, filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const listFilters = useMemo<F>(() => {
     // Qualified / Unqualified markers stay; plain status codes are intersected with the picks.
@@ -164,7 +167,7 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
     { key: "date", width: 120, header: <SortHeader dir={sortDir} onChange={setSortDir} />, render: l => <DateTimeCell iso={l.created_at} /> },
     { key: "feedback", header: "Feedback", width: 200, render: l => <CellText lines={3}>{latestLogMessage(l)}</CellText> },
     { key: "nextCall", header: "Next Call Date", width: 130, render: l => <NextCallCell next={nextCallFor(l.task_due_at ?? undefined)} /> },
-    ...(admin ? [{
+    ...(campaignCol ? [{
       key: "campaign",
       width: 160,
       header: <SearchMultiSelect variant="header" label="Campaign" options={campaignOptions} selected={campaignPick} onChange={setCampaignPick} />,

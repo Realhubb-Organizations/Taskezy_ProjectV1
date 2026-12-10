@@ -2,6 +2,7 @@
 // Reports screen hands one of these to App, which opens ReportDetailScreen on
 // top (Back returns to the report with its filters intact).
 import type { ReportLeadFilters, TeamReportFilters, TeamSiteVisitLead } from "./apiReports";
+import type { ReportSourcePropertyFilters } from "./apiReportsAdmin";
 
 export type SiteVisitCardKey = "leads" | "scheduled" | "done" | "missedLeads" | "missedTasks" | "avg";
 
@@ -17,7 +18,7 @@ export type ReportDetail =
    *  (Marketing Reports' Site Visits Report). */
   | { view: "site-visits"; title: string; filters: TeamReportFilters; match?: "all" | "missed" | "upcoming" }
   /** Follow-ups that went missed, via GET /followups?everMissed (Manager Reports). */
-  | { view: "missed-followups"; title: string; agentIds: string[]; dateFrom?: string; dateTo?: string };
+  | ({ view: "missed-followups"; title: string; agentIds: string[]; dateFrom?: string; dateTo?: string } & ReportSourcePropertyFilters);
 
 // ---------- Site Visit cards: which leads each one lists, and its count column ----------
 

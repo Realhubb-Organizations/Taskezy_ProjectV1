@@ -12,7 +12,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { ChevronDown, ClipboardList, Trash2, X } from "lucide-react-native";
 import { apiGetDistinctCampaigns, apiGetLeadStats, apiListLeadsPage, apiSearchLeadsByPhones, ApiLeadRow, LeadListFilters, LeadSummaryStats } from "../api";
-import { CustomRange, dateRangeLabel, DateRangeKey, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, SessionUser } from "../helpers";
+import { CustomRange, dateRangeLabel, DateRangeKey, canViewCampaigns, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, SessionUser } from "../helpers";
 import { fullName, refreshDirectory, useDirectory } from "../directory";
 import { canChangeLeadStatus, LeadStatus, STATUS_OPTIONS, STATUS_TO_CODE, statusOf } from "../leadStatus";
 import { changeLeadStatus } from "../leadStatusChange";
@@ -29,6 +29,8 @@ import WebTable, {
   CellText, ColumnSettingsSheet, DateTimeCell, HeaderSearch, NextCallCell, NoteCell, SettingsButton, SortHeader, StatusPill, WebColumn
 } from "../components/WebTable";
 import RowActionsMenu from "../components/RowActionsMenu";
+import DownloadButton from "../components/DownloadButton";
+import LeadExportDialog from "../components/LeadExportDialog";
 import { UnassignedButton } from "../components/BulkActionBar";
 import { CallGlyph } from "../components/DcLeadCard";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
@@ -100,6 +102,8 @@ export default function LeadsScreen({
   const admin = isAdmin(user);
   const adminOrManager = isAdminOrManager(user);
   const isManager = user.roleType === "Manager" && !admin;
+  // Campaigns dropdown + Campaign column: only with campaign access (website canSeeCampaigns).
+  const canSeeCampaigns = canViewCampaigns(user);
   const superAdmin = user.email === SUPER_ADMIN_EMAIL;
 
   const [range, setRange] = useState<DateRangeKey>("all");
@@ -161,6 +165,8 @@ export default function LeadsScreen({
   // Super Admin's phone-number search is a real filter on this same list,
   // exclusive with the other filters while on (website adminPhoneFilter).
   const [phoneSearchOpen, setPhoneSearchOpen] = useState(false);
+  // Managers' Download (website LeadDashboard): reason popup → CSV → share sheet.
+  const [exportOpen, setExportOpen] = useState(false);
   const [phoneFilter, setPhoneFilter] = useState<string[] | null>(null);
   const [phoneNotFound, setPhoneNotFound] = useState<string[]>([]);
   const [showNotFound, setShowNotFound] = useState(false);
@@ -168,13 +174,14 @@ export default function LeadsScreen({
     ? apiSearchLeadsByPhones(phoneFilter, p, size).then(r => { setPhoneNotFound(r.notFound); return { rows: r.matched, totalCount: r.totalCount }; })
     : apiListLeadsPage(p, size, filters);
   const list = useServerPages<ApiLeadRow>(fetchPage, { filters, phoneFilter }, [refreshKey, bulk.version, rowVersion], undefined, "Could not load leads.");
+  const leadTotal = list.totalCount;
   const clearPhoneFilter = () => { setPhoneFilter(null); setPhoneNotFound([]); setShowNotFound(false); };
   const { rows, loading, refreshing, error } = list;
 
   useEffect(() => {
-    if (!admin) return;
+    if (!canSeeCampaigns) return;
     apiGetDistinctCampaigns().then(setCampaignOptions).catch(() => {});
-  }, [admin]);
+  }, [canSeeCampaigns]);
 
   // ---- row actions: Call / WhatsApp (+ after-call form), status, note, property ----
   const [message, setMessage] = useState("");
@@ -201,8 +208,8 @@ export default function LeadsScreen({
   const canSeeSource = adminOrManager;
   const [visible, setVisible] = useState<Record<ColKey, boolean>>(PHONE_DEFAULT_COLUMNS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Campaign / Ad Set Name: Admin only. Source: Admin and Manager.
-  const allowed = (k: ColKey) => (admin || (k !== "campaign" && k !== "adSetName")) && (k !== "source" || canSeeSource);
+  // Ad Set Name: Admin only. Campaign: campaign access only. Source: Admin and Manager.
+  const allowed = (k: ColKey) => (admin || k !== "adSetName") && (canSeeCampaigns || k !== "campaign") && (k !== "source" || canSeeSource);
   const pickable = COLUMNS.filter(c => allowed(c.key));
   const allOn = COLUMNS.every(c => visible[c.key]);
   const toggleAll = () => setVisible(Object.fromEntries(COLUMNS.map(c => [c.key, !allOn])) as Record<ColKey, boolean>);
@@ -390,8 +397,8 @@ export default function LeadsScreen({
           <Pressable onPress={onAddLead} style={styles.addBtn}><Text style={styles.addText}>+ Add Lead</Text></Pressable>
         </View>
       )}
-      {/* Website: the Admin's Campaigns quick filter next to Upload Leads. */}
-      {admin && (
+      {/* Website: the Campaigns quick filter next to Upload Leads — campaign access only. */}
+      {canSeeCampaigns && (
         <View style={styles.rightRow}>
           <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="Campaigns" options={campaignOptions} selected={campaigns} onChange={setCampaigns} logos />
         </View>
@@ -438,6 +445,9 @@ export default function LeadsScreen({
         {bulk.selectButton}
         {/* Admin quick filter — same as picking "Unassigned" under Assigned To. */}
         {admin && <UnassignedButton on={agents.includes(UNASSIGNED)} onPress={() => setAgents(a => (a.includes(UNASSIGNED) ? [] : [UNASSIGNED]))} />}
+        {isManager && !phoneFilter && (
+          <DownloadButton onDownload={async () => setExportOpen(true)} disabled={leadTotal === 0} />
+        )}
         <DateRangeBar
           variant="button"
           range={range}
@@ -502,6 +512,9 @@ export default function LeadsScreen({
           onClose={() => setPhoneSearchOpen(false)}
           onSearch={tokens => { setShowNotFound(false); setPhoneFilter(tokens); setPhoneSearchOpen(false); }}
         />
+      )}
+      {isManager && (
+        <LeadExportDialog open={exportOpen} count={leadTotal} filters={filters} onClose={() => setExportOpen(false)} />
       )}
       <ColumnSettingsSheet
         open={settingsOpen}

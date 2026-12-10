@@ -90,6 +90,10 @@ export async function findLeadForRevival(phone: string, email?: string | null): 
      JOIN users u ON u.id = l.assigned_agent_id
      LEFT JOIN properties p ON p.id = l.property_id
      WHERE ${conditions.join(" OR ")}
+     -- Several Data Calling copies can share a phone (one per salesperson,
+     -- migration 074): an ordinary lead first, then a copy already on the
+     -- Leads page, then the most recently assigned.
+     ORDER BY (l.data_calling_lead_id IS NULL) DESC, (l.source = 'Data') DESC, l.assigned_at DESC NULLS LAST
      LIMIT 1`,
     params
   );

@@ -441,7 +441,7 @@ function FeedbackForm({ attempt, user }: { attempt: ApiCallAttemptRow; user: Ses
   // Regular leads: the current status, then what the transition rules allow.
   const statusOptions = lead && !isDataCallingLead && leadStatus
     ? [{ status: leadStatus, disabled: false, hint: undefined as string | undefined },
-      ...statusChoices(lead, admin).filter(c => !(lead.reached_followup_or_site_visit && NO_GOING_BACK.includes(c.status)))]
+      ...statusChoices(lead, admin).filter(c => admin || !(lead.reached_followup_or_site_visit && NO_GOING_BACK.includes(c.status)))]
     : [];
 
   const [hadSiteVisit, setHadSiteVisit] = useState(false);

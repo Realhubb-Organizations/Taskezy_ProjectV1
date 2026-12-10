@@ -146,7 +146,7 @@ export default function CallFeedbackGate() {
     if (!lead || isDataCallingLead) return [];
     const choices = nextStatusOptions(lead.status, isAdmin).map(c => c.status)
       // Reached Followup / Site Visit: never back to RNR, Dead Lead or Call Back.
-      .filter(st => !(lead.reachedFollowupOrSiteVisit && NO_GOING_BACK_STATUSES.includes(st)));
+      .filter(st => isAdmin || !(lead.reachedFollowupOrSiteVisit && NO_GOING_BACK_STATUSES.includes(st)));
     return [lead.status, ...choices];
   }, [lead, isDataCallingLead, isAdmin]);
 

@@ -9,6 +9,7 @@ export default function ComingSoonScreen({ name }: { name: NavName }) {
     <View style={styles.wrap}>
       {name === "Organization" || name === "Team Activity"
         ? React.createElement(STATIC_NAV_ICONS[name], { size: 32, color: colors.textFaint, style: styles.lucide })
+        : name === "Sales PNL" ? null
         : <Image source={NAV_ICONS[name]} style={styles.icon} />}
       <Text style={styles.title}>{name} is coming to the app soon</Text>
       <Text style={styles.text}>For now, please open {name} on the website.</Text>

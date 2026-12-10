@@ -61,7 +61,9 @@ export default function AddLeadScreen({ user, onDone, onBulkClose }: {
         name: name.trim(),
         phone: normalizeLeadPhone(phone)!,
         email: email.trim() || undefined,
-        campaign: source,
+        // The chosen Source is the lead's source (it used to be saved as its campaign,
+        // leaving source empty: "—" in Reports). Same fix as the website.
+        source,
         propertyId: propertyId === NO_PROPERTY ? undefined : propertyId,
         assignedAgentId: agentId,
         statusCode: status && status !== "New Lead" ? STATUS_TO_CODE[status as keyof typeof STATUS_TO_CODE] : undefined

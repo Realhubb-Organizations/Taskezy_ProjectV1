@@ -732,8 +732,14 @@ export async function bulkImportLeads(input: BulkImportLeadsInput): Promise<Bulk
     email: string | null;
     assignedAgentId: string;
     statusCode: string;
+    dataCallingLeadId?: string | null;
   }
   const candidates: Candidate[] = [];
+  // Data Calling: every picked salesperson gets every lead (their own copy,
+  // own history). Someone who already has a lead isn't given it again.
+  const dcCopies = isDataCallingUpload
+    ? await repo.findDataCallingCopiesByPhones(Array.from(new Set(input.leads.map(l => normalizeTypedLeadPhone(l.phone ?? "")).filter((p): p is string => !!p))))
+    : new Map<string, { dataCallingLeadId: string; agentIds: Set<string> }>();
   let agentCursor = 0; // only advances on rows that reach assignment, so earlier skips don't skew the round-robin
 
   for (let i = 0; i < input.leads.length; i++) {
@@ -758,6 +764,23 @@ export async function bulkImportLeads(input: BulkImportLeadsInput): Promise<Bulk
     }
     if (seenPhones.has(phone)) {
       duplicates++;
+      continue;
+    }
+
+    if (isDataCallingUpload) {
+      if (agentIds.length === 0) {
+        skipped.push({ row, reason: "No agent selected to assign this row to" });
+        continue;
+      }
+      seenPhones.add(phone);
+      const existing = dcCopies.get(phone);
+      for (const agentId of agentIds) {
+        if (existing?.agentIds.has(agentId)) {
+          duplicates++;
+          continue;
+        }
+        candidates.push({ row, name, phone, email, assignedAgentId: agentId, statusCode: "NEW_LEAD", dataCallingLeadId: existing?.dataCallingLeadId ?? null });
+      }
       continue;
     }
 
@@ -810,14 +833,31 @@ export async function bulkImportLeads(input: BulkImportLeadsInput): Promise<Bulk
     ? await repo.findArchivedMatchesByPhones(candidates.map(c => c.phone))
     : new Map<string, repo.ArchivedLeadMatch>();
 
+  // A new Data Calling lead's first copy starts its group; the other
+  // salespeople's copies of it join that group (set after each insert).
+  const newDcGroupByPhone = new Map<string, string>();
+  const restoredPhones = new Set<string>();
+
   for (let i = 0; i < candidates.length; i += BULK_IMPORT_CHUNK_SIZE) {
     const chunk = candidates.slice(i, i + BULK_IMPORT_CHUNK_SIZE);
     let insertedLeadIds: Map<string, string>;
     try {
-      insertedLeadIds = await repo.createBulkLeadsChunk(
-        chunk.map(c => ({ name: c.name, phone: c.phone, email: c.email, assignedAgentId: c.assignedAgentId, statusCode: c.statusCode })),
-        common
-      );
+      const firsts = isDataCallingUpload ? chunk.filter(c => !c.dataCallingLeadId && !newDcGroupByPhone.has(c.phone)) : [];
+      const firstKeys = new Set<string>();
+      const firstOfPhone = firsts.filter(c => (firstKeys.has(c.phone) ? false : (firstKeys.add(c.phone), true)));
+      const toRow = (c: Candidate) => ({
+        name: c.name, phone: c.phone, email: c.email, assignedAgentId: c.assignedAgentId, statusCode: c.statusCode,
+        dataCallingLeadId: c.dataCallingLeadId ?? newDcGroupByPhone.get(c.phone) ?? null
+      });
+      insertedLeadIds = await repo.createBulkLeadsChunk(firstOfPhone.map(toRow), common);
+      for (const c of firstOfPhone) {
+        const id = insertedLeadIds.get(repo.bulkRowKey(c.phone, c.assignedAgentId));
+        if (id) newDcGroupByPhone.set(c.phone, id);
+      }
+      const firstSet = new Set(firstOfPhone);
+      const rest = chunk.filter(c => !firstSet.has(c));
+      const more = await repo.createBulkLeadsChunk(rest.map(toRow), common);
+      more.forEach((v, k) => insertedLeadIds.set(k, v));
     } catch (err) {
       if (isForeignKeyViolation(err)) {
         throw ApiError.badRequest("Selected property or agent not found.");
@@ -831,12 +871,14 @@ export async function bulkImportLeads(input: BulkImportLeadsInput): Promise<Bulk
     const restoreTargets: { newLeadId: string; logs: unknown[] }[] = [];
 
     for (const c of chunk) {
-      const newLeadId = insertedLeadIds.get(c.phone);
+      const newLeadId = insertedLeadIds.get(repo.bulkRowKey(c.phone, c.assignedAgentId));
       if (newLeadId) {
         created++;
         notifyCounts.set(c.assignedAgentId, (notifyCounts.get(c.assignedAgentId) ?? 0) + 1);
-        const archived = archiveMatches.get(c.phone);
+        // Old history goes back onto one copy only.
+        const archived = restoredPhones.has(c.phone) ? undefined : archiveMatches.get(c.phone);
         if (archived) {
+          restoredPhones.add(c.phone);
           restored++;
           restoreTargets.push({
             newLeadId,

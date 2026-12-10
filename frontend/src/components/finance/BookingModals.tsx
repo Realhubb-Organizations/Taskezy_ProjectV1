@@ -386,7 +386,7 @@ export function BookingModal({
                     />
                   </Field>
                 </div>
-                {b && b.paymentCount > 0 && (
+                {b && b.allocated > 0 && (
                   <p className="text-[11px] text-slate-500">
                     {pctText(b.allocatedPercentage)} ({inr(b.allocated)}) is already split into {b.paymentCount} payment
                     {b.paymentCount === 1 ? "" : "s"}, so the brokerage can&apos;t go below that.

@@ -3,12 +3,12 @@
 import React from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LogOut, X } from "lucide-react-native";
+import { IndianRupee, LogOut, X } from "lucide-react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import AnimatedLogo from "./AnimatedLogo";
 import { useNetworkState } from "expo-network";
 import { SessionUser } from "../helpers";
-import { crmMenuItems, NAV_ICONS, NavName, STATIC_NAV_ICONS, staticMenuItems } from "../nav";
+import { crmMenuItems, financeMenuItems, NAV_ICONS, NavName, STATIC_NAV_ICONS, staticMenuItems } from "../nav";
 import { colors } from "../theme";
 
 export default function SideMenu({
@@ -69,6 +69,17 @@ export default function SideMenu({
                 </Pressable>
               );
             })}
+            {/* Website's FINANCE group: Sales PNL for the Sales Tracker accounts. */}
+            {financeMenuItems(user).length > 0 && <Text style={[styles.groupLabel, styles.groupGap]}>FINANCE</Text>}
+            {financeMenuItems(user).map(name => {
+              const isActive = name === active;
+              return (
+                <Pressable key={name} onPress={() => onSelect(name)} style={[styles.item, isActive && styles.itemActive]}>
+                  <IndianRupee size={17} color={isActive ? colors.white : colors.navIcon} />
+                  <Text style={[styles.itemText, isActive && styles.itemTextActive]}>{name}</Text>
+                </Pressable>
+              );
+            })}
             {/* Website's static links below the groups (Organization, Team Activity). */}
             {staticMenuItems(user).length > 0 && (
               <View style={styles.staticLinks}>
@@ -115,6 +126,7 @@ const styles = StyleSheet.create({
   userEmail: { fontSize: 10, color: colors.textSoft },
   nav: { flex: 1 },
   groupLabel: { fontSize: 13, fontWeight: "800", color: "#1E293B", paddingHorizontal: 16, paddingVertical: 10 },
+  groupGap: { marginTop: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 12, marginLeft: 16, borderRadius: 8 },
   itemActive: { backgroundColor: colors.navy },
   itemIcon: { width: 17, height: 17 },

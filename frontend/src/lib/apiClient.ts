@@ -298,6 +298,8 @@ export interface ApiLeadRow {
   // Free-text batch label set at bulk-upload time (e.g. "Kashmiri Data") —
   // null for every other ingestion path. See ApiBulkImportLeadsInput.
   sub_source: string | null;
+  /** Groups one Data Calling upload row's per-salesperson copies (migration 074). */
+  data_calling_lead_id?: string | null;
   /** Removed from the Data Calling list but kept in Leads (migration 065). */
   removed_from_data_calling_at?: string | null;
   /** When a fresh Meta/Google enquiry last revived this lead (migration 054_lead_status_revived). */

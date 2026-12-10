@@ -20,8 +20,9 @@ import {
   apiUpdateTenantEodTime, EMPTY_REPORT, MarketingSource, QUALIFIED_STATUS_FILTER, ReportLeadFilters, TeamDataCallingLeadRow,
   TeamReport, TeamReportFilters, TeamReportMode, TeamReportSalespersonRow, TeamSiteVisitLead
 } from "../apiReports";
-import { displayPhone, isAdmin, isAdminOrManager, SessionUser, toYMD } from "../helpers";
+import { canViewCampaigns, displayPhone, isAdmin, isAdminOrManager, SessionUser, toYMD } from "../helpers";
 import { fullName, useDirectory } from "../directory";
+import { reportTeamOptions } from "../reportTeam";
 import { formatDate, formatDateTime, formatPercent, normalizeCallResult, ReportDetail, SiteVisitCardKey } from "../reportDetail";
 import RangePicker, { YmdRange } from "../components/RangePicker";
 import { TimePickerDialog } from "../components/AppDateTimePickers";
@@ -32,6 +33,7 @@ import LoadError from "../components/LoadError";
 import MissedTaskReport from "../components/MissedTaskReport";
 import { rowStyles, SvColumnKey } from "../components/ReportRows";
 import WebTable, { CellText, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
+import { StickyCard, StickyScrollView } from "../components/StickyCards";
 import { LeadNameCell } from "../components/TableCard";
 import { ColumnsSheet } from "./campaignsUi";
 import DownloadButton from "../components/DownloadButton";
@@ -125,6 +127,8 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   onLeadsChanged?: () => void;
 }) {
   const admin = isAdmin(user);
+  // Campaigns filter: only with campaign access — the server refuses a campaign filter from anyone else (website canSeeCampaigns).
+  const canSeeCampaigns = canViewCampaigns(user);
   const manager = !admin && user.roleType === "Manager";
   const { users, properties } = useDirectory();
 
@@ -142,7 +146,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   }
   const [campaignFilter, setCampaignFilter] = useState<string[]>([]);
   const [propertyFilter, setPropertyFilter] = useState<string[]>([]);
-  const [teamFilter, setTeamFilter] = useState<string[]>([]); // manager ids
+  const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (whole teams or individual people)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]); // labels Meta/Google/Data
   const [subSourceFilter, setSubSourceFilter] = useState<string[]>([]);
   // User ids (so two people with the same name stay apart); a notification link can pre-pick one.
@@ -155,12 +159,13 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   // Campaigns that have leads in the picked date range.
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
+    if (!canSeeCampaigns) return;
     let cancelled = false;
     apiGetReportCampaigns({ dateFrom: range.start, dateTo: range.end, excludeBulkUpload: true })
       .then(r => { if (!cancelled) setLeadCampaigns(r); })
       .catch(() => { /* keep the last list */ });
     return () => { cancelled = true; };
-  }, [range.start, range.end]);
+  }, [range.start, range.end, canSeeCampaigns]);
   const campaignOptions = useMemo(() => {
     const byKey = new Map<string, string>();
     [...leadCampaigns, ...campaignFilter].forEach(name => {
@@ -171,18 +176,9 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   }, [leadCampaigns, campaignFilter]);
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
 
-  // A team = a Manager plus everyone reporting to them (Admin only).
-  const teamOptions = useMemo(
-    () => users.filter(u => u.role_type === "MANAGER").map(u => ({ id: u.id, label: `${fullName(u)}'s team` })).sort((a, b) => a.label.localeCompare(b.label)),
-    [users]
-  );
-  const teamAgentIds = useMemo(() => {
-    const managerIds = teamFilter;
-    if (managerIds.length === 0) return undefined;
-    const ids = new Set<string>();
-    managerIds.forEach(mid => { ids.add(mid); users.filter(u => u.manager_id === mid).forEach(u => ids.add(u.id)); });
-    return Array.from(ids);
-  }, [teamFilter, users]);
+  // Team filter: people grouped under "X's team" / "No team" (website reportTeamOptions); values are user ids.
+  const teamOptions = useMemo(() => reportTeamOptions(users, { isAdmin: admin, userId: user.id }), [users, admin, user.id]);
+  const teamAgentIds = useMemo(() => (teamFilter.length > 0 ? Array.from(new Set(teamFilter)) : undefined), [teamFilter]);
 
   const salespersonPool = useMemo(() => {
     const pool = admin ? users.filter(isLeadAssignable) : manager ? users.filter(u => u.id === user.id || u.manager_id === user.id) : [];
@@ -203,7 +199,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
     mode,
     dateFrom: range.start,
     dateTo: range.end,
-    campaign: !dataCalling && campaignFilter.length > 0 ? campaignFilter : undefined,
+    campaign: !dataCalling && canSeeCampaigns && campaignFilter.length > 0 ? campaignFilter : undefined,
     propertyId: properties.filter(p => propertyFilter.includes(p.name)).map(p => p.id),
     noProperty: propertyFilter.includes(NOT_SET) || undefined,
     assignedAgentId: agentIds,
@@ -418,7 +414,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   // ---- Downloads (recorded first, for Download History) ----
   const exportFilters = teamExportFilters({
     dataCalling, range, campaigns: campaignFilter, properties: propertyFilter,
-    teams: teamFilter.map(id => teamOptions.find(t => t.id === id)?.label ?? id),
+    teams: teamFilter.map(id => teamOptions.find(t => t.value === id)?.label ?? id),
     sources: sourceFilter, subSources: subSourceFilter,
     salespeople: salespersonFilter.map(id => { const u = users.find(x => x.id === id); return u ? fullName(u) : id; })
   });
@@ -426,7 +422,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   const downloadSiteVisitsCsv = () => downloadSiteVisits({ range, exportFilters, report, q2svOf, user });
 
   return (
-    <ScrollView
+    <StickyScrollView
       ref={scrollRef}
       style={styles.page}
       contentContainerStyle={styles.content}
@@ -472,7 +468,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
         <ManagerReportsTab user={user} range={range} onRangeChange={setRange} allTimeRange={allTimeRange} refreshKey={reloadKey} liveKey={liveKey} onOpenDetail={onOpenDetail} />
       )}
       {tab === "marketing" && (
-        <MarketingReportsTab range={range} onRangeChange={setRange} allTimeRange={allTimeRange} refreshKey={reloadKey} liveKey={liveKey} onOpenDetail={onOpenDetail} />
+        <MarketingReportsTab user={user} range={range} onRangeChange={setRange} allTimeRange={allTimeRange} refreshKey={reloadKey} liveKey={liveKey} onOpenDetail={onOpenDetail} />
       )}
 
       {tab === "agent" && (<>
@@ -487,10 +483,10 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
 
       {/* Website toolbar: right-aligned outlined filter buttons, blue icons. */}
       <View style={styles.filters}>
-        {!dataCalling && <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
+        {!dataCalling && canSeeCampaigns && <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
         <RangePicker variant="toolbar" value={range} onChange={v => { if (v) setRange(v); }} allTimeRange={allTimeRange} />
         <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
-        {admin && <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions.map(t => ({ value: t.id, label: t.label }))} selected={teamFilter} onChange={setTeamFilter} />}
+        {(admin || manager) && <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions} selected={teamFilter} onChange={setTeamFilter} />}
         {dataCalling
           ? <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={subSourceOptions} selected={subSourceFilter} onChange={setSubSourceFilter} />
           : <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />}
@@ -501,11 +497,13 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
       <KpiStrip tiles={kpiCards} loading={loading} />
 
       {/* Salesperson Leads Report */}
-      <View style={styles.card} onLayout={onCardLayout("sales")}>
+      <View onLayout={onCardLayout("sales")}>
+      <StickyCard style={styles.card} head={
         <View style={styles.titleRow}>
           <Text style={[styles.cardTitle, styles.titleFlex]}>Salesperson Leads Report</Text>
           <DownloadButton onDownload={downloadSalespeopleCsv} />
         </View>
+      }>
         {salespersonPool.length > 0 && (
           <View style={styles.row}>
             <MultiSelect label="Salesperson Name" options={salespersonPool.map(s => ({ value: s.id, label: s.name }))} selected={salespersonFilter} onChange={setSalespersonFilter} />
@@ -540,6 +538,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
           </View>
         </ScrollView>
         <Pager {...salesPg.pagerProps} onPage={p => { toCard("sales"); salesPg.setPage(p); }} rowLabel="Row" />
+      </StickyCard>
       </View>
 
       {dataCalling && (
@@ -598,7 +597,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
         </View>
       )}
       </>)}
-    </ScrollView>
+    </StickyScrollView>
   );
 }
 

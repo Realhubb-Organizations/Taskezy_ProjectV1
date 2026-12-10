@@ -29,7 +29,7 @@ export default function SelectField({ label, required, placeholder, options, val
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.label}>{label}{required && <Text style={styles.star}> *</Text>}</Text>
+      {!!label && <Text style={styles.label}>{label}{required && <Text style={styles.star}> *</Text>}</Text>}
       <Pressable onPress={() => { setQuery(""); setOpen(true); }} style={[styles.box, !!error && styles.boxError]}>
         {logos && current
           ? <View style={styles.logoValue}><PlatformLabel text={current.label} size={16} fontSize={14} color={colors.text} /></View>
@@ -43,7 +43,7 @@ export default function SelectField({ label, required, placeholder, options, val
       {/* Centred pop-up so the last options stay clear of the phone's nav bar. */}
       <CenterDialog
         open={open}
-        title={label}
+        title={label || placeholder}
         onClose={() => setOpen(false)}
         header={options.length > 5 ? (
           <View style={styles.search}>

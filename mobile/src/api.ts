@@ -171,7 +171,7 @@ export function onApiMutation(listener: () => void): () => void {
   return () => { mutationListeners.delete(listener); };
 }
 // Writes that change no lead data (heartbeats, live-stream ticket, read-only searches, download log).
-const NON_DATA_WRITES = ["/api/v1/presence/", "/api/v1/notifications/stream-ticket", "/api/v1/leads/search-by-phones", "/api/v1/reports/exports", "/client-error", "/api/v1/auth/refresh"];
+const NON_DATA_WRITES = ["/api/v1/leads/export", "/api/v1/presence/", "/api/v1/notifications/stream-ticket", "/api/v1/leads/search-by-phones", "/api/v1/reports/exports", "/client-error", "/api/v1/auth/refresh"];
 
 async function sendRaw(path: string, options: RequestOptions, token: string | null): Promise<RawResponse> {
   const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
@@ -277,6 +277,8 @@ export interface ApiUser {
   designation: string | null;
   status: string;
   must_reset_password: boolean;
+  /** May see campaign information (server config/campaignAccess.ts). */
+  can_view_campaigns?: boolean;
 }
 
 export type ApiLoginResult =
@@ -443,6 +445,27 @@ export interface LeadsPageResult {
   rows: ApiLeadRow[];
   totalCount: number;
   totalPages: number;
+}
+
+/**
+ * Leads → Download (Managers only, same as the website): every lead matching
+ * `filters` as CSV text. `reason` is required; the server logs the export and
+ * emails Tech and Sanjeev before it sends the file (Taskezy-Server leadExport.ts).
+ */
+export async function apiExportLeads(filters: LeadListFilters, reason: string, allowRefreshRetry = true): Promise<string> {
+  const token = await loadAccessToken();
+  const res = await send(
+    `/api/v1/leads/export?${buildLeadFilterParams(filters).join("&")}`,
+    { method: "POST", body: JSON.stringify({ reason }), timeoutMs: 120_000 },
+    token
+  );
+  if (res.status === 401 && allowRefreshRetry && (await refreshAccessToken())) return apiExportLeads(filters, reason, false);
+  if (!res.ok) {
+    let json: Envelope<unknown> | null = null;
+    try { json = res.text ? (JSON.parse(res.text) as Envelope<unknown>) : null; } catch { json = null; }
+    throw new ApiRequestError(res.status, errorMessageOf(json?.error), json?.error?.code);
+  }
+  return res.text;
 }
 
 export async function apiListLeadsPage(page: number, pageSize: number, filters: LeadListFilters = {}): Promise<LeadsPageResult> {

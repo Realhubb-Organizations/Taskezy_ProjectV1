@@ -76,6 +76,16 @@ export function apiGetDataCallingCallDays(): Promise<[string, string, string][]>
   return request<[string, string, string][]>("/api/v1/reports/data-calling/call-days");
 }
 
+/** Each salesperson's own history (server migration 070): [leadId, agentId, assignedAt] and
+ *  [leadId, agentId, call_status, call_sub_status, call_status_at, status_code]. */
+export interface DataCallingAgentHistory {
+  assignments: [string, string, string][];
+  results: [string, string, string, string | null, string | null, string | null][];
+}
+export function apiGetDataCallingAgentHistory(): Promise<DataCallingAgentHistory> {
+  return request<DataCallingAgentHistory>("/api/v1/reports/data-calling/agent-history");
+}
+
 /** A deleted Data Calling lead as it was when deleted — the analytics keep counting it. */
 export interface ApiDeletedDataCallingLead {
   id: string;

@@ -55,6 +55,15 @@ export default function CenterDialog({ open, title, onClose, children, footer, h
   );
 }
 
+/**
+ * Runs `open` once a closing dialog's fade-out has finished. Opening a second
+ * pop-up (Modal) while the first is still closing makes Android stutter and
+ * sometimes not show the second one at all — e.g. Date Range → Custom.
+ */
+export function afterDialogCloses(open: () => void): void {
+  setTimeout(open, 320);
+}
+
 /** A plain 48px option row for a CenterDialog list. */
 export function DialogOption({ label, selected, onPress, right }: {
   label: string;

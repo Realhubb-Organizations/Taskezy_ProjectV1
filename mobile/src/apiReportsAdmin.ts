@@ -23,10 +23,24 @@ export interface ManagerReportAgentStats {
   missedFollowups: number;
 }
 
-export function apiGetManagerReportStats(dateFrom?: string, dateTo?: string): Promise<ManagerReportAgentStats[]> {
+/** The Source / Property filters every report has (website reportFilters.tsx). */
+export interface ReportSourcePropertyFilters {
+  sourceBucket?: MarketingSource[];
+  propertyId?: string[];
+  noProperty?: boolean;
+}
+
+function addSourceProperty(p: Parts, f: ReportSourcePropertyFilters = {}): void {
+  f.sourceBucket?.forEach(s => add(p, "sourceBucket", s));
+  f.propertyId?.forEach(id => add(p, "propertyId", id));
+  if (f.noProperty) add(p, "noProperty", "true");
+}
+
+export function apiGetManagerReportStats(dateFrom?: string, dateTo?: string, f?: ReportSourcePropertyFilters): Promise<ManagerReportAgentStats[]> {
   const p: Parts = [];
   if (dateFrom) add(p, "dateFrom", dateFrom);
   if (dateTo) add(p, "dateTo", dateTo);
+  addSourceProperty(p, f);
   return request<ManagerReportAgentStats[]>(withQs("/api/v1/leads/manager-report-stats", p));
 }
 
@@ -46,13 +60,14 @@ export interface ApiFollowupRow {
 export async function apiListMissedFollowupsPage(
   page: number,
   pageSize: number,
-  f: { assignedToId?: string[]; dateFrom?: string; dateTo?: string }
+  f: { assignedToId?: string[]; dateFrom?: string; dateTo?: string } & ReportSourcePropertyFilters
 ): Promise<{ rows: ApiFollowupRow[]; totalCount: number }> {
   const p: Parts = [];
   add(p, "everMissed", "true");
   f.assignedToId?.forEach(id => add(p, "assignedToId", id));
   if (f.dateFrom) add(p, "dateFrom", f.dateFrom);
   if (f.dateTo) add(p, "dateTo", f.dateTo);
+  addSourceProperty(p, f);
   p.push(`page=${page}`, `pageSize=${pageSize}`);
   const { data, meta } = await requestEnvelope<ApiFollowupRow[]>(`/api/v1/followups?${p.join("&")}`);
   return { rows: data, totalCount: meta?.totalCount ?? data.length };

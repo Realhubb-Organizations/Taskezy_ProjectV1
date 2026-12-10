@@ -1,7 +1,8 @@
 // Data Calling "Upload Leads" — phone version of the website's
 // components/crm/UploadLeadsModal.tsx ("Upload Bulk Leads"):
 //   - Admins and Managers only (website canUploadLeads)
-//   - Select Agent(s) (required; rows are shared out evenly between them),
+//   - Select Agent(s) (required; EACH gets every row as their own copy —
+//     migration 074; someone who already has a lead isn't given it again),
 //     Sub-source (required; free text with recent ones to pick), Property
 //     (optional Data Calling property tag)
 //   - an Excel file following the template (Name, Mobile Number)
@@ -108,7 +109,7 @@ export default function BulkUploadSheet({ open, user, onClose, onUploaded }: {
     setErrorMsg(null);
     if (!file) { setErrorMsg("Please upload a lead spreadsheet file first."); return; }
     if (!subSource.trim()) {
-      setErrorMsg("Please enter a sub-source for this batch — it's how these leads can be filtered, reassigned, and reshuffled together later.");
+      setErrorMsg("Please enter a sub-source for this batch — every Data Calling lead needs one.");
       return;
     }
     if (agentIds.length === 0) { setErrorMsg("Please select at least one agent to assign these leads to."); return; }
@@ -188,6 +189,7 @@ export default function BulkUploadSheet({ open, user, onClose, onUploaded }: {
             selected={agentIds}
             onChange={setAgentIds}
           />
+          {agentIds.length > 1 && <Text style={styles.hint}>Each selected salesperson gets every lead in the file.</Text>}
           <SubSourceField userId={user.id} value={subSource} onChange={setSubSource} />
           <SearchSelect
             label="Property (optional)"
@@ -281,5 +283,6 @@ const styles = StyleSheet.create({
   addText: { fontSize: 13.5, fontWeight: "700", color: colors.navy },
   suggestText: { flex: 1, fontSize: 13.5, color: colors.textMid },
   suggestOn: { color: colors.navy, fontWeight: "700" },
-  none: { padding: 12, fontSize: 13, fontStyle: "italic", color: colors.textFaint }
+  none: { padding: 12, fontSize: 13, fontStyle: "italic", color: colors.textFaint },
+  hint: { marginTop: -6, fontSize: 12, color: colors.textSoft }
 });
