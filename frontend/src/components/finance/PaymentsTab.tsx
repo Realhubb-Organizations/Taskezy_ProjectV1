@@ -2,16 +2,16 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ChevronRight, Search } from "lucide-react";
+import { AlertTriangle, ChevronRight, Search, Trash2 } from "lucide-react";
 import TablePagination from "@/components/ui/TablePagination";
 import { TableRowsSkeleton } from "@/components/ui/Skeletons";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { useCloseOnScroll } from "@/lib/useCloseOnScroll";
-import { apiStListPayments, StPaymentRow, StPaymentStatus } from "@/lib/apiClient";
+import { apiStDeletePayments, apiStListPayments, StPaymentRow, StPaymentStatus } from "@/lib/apiClient";
 import { AdvancePaymentModal, PaymentForModal } from "./PaymentModals";
 import {
-  EmptyRow, FilterState, HeaderFilters, Lookups, PAYMENT_STATUS_LABEL, PageCard, PaymentStatusBadge, StatusHeaderFilter,
-  TD, TH, typeLabel, inr, pctText, toApiFilters, useDebounced
+  CHECKBOX, EmptyRow, FilterState, HeaderFilters, Lookups, PAYMENT_STATUS_LABEL, PageCard, PaymentStatusBadge, SelectAllCheckbox,
+  StatusHeaderFilter, TD, TH, typeLabel, inr, pctText, toApiFilters, useDebounced, useRowSelection
 } from "./stShared";
 
 // Filter order as in the design, plus Rejected (Bhavuk).
@@ -29,7 +29,7 @@ export function nextStatuses(status: StPaymentStatus): StPaymentStatus[] {
   }
 }
 
-const COLS = 8;
+const COLS = 9;
 
 /** 2026-11-17 / 15:51:07, in the viewer's own time. */
 function dateTime(iso: string) {
@@ -154,7 +154,7 @@ export default function PaymentsTab({
   /** Opens the payment's own details page. */
   onOpenPayment: (p: StPaymentRow) => void;
 }) {
-  const { toast } = useDialog();
+  const { toast, confirm } = useDialog();
   const [rows, setRows] = useState<StPaymentRow[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -163,6 +163,32 @@ export default function PaymentsTab({
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [advancing, setAdvancing] = useState<{ payment: StPaymentRow; target: StPaymentStatus } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const selection = useRowSelection(rows.map(r => r.payment_id));
+
+  const deleteSelected = async () => {
+    const ids = Array.from(selection.selected);
+    const n = ids.length;
+    const ok = await confirm({
+      title: n === 1 ? "Delete payment?" : `Delete ${n} payments?`,
+      message: `${n === 1 ? "This payment" : `These ${n} payments`} will be permanently deleted, and the brokerage and booking statuses will be updated. This cannot be undone.`,
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+      danger: true
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      const { deleted } = await apiStDeletePayments(ids);
+      toast(`${deleted} payment${deleted === 1 ? "" : "s"} deleted.`, "success");
+      selection.clear();
+      onDataChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't delete the payments.", "error");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const search = useDebounced(filters.search);
   const apiFilters = toApiFilters({ ...filters, search });
@@ -192,15 +218,28 @@ export default function PaymentsTab({
 
   return (
     <PageCard title="Payments & Invoices" right={<HeaderFilters value={filters} onChange={onFiltersChange} lookups={lookups} />}>
-      <div className="flex items-center gap-2 max-w-xs">
-        <Search className="h-4 w-4 text-slate-400 shrink-0" />
-        <input
-          type="text"
-          value={filters.search}
-          onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-          placeholder="Search invoice, lead, property..."
-          className="w-full border-0 border-b border-slate-300 bg-transparent px-1 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B1E6E]"
-        />
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 max-w-xs flex-1">
+          <Search className="h-4 w-4 text-slate-400 shrink-0" />
+          <input
+            type="text"
+            value={filters.search}
+            onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+            placeholder="Search invoice, lead, property..."
+            className="w-full border-0 border-b border-slate-300 bg-transparent px-1 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0B1E6E]"
+          />
+        </div>
+        {selection.count > 0 && (
+          <button
+            type="button"
+            onClick={deleteSelected}
+            disabled={deleting}
+            className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4 text-red-600" />
+            {deleting ? "Deleting..." : `Delete (${selection.count})`}
+          </button>
+        )}
       </div>
 
       <div>
@@ -208,6 +247,14 @@ export default function PaymentsTab({
           <table className="w-full">
             <thead>
               <tr className="border-b border-slate-200">
+                <th className={`${TH} w-10`}>
+                  <SelectAllCheckbox
+                    checked={selection.allOnPage}
+                    indeterminate={selection.someOnPage}
+                    onChange={selection.toggleAll}
+                    disabled={loading || rows.length === 0}
+                  />
+                </th>
                 <th className={TH}>Invoice Number</th>
                 <th className={TH}>Property</th>
                 <th className={TH}>Invoice Amount</th>
@@ -251,6 +298,15 @@ export default function PaymentsTab({
                       className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50 cursor-pointer"
                       title={`${p.lead_name} · ${PAYMENT_STATUS_LABEL[p.payment_status]}`}
                     >
+                      <td className={`${TD} w-10`} onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.invoice_number || "payment"}`}
+                          className={CHECKBOX}
+                          checked={selection.isSelected(p.payment_id)}
+                          onChange={() => selection.toggle(p.payment_id)}
+                        />
+                      </td>
                       <td className={TD}><span className="font-medium text-slate-900">{p.invoice_number || "-"}</span></td>
                       <td className={TD}>{p.property_name}</td>
                       <td className={TD}>{inr(p.brokerage_value).replace("₹", "₹ ")}</td>

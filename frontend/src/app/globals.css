@@ -103,6 +103,37 @@ td [data-table-footer] {
   .ui-toggle-item-active { @apply bg-white text-black shadow-[0_2px_2px_rgba(0,0,0,0.25)] hover:text-black; }
 }
 
+/* Sticky card headings (Reports, Bug 6): while you scroll through a card,
+   its heading stays pinned at the top; once the card has scrolled past, it
+   lets go and the next card's heading takes over (plain position: sticky —
+   it only sticks inside its own card). It sits under whatever the page
+   already pins: --sticky-pin-top. The card itself must not be
+   overflow-hidden (that stops sticky) — use overflow-clip instead. */
+.sticky-card-head {
+  position: sticky;
+  top: var(--sticky-pin-top, 0px);
+  z-index: 20;
+  background-color: #fff;
+}
+/* Reports page: the tabs bar is pinned from md up (its visible bottom is
+   24px, 16px from lg — see reports/page.tsx), plus the tab's own pinned
+   filter row, whose live height usePinnedFilterRow writes to
+   --report-filters-h. */
+/* Phone-only pinned card heading (analytics pages). On a computer those
+   tables scroll inside their own box, so nothing needs pinning there.
+   Negative top = <main>'s padding (p-3, sm:p-6), so the heading sits flush
+   with the top of the scroll area instead of leaving a see-through gap. */
+@media (max-width: 767.98px) {
+  .mobile-sticky-head { position: sticky; top: -0.75rem; z-index: 20; background-color: #fff; }
+}
+@media (min-width: 640px) and (max-width: 767.98px) {
+  .mobile-sticky-head { top: -1.5rem; }
+}
+
+.report-pins { --sticky-pin-top: 0px; }
+@media (min-width: 768px) { .report-pins { --sticky-pin-top: calc(24px + var(--report-filters-h, 0px)); } }
+@media (min-width: 1024px) { .report-pins { --sticky-pin-top: calc(16px + var(--report-filters-h, 0px)); } }
+
 @layer utilities {
   .glass-card {
     background: rgba(255, 255, 255, 0.75);

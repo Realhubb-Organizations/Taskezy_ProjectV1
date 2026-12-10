@@ -117,8 +117,8 @@ export default function ProjectReportTable<R extends object>({
   const colCount = Math.max(shownColumns.length + (showProject ? 1 : 0), 1);
 
   return (
-    <div className="border border-slate-300 rounded-3xl shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
+    <div className="border border-slate-300 rounded-3xl shadow-sm overflow-clip">
+      <div className="sticky-card-head flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
         <h3 className="ui-section-title">{title}</h3>
         <div className="flex items-center gap-2">
           {onDownload && (

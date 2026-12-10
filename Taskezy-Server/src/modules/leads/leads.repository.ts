@@ -422,6 +422,53 @@ export async function findMany(filter: LeadListFilter): Promise<{ rows: LeadList
   return { rows: dataResult.rows, totalCount: Number(countResult.rows[0]?.count ?? 0) };
 }
 
+export interface LeadExportRow {
+  name: string;
+  phone: string;
+  email: string | null;
+  status_label: string;
+  assigned_agent_name: string;
+  property_name: string | null;
+  source: string | null;
+  campaign: string | null;
+  created_at: Date;
+  notes: string | null;
+}
+
+/**
+ * Leads export (leadExport.ts): the same filters and scoping as findMany, but
+ * every matching row (up to `limit`) and only the columns that go in the file.
+ * Lean on purpose: findMany's LIST_SELECT pulls every lead's logs.
+ * Over `limit`, no rows are read and only totalCount comes back.
+ */
+export async function findForExport(
+  filter: LeadFilterConditions,
+  limit: number
+): Promise<{ rows: LeadExportRow[]; totalCount: number }> {
+  const { whereClause, params } = buildLeadWhereClause(filter);
+  const countResult = await query<{ count: string }>(`SELECT count(*) FROM leads l ${whereClause}`, params);
+  const totalCount = Number(countResult.rows[0]?.count ?? 0);
+  if (totalCount > limit) return { rows: [], totalCount };
+  params.push(limit);
+  const order = filter.sortDir
+    ? `${filter.sortField === "assigned" ? "l.assigned_at" : "l.created_at"} ${filter.sortDir === "asc" ? "ASC" : "DESC"} NULLS LAST`
+    : "l.assigned_at DESC NULLS LAST";
+  const { rows } = await query<LeadExportRow>(
+    `SELECT l.name, l.phone, l.email, ls.label AS status_label,
+            u.first_name || COALESCE(' ' || u.last_name, '') AS assigned_agent_name,
+            p.name AS property_name, l.source, l.campaign, l.created_at, l.notes
+       FROM leads l
+       JOIN users u ON u.id = l.assigned_agent_id
+       JOIN lead_statuses ls ON ls.code = l.status_code
+       LEFT JOIN properties p ON p.id = l.property_id
+       ${whereClause}
+      ORDER BY ${order}, l.id
+      LIMIT $${params.length}`,
+    params
+  );
+  return { rows, totalCount };
+}
+
 export interface StatusCodeCount {
   status_code: string;
   count: string;
@@ -746,6 +793,22 @@ export async function getManagerReportStatsByAgent(
   if (filter.dateTo) {
     params.push(filter.dateTo, BUSINESS_TIMEZONE);
     followupDateClause += ` AND fc.scheduled_at < (($${params.length - 1}::date + 1)::timestamp AT TIME ZONE $${params.length})`;
+  }
+  // Source / Property filters apply to missed follow-ups too, through the
+  // follow-up's lead — otherwise picking "Google" would still count every
+  // missed call. (The subquery's own alias is `l`, as the bucket SQL expects.)
+  const leadConds: string[] = [];
+  if (filter.sourceBucket && filter.sourceBucket.length > 0) {
+    params.push(filter.sourceBucket);
+    leadConds.push(`${LEAD_SOURCE_BUCKET_SQL} = ANY($${params.length}::text[])`);
+  }
+  const followupPropertyIds = filter.propertyId ?? [];
+  if (followupPropertyIds.length > 0 || filter.noProperty) {
+    params.push(followupPropertyIds);
+    leadConds.push(`(l.property_id = ANY($${params.length}::uuid[])${filter.noProperty ? " OR l.property_id IS NULL" : ""})`);
+  }
+  if (leadConds.length > 0) {
+    followupDateClause += ` AND fc.lead_id IN (SELECT l.id FROM leads l WHERE ${leadConds.join(" AND ")})`;
   }
 
   const { rows } = await query<ManagerReportRow>(

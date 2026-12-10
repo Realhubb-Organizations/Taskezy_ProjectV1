@@ -1,3 +1,4 @@
+import type { ReportSourcePropertyFilters } from "@/lib/apiClient";
 import type { LeadListFilters, MissedRecordFilters, TeamReportFilters } from "./apiClient";
 
 // Reports → a number → its detail page (the leads / tasks / site visits
@@ -19,7 +20,7 @@ export type ReportDetail =
    *  still upcoming. */
   | { view: "site-visits"; title: string; filters: TeamReportFilters; match?: "all" | "missed" | "upcoming" }
   /** Follow-ups currently marked Missed, via GET /followups (Manager Reports' count). */
-  | { view: "missed-followups"; title: string; agentIds: string[]; dateFrom?: string; dateTo?: string };
+  | { view: "missed-followups"; title: string; agentIds: string[]; dateFrom?: string; dateTo?: string } & ReportSourcePropertyFilters;
 
 export type ReportTab = "agent" | "manager" | "marketing";
 

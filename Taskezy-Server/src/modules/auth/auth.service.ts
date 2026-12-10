@@ -11,6 +11,7 @@ import {
   signAccessToken
 } from "../../utils/tokens";
 import * as loginOtp from "./loginOtp";
+import { CAN_VIEW_CAMPAIGNS_SQL } from "../../config/campaignAccess";
 
 interface UserRow {
   id: string;
@@ -24,6 +25,8 @@ interface UserRow {
   status: string;
   password_hash: string;
   must_reset_password: boolean;
+  /** May see campaign information — config/campaignAccess.ts. */
+  can_view_campaigns: boolean;
 }
 
 export interface AuthResult {
@@ -95,7 +98,7 @@ export async function login(
   // and an admin typing "Neha@..." at user-creation time while Neha logs in
   // with "neha@..." shouldn't produce a login failure.
   const { rows } = await query<UserRow>(
-    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password
+    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password, ${CAN_VIEW_CAMPAIGNS_SQL}
      FROM users WHERE LOWER(email) = LOWER($1)`,
     [email]
   );
@@ -155,7 +158,7 @@ export async function completeOtpLogin(
 //    they are (they can still change their password from the app).
 const googleClient = new OAuth2Client();
 
-const USER_COLUMNS = `id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password`;
+const USER_COLUMNS = `id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password, ${CAN_VIEW_CAMPAIGNS_SQL}`;
 
 export async function loginWithGoogle(credential: string, userAgent: string | undefined): Promise<AuthResult> {
   if (!env.GOOGLE_SIGNIN_CLIENT_ID) {
@@ -239,7 +242,7 @@ const REUSE_GRACE_MS = 10_000;
 
 async function userForRefresh(userId: string): Promise<UserRow> {
   const { rows } = await query<UserRow>(
-    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password
+    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password, ${CAN_VIEW_CAMPAIGNS_SQL}
      FROM users WHERE id = $1`,
     [userId]
   );
@@ -388,7 +391,7 @@ export async function changePassword(
 
 export async function getProfile(userId: string): Promise<Omit<UserRow, "password_hash">> {
   const { rows } = await query<UserRow>(
-    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password
+    `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password, ${CAN_VIEW_CAMPAIGNS_SQL}
      FROM users WHERE id = $1`,
     [userId]
   );

@@ -294,6 +294,13 @@ export function FilterPanelClear({ onClear }: { onClear?: () => void }) {
 
 const headerBox = "h-4 w-4 shrink-0 rounded border-slate-400 text-[#0B1E6E] accent-[#0B1E6E] focus:ring-0 cursor-pointer";
 
+/** A group heading's checkbox: ticked when the whole group is, a dash when only part of it is. */
+function GroupCheckbox({ all, some, onToggle }: { all: boolean; some: boolean; onToggle: () => void }) {
+  const ref = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { if (ref.current) ref.current.indeterminate = some && !all; }, [some, all]);
+  return <input ref={ref} type="checkbox" className={headerBox} checked={all} onChange={onToggle} />;
+}
+
 /** The bordered checkbox panel (🔍 · Select All ☐ · options · 🧹) every multi-pick dropdown opens. */
 function CheckboxFilterPanel({
   state,
@@ -310,9 +317,30 @@ function CheckboxFilterPanel({
 }) {
   const { pos, panelRef, query, setQuery, close } = state;
   const q = query.trim().toLowerCase();
-  const filtered = opts.filter(o => !q || o.label.toLowerCase().includes(q));
+  // A search also matches a group's heading, so "neha" finds Neha's whole team.
+  const filtered = opts.filter(o => !q || o.label.toLowerCase().includes(q) || !!o.group?.toLowerCase().includes(q));
   const allOn = opts.length > 0 && opts.every(o => selected.includes(o.value));
   const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter(s => s !== v) : [...selected, v]);
+  // Options with a `group` are listed under a heading that is itself a
+  // checkbox: it ticks / clears every option in that group (e.g. a whole team).
+  const grouped = filtered.some(o => o.group);
+  const groups: { name: string | undefined; items: DropdownOption[] }[] = [];
+  for (const o of filtered) {
+    const g = groups.find(x => x.name === o.group);
+    if (g) g.items.push(o);
+    else groups.push({ name: o.group, items: [o] });
+  }
+  const toggleGroup = (items: DropdownOption[]) => {
+    const values = items.map(o => o.value);
+    const allIn = values.every(v => selected.includes(v));
+    onChange(allIn ? selected.filter(v => !values.includes(v)) : Array.from(new Set([...selected, ...values])));
+  };
+  const optionRow = (o: DropdownOption, indent: boolean) => (
+    <label key={`${o.group ?? ""}|${o.value}`} className={`flex items-center gap-2.5 cursor-pointer text-xs text-slate-800 ${indent ? "pl-5" : ""}`}>
+      <input type="checkbox" className={headerBox} checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
+      <span className="truncate">{render(o.label)}</span>
+    </label>
+  );
   if (!pos) return null;
   return createPortal(
 
@@ -328,19 +356,31 @@ function CheckboxFilterPanel({
               query={query}
               onQuery={setQuery}
               allOn={allOn}
-              onToggleAll={() => onChange(allOn ? [] : opts.map(o => o.value))}
+              onToggleAll={() => onChange(allOn ? [] : Array.from(new Set(opts.map(o => o.value))))}
               boxClass={headerBox}
             />
             <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pt-1">
               {filtered.length === 0 ? (
                 <p className="text-[11px] text-slate-400 italic">{opts.length === 0 ? "No options yet" : "No matches found"}</p>
               ) : (
-                filtered.map(o => (
-                  <label key={o.value} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-800">
-                    <input type="checkbox" className={headerBox} checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
-                    <span className="truncate">{render(o.label)}</span>
-                  </label>
-                ))
+                grouped ? (
+                  groups.map(g => {
+                    const on = g.items.filter(o => selected.includes(o.value)).length;
+                    return (
+                      <div key={g.name ?? "__ungrouped"} className="space-y-2">
+                        {g.name && (
+                          <label className="flex items-center gap-2.5 cursor-pointer text-xs font-bold text-slate-900">
+                            <GroupCheckbox all={on === g.items.length} some={on > 0} onToggle={() => toggleGroup(g.items)} />
+                            <span className="truncate">{g.name}</span>
+                          </label>
+                        )}
+                        {g.items.map(o => optionRow(o, !!g.name))}
+                      </div>
+                    );
+                  })
+                ) : (
+                  filtered.map(o => optionRow(o, false))
+                )
               )}
             </div>
             <FilterPanelClear onClear={selected.length > 0 ? () => onChange([]) : undefined} />

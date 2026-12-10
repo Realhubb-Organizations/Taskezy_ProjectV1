@@ -22,6 +22,8 @@ import { downloadReportCsv } from "@/lib/csv";
 import { openOnRowClick, LEAD_ROW_CLASS } from "@/lib/rowClick";
 import { useLeadQuickView } from "@/components/crm/useLeadQuickView";
 import ReportNumberLink from "./ReportNumberLink";
+import { usePinnedFilterRow } from "@/lib/usePinnedFilterRow";
+import { REPORT_SOURCE_OPTIONS, renderReportSourceLabel, reportTeamOptions } from "./reportFilters";
 import type { ReportDetail } from "@/lib/reportDetail";
 import { useDialog } from "@/components/ui/DialogProvider";
 import type { ReportExportFilters } from "@/lib/apiClient";
@@ -52,11 +54,8 @@ import { QUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
 //                 Salesperson Data Calling Report · Salesperson Site Visit Report
 
 const NOT_SET = "Not set";
-const SOURCE_OPTIONS: { value: MarketingSource; label: string }[] = [
-  { value: "META", label: "Meta" },
-  { value: "GOOGLE", label: "Google" },
-  { value: "DATA", label: "Data" }
-];
+// Google Ads / Meta Ads / Data Calling — shared with every report (reportFilters.tsx).
+const SOURCE_OPTIONS = REPORT_SOURCE_OPTIONS;
 // Same "qualified" statuses as the server.
 const CALL_BACK_CODES = ["CALL_BACK", "LOW_BUDGET"]; // Low Budget counts as a Call Back
 // No salesperson can match this — used when the Team and Salesperson picks don't overlap.
@@ -184,14 +183,14 @@ export function PagedReportCard<R>({ title, columns, fetchPage, resetKey, rowKey
   }, [resetKey, refreshKey, page, rowsPerPage]);
 
   return (
-    <div className={onClose ? "bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in" : "border border-slate-300 rounded-3xl shadow-sm overflow-hidden"}>
+    <div className={onClose ? "bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in overflow-clip" : "border border-slate-300 rounded-3xl shadow-sm overflow-clip"}>
       {onClose ? (
-        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+        <div className="sticky-card-head px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <h3 className="ui-title">{title}</h3>
           <button onClick={onClose} className="text-[11px] font-bold text-slate-400 hover:text-slate-700">Close ✕</button>
         </div>
       ) : (
-        <div className="px-5 sm:px-6 pt-5 pb-3">
+        <div className="sticky-card-head px-5 sm:px-6 pt-5 pb-3">
           <h3 className="ui-section-title">{title}</h3>
         </div>
       )}
@@ -271,8 +270,8 @@ export function SiteVisitCardList({ title, rows, count, onClose, onRowClick, loa
 }) {
   const { pageRows, paginationProps } = usePagination(rows, 10);
   return (
-    <div className="bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in">
-      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+    <div className="bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in overflow-clip">
+      <div className="sticky-card-head px-4 py-3 border-b border-slate-100 flex items-center justify-between">
         <h3 className="ui-title">{title}</h3>
         {onClose && <button onClick={onClose} className="text-[11px] font-bold text-slate-400 hover:text-slate-700">Close ✕</button>}
       </div>
@@ -339,13 +338,17 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   const quickView = useLeadQuickView();
   const isAdmin = activeRole === "ADMIN";
   const isManager = !isAdmin && currentUser?.role_type === "Manager";
+  // The pinned filter row's height, so card headings stick right under it.
+  const pinnedFilterRow = usePinnedFilterRow<HTMLDivElement>();
+  // Campaigns filter / column: only with campaign access (Settings > Access Control).
+  const canSeeCampaigns = !!currentUser?.canViewCampaigns;
 
   // ---- Filters ----
   const [mode, setMode] = useState<TeamReportMode>("LEADS");
   const dataCalling = mode === "DATA_CALLING";
   const [campaignFilter, setCampaignFilter] = useState<string[]>([]); // Leads only
   const [propertyFilter, setPropertyFilter] = useState<string[]>([]);
-  const [teamFilter, setTeamFilter] = useState<string[]>([]); // manager ids (Admin only)
+  const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (Team filter: whole teams or individual members)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]); // Leads: Meta/Google/Data
   const [subSourceFilter, setSubSourceFilter] = useState<string[]>([]); // Data Calling
   // Salesperson Name column's multi-select; a notification link can pre-pick one.
@@ -354,12 +357,13 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   // Campaigns that have leads in the picked date range.
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
+    if (!canSeeCampaigns) return;
     let cancelled = false;
     apiGetDistinctCampaigns({ dateFrom: dateRange.from, dateTo: dateRange.to, excludeBulkUpload: true })
       .then(result => { if (!cancelled) setLeadCampaigns(result); })
       .catch(() => { /* the list just keeps its last values */ });
     return () => { cancelled = true; };
-  }, [dateRange.from, dateRange.to]);
+  }, [dateRange.from, dateRange.to, canSeeCampaigns]);
   const campaignOptions = useMemo(() => {
     const byKey = new Map<string, string>();
     // A picked campaign stays listed even if the new range has no leads for it.
@@ -371,20 +375,12 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   }, [leadCampaigns, campaignFilter]);
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
 
-  // A team = a Manager plus everyone reporting to them.
+  // Every team member by name, grouped by team (Admin: all teams; Manager: their own).
   const teamOptions = useMemo(
-    () => users.filter(u => u.role_type === "Manager").map(u => ({ value: u.id, label: `${u.name}'s team` })).sort((a, b) => a.label.localeCompare(b.label)),
-    [users]
+    () => reportTeamOptions(users, { isAdmin, userId: currentUser?.id }),
+    [users, isAdmin, currentUser?.id]
   );
-  const teamAgentIds = useMemo(() => {
-    if (teamFilter.length === 0) return undefined;
-    const ids = new Set<string>();
-    teamFilter.forEach(managerId => {
-      ids.add(managerId);
-      users.filter(u => u.managerId === managerId).forEach(u => ids.add(u.id));
-    });
-    return Array.from(ids);
-  }, [teamFilter, users]);
+  const teamAgentIds = useMemo(() => (teamFilter.length > 0 ? Array.from(new Set(teamFilter)) : undefined), [teamFilter]);
 
   // Who can be picked in the Salesperson Name column (the server scopes the data either way).
   const salespersonOptions = useMemo(() => {
@@ -509,7 +505,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
     "Date Range": isAllTime ? "All Time" : `${dateRange.from} to ${dateRange.to}`,
     ...(campaignFilter.length > 0 && !dataCalling ? { Campaigns: campaignFilter } : {}),
     ...(propertyFilter.length > 0 ? { Property: propertyFilter } : {}),
-    ...(teamFilter.length > 0 ? { Team: teamFilter.map(id => `${nameOf(id)}'s team`) } : {}),
+    ...(teamFilter.length > 0 ? { Team: Array.from(new Set(teamFilter)).map(nameOf) } : {}),
     ...(!dataCalling && sourceFilter.length > 0 ? { Source: sourceFilter } : {}),
     ...(dataCalling && subSourceFilter.length > 0 ? { "Sub-Source": subSourceFilter } : {}),
     ...(salespersonFilter.length > 0 ? { Salesperson: salespersonFilter.map(nameOf) } : {})
@@ -639,7 +635,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
               />
             ))}
           </KpiBlock>
-          <LeadDrillDownPanel
+          <LeadDrillDownPanel showCampaign={canSeeCampaigns}
             title={svCard === "qualified" ? "Qualified Leads" : null}
             baseFilters={svCard === "qualified" ? { ...baseDrill, ...qualifiedDrill } : {}}
             onClose={() => setSvCard(null)}
@@ -665,7 +661,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
     <div className="bg-white rounded-3xl shadow-sm px-4 sm:px-6 py-5 space-y-5">
       {/* The toggle and filters stay pinned under the tabs (desktop) — the
           page scrolls under this line. */}
-      <div className="md:sticky md:top-6 lg:top-4 md:z-[25] bg-white -mx-4 px-4 sm:-mx-6 sm:px-6 md:pt-4 md:-mt-4">
+      <div ref={pinnedFilterRow} className="md:sticky md:top-6 lg:top-4 md:z-[25] bg-white -mx-4 px-4 sm:-mx-6 sm:px-6 md:pt-4 md:-mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-200">
           <div className="inline-flex items-center bg-slate-200/70 rounded-lg p-1 shadow-sm">
             {([["LEADS", "Leads"], ["DATA_CALLING", "Data Calling"]] as const).map(([value, label]) => (
@@ -682,7 +678,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
             ))}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {!dataCalling && (
+            {!dataCalling && canSeeCampaigns && (
               <SearchableMultiSelect variant="toolbar"
                 label="Campaigns"
                 options={campaignOptions}
@@ -711,15 +707,15 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
               panelWidth={240}
               align="right"
             />
-            {isAdmin && (
+            {(isAdmin || isManager) && (
               <SearchableMultiSelect variant="toolbar"
                 label="Team"
                 icon={filterIcon(Users)}
                 options={teamOptions}
                 selected={teamFilter}
                 onChange={setTeamFilter}
-                searchPlaceholder="Search teams..."
-                panelWidth={240}
+                searchPlaceholder="Search people or teams..."
+                panelWidth={260}
                 align="right"
               />
             )}
@@ -742,7 +738,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
                 selected={sourceFilter}
                 onChange={setSourceFilter}
                 searchPlaceholder="Search sources..."
-                renderLabel={(l) => <PlatformLabel text={l} />}
+                renderLabel={renderReportSourceLabel}
                 panelWidth={200}
                 align="right"
               />
@@ -779,7 +775,7 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
           onRowClick={r => quickView.open(r.lead_id)}
         />
       ) : (
-        <LeadDrillDownPanel
+        <LeadDrillDownPanel showCampaign={canSeeCampaigns}
           title={selectedCard}
           baseFilters={selected?.drill ? { ...baseDrill, ...selected.drill } : {}}
           onClose={() => setSelectedCard(null)}
@@ -787,8 +783,8 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
       )}
 
       {/* Salesperson Leads Report */}
-      <div className="border border-slate-300 rounded-3xl shadow-sm overflow-hidden">
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
+      <div className="border border-slate-300 rounded-3xl shadow-sm overflow-clip">
+        <div className="sticky-card-head flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
           <h3 className="ui-section-title">Salesperson Leads Report</h3>
           <DownloadButton onClick={downloadSalespeople} />
         </div>

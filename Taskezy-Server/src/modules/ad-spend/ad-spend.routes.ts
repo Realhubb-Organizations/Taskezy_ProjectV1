@@ -13,6 +13,7 @@ import { triggerMetaAdSpendSyncNow } from "../../jobs/metaAdSpendSync";
 import { triggerGoogleAdsSpendSyncNow } from "../../jobs/googleAdsSpendSync";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
 import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL } from "../reports/siteVisitSql";
+import { canViewCampaigns, requireCampaignAccessForCampaignFilter } from "../reports/campaignAccess";
 
 export const adSpendRouter = Router();
 
@@ -420,6 +421,7 @@ const marketingProjectStatsQuerySchema = z.object({
 
 adSpendRouter.get(
   "/marketing-project-stats",
+  requireCampaignAccessForCampaignFilter,
   validate({ query: marketingProjectStatsQuerySchema }),
   asyncHandler(async (req, res) => {
     const { dateFrom, dateTo, campaign, propertyId, noProperty, assignedAgentId, source } = req.query as unknown as {
@@ -600,9 +602,11 @@ adSpendRouter.get(
     ]);
 
     const k = kpiResult.rows[0];
+    // Active Campaigns is campaign information — only for users with access.
+    const showCampaigns = await canViewCampaigns(req.user!.sub);
     sendOk(res, {
       kpis: {
-        activeCampaigns: campaignResult.rows.length,
+        activeCampaigns: showCampaigns ? campaignResult.rows.length : 0,
         totalLeads: Number(k?.total ?? 0),
         qualified: Number(k?.qualified ?? 0),
         rnr: Number(k?.rnr ?? 0),
@@ -610,7 +614,7 @@ adSpendRouter.get(
         callBacks: Number(k?.call_backs ?? 0),
         siteVisits: Number(k?.site_visits ?? 0)
       },
-      activeCampaignList: campaignResult.rows.map(r => ({ name: r.account_name, platform: r.platform, spend: Number(r.spend) })),
+      activeCampaignList: showCampaigns ? campaignResult.rows.map(r => ({ name: r.account_name, platform: r.platform, spend: Number(r.spend) })) : [],
       siteVisitsByProject: siteVisitResult.rows.map(r => ({
         propertyId: r.property_id,
         propertyName: r.property_name,

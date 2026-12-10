@@ -5,6 +5,7 @@ import { ArrowLeft } from "lucide-react";
 import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { useLeadQuickView } from "@/components/crm/useLeadQuickView";
+import { useApp } from "@/context/AppContext";
 import { MISSED_TASK_COLUMNS, PagedReportCard, SiteVisitCardList } from "./TeamReports";
 import { maskPhone } from "@/lib/maskPII";
 import {
@@ -73,6 +74,7 @@ const MISSED_FOLLOWUP_COLUMNS: { label: string; render: (r: ApiFollowupRow) => R
 
 export default function ReportDetailView({ detail, onBack }: { detail: ReportDetail; onBack: () => void }) {
   const quickView = useLeadQuickView();
+  const { currentUser } = useApp();
   const resetKey = JSON.stringify(detail);
 
   return (
@@ -85,7 +87,7 @@ export default function ReportDetailView({ detail, onBack }: { detail: ReportDet
 
       {detail.view === "leads" && (
         // Rows open the lead's details (LeadDrillDownPanel's own lead panel).
-        <LeadDrillDownPanel title={detail.title} baseFilters={detail.filters} onClose={onBack} />
+        <LeadDrillDownPanel title={detail.title} baseFilters={detail.filters} onClose={onBack} showCampaign={!!currentUser?.canViewCampaigns} />
       )}
 
       {detail.view === "missed-tasks" && (
@@ -108,7 +110,10 @@ export default function ReportDetailView({ detail, onBack }: { detail: ReportDet
           title={detail.title}
           columns={MISSED_FOLLOWUP_COLUMNS}
           fetchPage={async (page, size) => {
-            const r = await apiListFollowupsPage(page, size, { everMissed: true, assignedToId: detail.agentIds, dateFrom: detail.dateFrom, dateTo: detail.dateTo });
+            const r = await apiListFollowupsPage(page, size, {
+              everMissed: true, assignedToId: detail.agentIds, dateFrom: detail.dateFrom, dateTo: detail.dateTo,
+              sourceBucket: detail.sourceBucket, propertyId: detail.propertyId, noProperty: detail.noProperty
+            });
             return { rows: r.rows, totalCount: r.totalCount };
           }}
           resetKey={resetKey}

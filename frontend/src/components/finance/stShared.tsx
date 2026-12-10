@@ -701,3 +701,46 @@ export function StatusHeaderFilter<T extends string>({
     </>
   );
 }
+
+// --- Row selection + Delete (Bookings and Payments tabs) -------------------
+
+/** Ticked row ids on the current page; cleared whenever the page's rows change. */
+export function useRowSelection(pageIds: string[]) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const pageKey = pageIds.join(",");
+  useEffect(() => setSelected(new Set()), [pageKey]);
+  const allOnPage = pageIds.length > 0 && pageIds.every(id => selected.has(id));
+  return {
+    selected,
+    count: selected.size,
+    isSelected: (id: string) => selected.has(id),
+    toggle: (id: string) => setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    }),
+    allOnPage,
+    someOnPage: !allOnPage && pageIds.some(id => selected.has(id)),
+    toggleAll: () => setSelected(allOnPage ? new Set() : new Set(pageIds)),
+    clear: () => setSelected(new Set())
+  };
+}
+
+export const CHECKBOX = "h-4 w-4 rounded border-slate-400 text-[#0B1E6E] focus:ring-0 cursor-pointer";
+
+/** Header checkbox: ticks / unticks every row on this page. */
+export function SelectAllCheckbox({ checked, indeterminate, onChange, disabled }: {
+  checked: boolean; indeterminate: boolean; onChange: () => void; disabled?: boolean;
+}) {
+  return (
+    <input
+      type="checkbox"
+      aria-label="Select all on this page"
+      className={CHECKBOX}
+      checked={checked}
+      disabled={disabled}
+      ref={el => { if (el) el.indeterminate = indeterminate; }}
+      onChange={onChange}
+    />
+  );
+}

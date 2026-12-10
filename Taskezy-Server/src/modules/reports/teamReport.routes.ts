@@ -8,6 +8,7 @@ import { query } from "../../db/pool";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 import { AccessTokenPayload } from "../../utils/tokens";
 import { findDirectReportIds } from "../users/users.repository";
+import { requireCampaignAccessForCampaignFilter } from "./campaignAccess";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
 import { ON_LEADS_PAGE_SQL } from "../leads/qualifiedLeads";
 import { canSeeMissedTaskCount } from "../leads/leads.handover";
@@ -28,6 +29,8 @@ import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL, SITE_VISIT_DONE_L
 export const teamReportRouter = Router();
 teamReportRouter.use(requireAuth);
 teamReportRouter.use(requireRole("ADMIN", "AGENT"));
+// Campaign filter only for users with campaign access (campaignAccess.ts).
+teamReportRouter.use(requireCampaignAccessForCampaignFilter);
 
 // Same "qualified" statuses as Marketing Reports (ad-spend.routes.ts BUYER_CODES).
 // Team Reports (Leads): Qualified follows the one rule (leads/qualifiedLeads.ts).
@@ -459,6 +462,36 @@ teamReportRouter.get(
       params
     );
     sendOk(res, rows.map(r => [r.lead_id, r.caller_user_id, r.day]));
+  })
+);
+
+// Each salesperson's own Data Calling history (migration 070), for Data
+// Calling Analytics' Salesperson Performance: who was given which lead and
+// when (kept after reassigning or deleting), and each salesperson's own last
+// result on each lead. Scoped like call-days (a manager: their team).
+teamReportRouter.get(
+  "/data-calling/agent-history",
+  asyncHandler(async (req, res) => {
+    const scope = await scopeForCaller(req.user!);
+    const params: unknown[] = [];
+    const scopeSql = scope ? `WHERE agent_id = ANY($${params.push(scope)}::uuid[])` : "";
+    const [assignments, results] = await Promise.all([
+      query<{ lead_id: string; agent_id: string; assigned_at: Date }>(
+        `SELECT lead_id::text, agent_id::text, min(assigned_at) AS assigned_at
+         FROM dc_assignment_history ${scopeSql}
+         GROUP BY lead_id, agent_id`,
+        params
+      ),
+      query<{ lead_id: string; agent_id: string; call_status: string; call_sub_status: string | null; call_status_at: Date | null; status_code: string | null }>(
+        `SELECT lead_id::text, agent_id::text, call_status, call_sub_status, call_status_at, status_code
+         FROM dc_agent_results ${scopeSql ? `${scopeSql} AND` : "WHERE"} call_status IS NOT NULL`,
+        params
+      )
+    ]);
+    sendOk(res, {
+      assignments: assignments.rows.map(r => [r.lead_id, r.agent_id, r.assigned_at]),
+      results: results.rows.map(r => [r.lead_id, r.agent_id, r.call_status, r.call_sub_status, r.call_status_at, r.status_code])
+    });
   })
 );
 

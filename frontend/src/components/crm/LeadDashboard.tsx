@@ -10,7 +10,7 @@ import { Sliders, Sparkles, Plus, Check, ChevronDown, ChevronRight, Search, X, M
 import { STATUS_OPTIONS, PICKABLE_STATUS_OPTIONS, frontendStatusToDbCode, withDeadLeadGate, nextStatusOptions } from "@/lib/leadStatusMapping";
 import { type LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { FROM_NOTIFICATIONS_PARAM, FROM_NOTIFICATIONS_VALUE } from "@/lib/reportDetail";
-import { apiListLeadsPage, apiGetLead, apiGetLeadStats, apiGetLeadAnalyticsStats, apiGetDistinctCampaigns, apiDeleteLead, apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiSetLeadProperty, apiSearchLeadsByPhones, apiGetLeadAnalyticsPropertyStats, apiGetRnrCallAverages, type LeadListFilters, type AgentAnalyticsStats, type PropertyAnalyticsStats } from "@/lib/apiClient";
+import { apiListLeadsPage, apiExportLeads, apiGetLead, apiGetLeadStats, apiGetLeadAnalyticsStats, apiGetDistinctCampaigns, apiDeleteLead, apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiSetLeadProperty, apiSearchLeadsByPhones, apiGetLeadAnalyticsPropertyStats, apiGetRnrCallAverages, type LeadListFilters, type AgentAnalyticsStats, type PropertyAnalyticsStats } from "@/lib/apiClient";
 import { useServerLeadList } from "@/lib/useServerLeadList";
 import { PlatformLabel } from "@/components/icons/ContactIcons";
 import { CollapsibleCell } from "@/components/ui/ExpandChevron";
@@ -42,6 +42,7 @@ import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
 import SettingsButton from "@/components/ui/SettingsButton";
+import { presetBounds, presetForPickedRange, type DateBounds, type DatePreset } from "@/lib/datePresets";
 
 // The admin leads table's togglable columns (beyond the always-shown Lead
 // Name/Email/Assigned To) — driven by the Filter panel's Settings modal.
@@ -188,6 +189,11 @@ export default function LeadDashboard() {
   // quick-filter stays admin-exclusive; a Sales Member gets the same Leads
   // table and stat bar without it.
   const isAdmin = currentUser?.role === "ADMIN";
+  // Campaign names (Campaigns filters, Campaign column) are shown only to
+  // people Tech Admin gave "View campaigns in Reports" (Settings → Manage
+  // Users → Access Control) — same switch as the Reports pages. Tech Admin
+  // always has it (server sends can_view_campaigns = true for them).
+  const canSeeCampaigns = !!currentUser?.canViewCampaigns;
   // Lead property editing (single + bulk) and the bulk phone-number search
   // are Super-Admin-only among admins — every other admin is blocked, per
   // explicit product decision. Managers are unaffected (unconditional for
@@ -358,7 +364,9 @@ export default function LeadDashboard() {
       phone: data.phone,
       email: data.email,
       assignedAgent: data.agent,
-      campaign: data.source,
+      // The chosen Source (Meta Ads, Google Ads, …) is the lead's source — it
+      // used to be saved as its campaign, leaving source empty ("—" in Reports).
+      source: data.source,
       property: data.property || undefined,
       initialStatus: data.status,
       initialNote: data.note,
@@ -492,33 +500,10 @@ export default function LeadDashboard() {
   // (called directly with analyticsDateRange/analyticsCustomRange below) —
   // same preset semantics, different state.
   const dateRangeToServerBounds = (
-    range: "today" | "yesterday" | "week" | "month" | "all" | "custom",
+    range: DatePreset,
     customRange: { start: string; end: string } | null,
     refNow: Date
-  ): { dateFrom?: string; dateTo?: string } => {
-    const toYMD = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    if (range === "all") return {};
-    const startOfToday = new Date(refNow.getFullYear(), refNow.getMonth(), refNow.getDate());
-    if (range === "today") return { dateFrom: toYMD(startOfToday), dateTo: toYMD(startOfToday) };
-    if (range === "yesterday") {
-      const y = new Date(startOfToday);
-      y.setDate(y.getDate() - 1);
-      return { dateFrom: toYMD(y), dateTo: toYMD(y) };
-    }
-    if (range === "week") {
-      const weekAgo = new Date(startOfToday);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      return { dateFrom: toYMD(weekAgo), dateTo: toYMD(startOfToday) };
-    }
-    if (range === "custom") {
-      if (!customRange) return {};
-      return { dateFrom: customRange.start.split("T")[0], dateTo: customRange.end.split("T")[0] };
-    }
-    // month
-    const monthStart = new Date(refNow.getFullYear(), refNow.getMonth(), 1);
-    const monthEnd = new Date(refNow.getFullYear(), refNow.getMonth() + 1, 0);
-    return { dateFrom: toYMD(monthStart), dateTo: toYMD(monthEnd) };
-  };
+  ): DateBounds => presetBounds(range, customRange, refNow);
   const adminServerDateBounds = (): { dateFrom?: string; dateTo?: string } =>
     dateRangeToServerBounds(adminDateRange, adminCustomRange, today);
 
@@ -537,12 +522,13 @@ export default function LeadDashboard() {
   // the bulk leads array twice.
   const [distinctCampaigns, setDistinctCampaigns] = useState<string[]>([]);
   useEffect(() => {
+    if (!canSeeCampaigns) { setDistinctCampaigns([]); return; }
     let cancelled = false;
     apiGetDistinctCampaigns({})
       .then(result => { if (!cancelled) setDistinctCampaigns(result); })
       .catch(() => { if (!cancelled) setDistinctCampaigns([]); });
     return () => { cancelled = true; };
-  }, []);
+  }, [canSeeCampaigns]);
   const adminCampaignsList = distinctCampaigns;
 
   // Source column's filter — the fixed 3-way bucket shown as icons in the
@@ -931,7 +917,7 @@ export default function LeadDashboard() {
   );
 
   const adminVisibleColumnList = ADMIN_COLUMNS
-    .filter(c => adminVisibleColumns[c.key] && (isAdmin || !["campaign", "adSetName"].includes(c.key)) && (c.key !== "source" || canSeeSource))
+    .filter(c => adminVisibleColumns[c.key] && (isAdmin || c.key !== "adSetName") && (canSeeCampaigns || c.key !== "campaign") && (c.key !== "source" || canSeeSource))
     .sort((a, b) => adminColumnOrder.indexOf(a.key) - adminColumnOrder.indexOf(b.key));
 
   const [analyticsVisibleColumns, setAnalyticsVisibleColumns] = useState<Record<AnalyticsColumnKey, boolean>>(ANALYTICS_DEFAULT_VISIBLE_COLUMNS);
@@ -1267,6 +1253,42 @@ export default function LeadDashboard() {
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const closeDeleteDialog = () => { if (!deleteSubmitting) { setDeleteTarget(null); setDeleteError(""); } };
+
+  // Download (Managers only): every lead matching the table's filters as a
+  // CSV. A reason is required; the server logs the export and emails Tech and
+  // Sanjeev before it sends the file (Taskezy-Server leadExport.ts).
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportReason, setExportReason] = useState("");
+  const [exportSubmitting, setExportSubmitting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const EXPORT_REASON_MIN = 5;
+  const openExportDialog = () => { setExportReason(""); setExportError(""); setExportOpen(true); };
+  const closeExportDialog = () => { if (!exportSubmitting) setExportOpen(false); };
+  const confirmExport = async () => {
+    const reason = exportReason.trim();
+    if (reason.length < EXPORT_REASON_MIN) {
+      setExportError(`Enter a reason for exporting these leads (at least ${EXPORT_REASON_MIN} characters).`);
+      return;
+    }
+    setExportSubmitting(true);
+    setExportError("");
+    try {
+      const { blob, fileName } = await apiExportLeads({ ...buildAdminServerFilters(), sortDir: adminSortDir }, reason);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportOpen(false);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "Couldn't export the leads. Please try again.");
+    } finally {
+      setExportSubmitting(false);
+    }
+  };
   const openSingleDelete = (l: Lead) => { setDeleteError(""); setDeleteTarget({ ids: [l.id], names: [l.name] }); };
   const openBulkDelete = () => { setDeleteError(""); setDeleteTarget({ ids: Array.from(selectedLeads.keys()), names: [] }); };
   const confirmDelete = async () => {
@@ -1567,13 +1589,14 @@ export default function LeadDashboard() {
                 </button>
 
                 {/* Date range — the shared calendar, same as the Leads tab but with
-                    fully independent state. Applying switches to "custom"; the ×
-                    clears back to the default This Month bucket. */}
+                    fully independent state. Applying switches to "custom";
+                    null (the calendar's "All Time" or the ×) means no date
+                    limit, so it is "all" — it used to fall back to This Month. */}
                 <DateRangePicker
                   value={analyticsDateRange === "custom" ? analyticsCustomRange : null}
                   onChange={(range) => {
                     setAnalyticsCustomRange(range);
-                    setAnalyticsDateRange(range ? "custom" : "month");
+                    setAnalyticsDateRange(presetForPickedRange(range));
                     setAnalyticsPage(1);
                   }}
                   emptyLabel={DATE_RANGE_OPTIONS.find(o => o.value === analyticsDateRange)?.label ?? "Custom Range"}
@@ -1600,10 +1623,8 @@ export default function LeadDashboard() {
                 />
 
                 {/* Campaigns — grouped by ad platform, same as the Leads tab's own
-                    Campaigns dropdown — Admin-only, same tier as that one and the
-                    Source/Ad Set Name columns. See
-                    project_crm_role_based_lead_scoping memory (2026-10-09). */}
-                {isAdmin && (
+                    Campaigns dropdown — only with campaign access (canSeeCampaigns). */}
+                {canSeeCampaigns && (
                   <SearchableMultiSelect variant="toolbar"
                     options={analyticsCampaignOptions}
                     selected={analyticsCampaignFilter}
@@ -1653,7 +1674,7 @@ export default function LeadDashboard() {
 
           {adminTab === "leads" && (
             <div className="flex flex-wrap items-center gap-3 ml-auto">
-              {isAdmin && (
+              {canSeeCampaigns && (
                 <SearchableMultiSelect variant="toolbar"
                   options={adminCampaignOptions}
                   selected={adminCampaignFilter}
@@ -1788,8 +1809,9 @@ export default function LeadDashboard() {
 
             {/* Date badge (opens the shared range calendar) + Filter row.
                 Applying a range switches the Date Range select above to
-                Custom (it shows the picked dates); the × on the badge
-                reverts it to Today. */}
+                Custom (it shows the picked dates); null (the calendar's
+                "All Time" or the ×) means no date limit, so it is "all" —
+                it used to revert to Today, so All Time showed today only. */}
             <div className="flex flex-wrap justify-end items-center gap-3">
               <div className="flex flex-wrap justify-end items-center gap-3">
                 {canBulkAssign && selectedUnassignedLeads.length > 0 && (
@@ -1832,11 +1854,23 @@ export default function LeadDashboard() {
                     Change Property ({selectedLeads.size})
                   </button>
                 )}
+                {isManager && !adminPhoneFilter && (
+                  <button
+                    type="button"
+                    onClick={openExportDialog}
+                    disabled={serverTotalCount === 0}
+                    title={serverTotalCount === 0 ? "No leads to download" : "Download these leads as a CSV file"}
+                    className="inline-flex h-[35px] w-[105px] shrink-0 items-center justify-center gap-2 rounded-[6.5px] border-[0.5px] border-black bg-white text-[12.5px] font-normal text-slate-900 transition-colors hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+                  >
+                    <Download className="h-[12.5px] w-[12.5px] text-blue-600" />
+                    Download
+                  </button>
+                )}
                 <DateRangePicker
                   value={adminDateRange === "custom" ? adminCustomRange : null}
                   onChange={(range) => {
                     setAdminCustomRange(range);
-                    setAdminDateRange(range ? "custom" : "today");
+                    setAdminDateRange(presetForPickedRange(range));
                     setAdminPage(1);
                   }}
                   emptyLabel={DATE_RANGE_OPTIONS.find(o => o.value === adminDateRange)?.label ?? todayStr}
@@ -2100,7 +2134,7 @@ export default function LeadDashboard() {
                         // via the Source column's platform filter (and the
                         // "Campaigns" button above the table, for individual
                         // campaigns) rather than duplicating it here.
-                        isAdmin && adminVisibleColumns.campaign && {
+                        canSeeCampaigns && adminVisibleColumns.campaign && {
                           key: "campaign" as const,
                           node: (
                             <th className="px-4 py-3 whitespace-nowrap" onDragOver={handleColumnDragOver} onDrop={handleColumnDrop("campaign")}>
@@ -2261,7 +2295,7 @@ export default function LeadDashboard() {
                               key: "adSetName" as const,
                               node: <td className="px-4 py-3 text-slate-400 align-top [overflow-wrap:anywhere] italic" title="Not tracked yet — no ad-set-level data ingested">—</td>
                             },
-                            isAdmin && adminVisibleColumns.campaign && {
+                            canSeeCampaigns && adminVisibleColumns.campaign && {
                               key: "campaign" as const,
                               node: <td className="px-4 py-3 text-slate-700 font-medium align-top [overflow-wrap:anywhere]" title={l.campaign || "—"}>{l.campaign || "—"}</td>
                             },
@@ -2342,7 +2376,7 @@ export default function LeadDashboard() {
                             <col />
                             <col />
                             <col />
-                            <col />
+                            {canSeeCampaigns && <col />}
                           </colgroup>
                           <thead className="sticky top-0 z-10 bg-white">
                             <tr className="border-b border-slate-200 text-left text-[11px] font-bold text-slate-800">
@@ -2401,6 +2435,7 @@ export default function LeadDashboard() {
                               <th className="px-4 py-3 whitespace-nowrap"><DateSortButton dir={drilldownSortDir} onChange={setDrilldownSortDir} /></th>
                               <th className="px-4 py-3 whitespace-nowrap">Notes</th>
                               <th className="px-4 py-3 whitespace-nowrap">Next Call Date</th>
+                              {canSeeCampaigns && (
                               <th className="px-4 py-3 whitespace-nowrap">
                                 <SearchableMultiSelect
                                   variant="inline"
@@ -2413,6 +2448,7 @@ export default function LeadDashboard() {
                                   panelWidth={224}
                                 />
                               </th>
+                              )}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -2440,9 +2476,11 @@ export default function LeadDashboard() {
                                 <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} sizeClass="text-[12px]" /></td>
                                 <td className="px-4 py-3 text-slate-600 align-top"><LeadNoteCell lead={l} onSaved={handleNoteSaved} sizeClass="text-[12px]" /></td>
                                 <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} sizeClass="text-[12px]" /></td>
+                                {canSeeCampaigns && (
                                 <td className="px-4 py-3 text-slate-700 font-medium align-top [overflow-wrap:anywhere]" title={l.campaign || "—"}>
                               {l.campaign || "—"}
                             </td>
+                                )}
                               </tr>
                               ))
                             )}
@@ -2907,8 +2945,8 @@ export default function LeadDashboard() {
             {/* RNR Analysis — Total Leads and Date are real; the two call-attempt
                 averages and AI Notes have no data source anywhere in this app
                 yet (see comment on rnrLeads above), so they honestly show "—". */}
-            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-clip p-6">
+              <div className="mobile-sticky-head -mx-6 px-6 -mt-6 pt-6 pb-3 mb-1 rounded-t-2xl flex flex-wrap items-center justify-between gap-3">
                 <h3 className="ui-section-title">RNR Analysis</h3>
                 {rnrSearchOpen ? (
                   <div className="flex items-center gap-1">
@@ -3285,6 +3323,62 @@ export default function LeadDashboard() {
                   className="ui-btn ui-btn-danger disabled:bg-slate-300 disabled:cursor-not-allowed"
                 >
                   {deleteSubmitting ? "Deleting..." : "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+        {isManager && exportOpen && createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-slate-900/40" onClick={closeExportDialog} />
+            <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md">
+              <div className="px-6 pt-6 pb-4 border-b border-slate-100">
+                <h3 className="ui-title">Download Leads</h3>
+              </div>
+              <div className="px-6 py-5 space-y-3">
+                <p className="text-sm text-slate-700">
+                  {serverTotalCount.toLocaleString("en-IN")} lead{serverTotalCount === 1 ? "" : "s"} matching the current filters will be downloaded as a CSV file.
+                </p>
+                <label className="block">
+                  <span className="text-xs font-bold text-slate-700">
+                    Reason for export <span className="text-red-600">*</span>
+                  </span>
+                  <textarea
+                    value={exportReason}
+                    onChange={(e) => { setExportReason(e.target.value); if (exportError) setExportError(""); }}
+                    rows={3}
+                    maxLength={500}
+                    autoFocus
+                    placeholder="Why do you need these leads?"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                  />
+                </label>
+                {exportError && (
+                  <div className="p-2.5 bg-red-50 border border-red-100 text-[11px] text-red-700 rounded-xl font-bold flex items-center gap-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{exportError}</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={exportSubmitting}
+                  onClick={closeExportDialog}
+                  className="ui-btn ui-btn-secondary disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={exportSubmitting || exportReason.trim().length < EXPORT_REASON_MIN}
+                  onClick={confirmExport}
+                  className="ui-btn ui-btn-primary disabled:bg-slate-300 disabled:cursor-not-allowed"
+                >
+                  <Download className="h-4 w-4" />
+                  {exportSubmitting ? "Exporting..." : "Download"}
                 </button>
               </div>
             </div>

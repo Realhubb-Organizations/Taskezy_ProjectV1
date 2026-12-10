@@ -280,7 +280,7 @@ export function LeadQuickViewDrawer({ lead, onClose }: {
   );
 }
 
-export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
+export default function LeadDrillDownPanel({ title, baseFilters, onClose, showCampaign }: {
   // Selected stat card's label; null hides the panel.
   title: string | null;
   // That card's own filters (status codes + date range, etc.) — the
@@ -288,8 +288,11 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
   // boundary every other leads endpoint already enforces.
   baseFilters: LeadListFilters;
   onClose: () => void;
+  /** Campaign column + filter. Default: admins. Reports pass the user's campaign access instead. */
+  showCampaign?: boolean;
 }) {
   const { currentUser, users, activeRole, recordCallEnded, recordWhatsAppOpened } = useApp();
+  const campaignCol = showCampaign ?? activeRole === "ADMIN";
   const handleDrillStatusChange = useLeadStatusChange();
   // RNR/Call Back/Followup/Site Visit Scheduled are gated behind a
   // blocking popup (LeadScheduleModal below) before handleDrillStatusChange
@@ -389,14 +392,14 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
   useEffect(() => {
     // The Campaign column/filter is Admin-only (see the <th>/<td> below) —
     // skip fetching options nobody will see.
-    if (!title || activeRole !== "ADMIN") return;
+    if (!title || !campaignCol) return;
     let cancelled = false;
     apiGetDistinctCampaigns(baseFilters)
       .then(result => { if (!cancelled) setDrillCampaignOptions(result); })
       .catch(() => { if (!cancelled) setDrillCampaignOptions([]); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseFiltersKey, title, activeRole]);
+  }, [baseFiltersKey, title, campaignCol]);
 
   const drillScrollRef = useRef<HTMLDivElement>(null);
   const keepDrillTableInView = () => {
@@ -456,7 +459,7 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
                 <col />
                 <col />
                 <col />
-                {activeRole === "ADMIN" && <col />}
+                {campaignCol && <col />}
                 <col />
                 <col className="w-[110px]" />
               </colgroup>
@@ -519,7 +522,7 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
                       the shared LeadDetailDrawer/LeadQuickViewDrawer's
                       Source/Campaign field and the main Leads table's
                       campaign column. */}
-                  {activeRole === "ADMIN" && (
+                  {campaignCol && (
                     <th className="px-4 py-3 whitespace-nowrap">
                       <SearchableMultiSelect
                         variant="inline"
@@ -537,10 +540,10 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {drillLoading && drillPageLeads.length === 0 ? (
-                  <TableRowsSkeleton rows={6} columns={activeRole === "ADMIN" ? 9 : 8} />
+                  <TableRowsSkeleton rows={6} columns={campaignCol ? 9 : 8} />
                 ) : totalCount === 0 ? (
                   <tr>
-                    <td colSpan={activeRole === "ADMIN" ? 9 : 8} className="px-4 py-8 text-center text-slate-400 font-semibold italic">
+                    <td colSpan={campaignCol ? 9 : 8} className="px-4 py-8 text-center text-slate-400 font-semibold italic">
                       No leads in this category for the selected date range.
                     </td>
                   </tr>
@@ -577,7 +580,7 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose }: {
                       <td className="px-4 py-3 text-slate-500 align-top"><DateTimeLines {...dateTimeParts(l.createdAtStr)} /></td>
                       <td className="px-4 py-3 text-slate-600 align-top"><div className="line-clamp-3 [overflow-wrap:anywhere]" title={latestLogMessage(l)}>{latestLogMessage(l)}</div></td>
                       <td className="px-4 py-3 text-slate-500 align-top"><NextCallCell next={nextCallFor(l)} /></td>
-                      {activeRole === "ADMIN" && (
+                      {campaignCol && (
                         <td className="px-4 py-3 text-slate-700 font-medium align-top [overflow-wrap:anywhere]" title={l.campaign || l.source || "—"}>{l.campaign || l.source || "—"}</td>
                       )}
                       <td className="px-4 py-3 align-top text-right">

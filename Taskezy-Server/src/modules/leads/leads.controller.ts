@@ -5,6 +5,7 @@ import { boss, BULK_IMPORT_LEADS_QUEUE, BULK_DELETE_LEADS_QUEUE, BULK_REASSIGN_L
 import { leadForCaller } from "./leads.handover";
 import { assertNoPendingFeedback } from "../call-attempts/feedbackLock";
 import * as leadsService from "./leads.service";
+import { exportLeads, type LeadExportFilters } from "./leadExport";
 
 export async function listLeadsHandler(req: Request, res: Response): Promise<void> {
   const { page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField, sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo, resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly } = req.query as unknown as {
@@ -81,8 +82,10 @@ export async function getAgentReportStatsHandler(req: Request, res: Response): P
 }
 
 export async function getManagerReportStatsHandler(req: Request, res: Response): Promise<void> {
-  const { dateFrom, dateTo } = req.query as unknown as { dateFrom?: string; dateTo?: string };
-  const stats = await leadsService.getManagerReportStats(req.user!, { dateFrom, dateTo });
+  const { dateFrom, dateTo, sourceBucket, propertyId, noProperty } = req.query as unknown as {
+    dateFrom?: string; dateTo?: string; sourceBucket?: string[]; propertyId?: string[]; noProperty?: boolean;
+  };
+  const stats = await leadsService.getManagerReportStats(req.user!, { dateFrom, dateTo, sourceBucket, propertyId, noProperty });
   sendOk(res, stats);
 }
 
@@ -255,4 +258,13 @@ export async function getBulkSetPropertyStatusHandler(req: Request, res: Respons
 export async function verifyLeadKycHandler(req: Request, res: Response): Promise<void> {
   const lead = await leadsService.verifyLeadKyc(req.params.id);
   sendOk(res, leadForCaller(req.user!, lead));
+}
+
+/** Leads page → Download (Managers only): CSV of the filtered leads; Tech and Sanjeev are emailed. */
+export async function exportLeadsHandler(req: Request, res: Response): Promise<void> {
+  const { csv, fileName } = await exportLeads(req.user!, req.query as unknown as LeadExportFilters, req.body.reason);
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.send(csv);
 }

@@ -129,6 +129,7 @@ export default function SalesTrackerPage() {
           lookups={lookups}
           refreshSignal={refreshSignal}
           onExplore={openBooking}
+          onDataChanged={onDataChanged}
         />
       ))}
       {activeTab === "payments" && paymentId && paymentBookingId && (

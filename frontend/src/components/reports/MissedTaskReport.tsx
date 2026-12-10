@@ -240,8 +240,8 @@ export default function MissedTaskReport({ filters, baseDrill, refreshKey, expor
   };
 
   return (
-    <div className="border border-slate-300 rounded-3xl shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
+    <div className="border border-slate-300 rounded-3xl shadow-sm overflow-clip">
+      <div className="sticky-card-head flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3">
         <h3 className="ui-section-title">Salesperson Missed Task Report</h3>
         <button type="button" onClick={download} disabled={downloading} className="ui-btn ui-btn-secondary !px-2.5 sm:min-w-0 w-[35px] disabled:opacity-60" title="Download CSV" aria-label="Download CSV">
           <Download className="h-4 w-4 text-blue-600" />

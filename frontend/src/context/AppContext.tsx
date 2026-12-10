@@ -191,6 +191,10 @@ export interface User {
   // "change leads' property" action.
   canBulkUploadCrmLeads?: boolean;
   canBulkChangeLeadProperty?: boolean;
+  // May see campaign information (Reports, Leads page) — the Campaigns
+  // filters, Campaign columns, Active Campaigns. Comes from the server's
+  // fixed list (Taskezy-Server/src/config/campaignAccess.ts).
+  canViewCampaigns?: boolean;
 }
 
 // The 14-value Lead Status list (main Leads page only) — replaced the old
@@ -784,7 +788,8 @@ function mapApiUserToFrontendUser(apiUser: ApiUser): User {
     designation: apiUser.designation || undefined,
     role_type: apiUser.role_type === "MANAGER" ? "Manager" : apiUser.role_type === "MEMBER" ? "Member" : undefined,
     department: (apiUser.department as User["department"]) || undefined,
-    status: "ACTIVE"
+    status: "ACTIVE",
+    canViewCampaigns: apiUser.can_view_campaigns ?? false
   };
 }
 
