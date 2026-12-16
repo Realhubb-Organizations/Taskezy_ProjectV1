@@ -1,5 +1,15 @@
 import "dotenv/config";
+import { createPrivateKey } from "crypto";
 import { z } from "zod";
+
+function isP256PrivateKey(pem: string): boolean {
+  try {
+    const key = createPrivateKey(pem);
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
+  } catch {
+    return false;
+  }
+}
 
 // Fail fast at boot if config is missing/malformed — never discover a missing
 // secret from a runtime crash under real traffic.
@@ -66,6 +76,21 @@ const envSchema = z.object({
   SMTP_PORT: z.coerce.number().int().positive().default(465),
   SMTP_USER: z.string().email().optional(),
   SMTP_PASS: z.string().min(1).optional(),
+
+  // HRMS is Dastak (hrms.taskezy.in), opened from the sidebar without a second
+  // sign-in: this server signs a one-time pass for it (modules/hrms).
+  // HRMS_PASS_PRIVATE_KEY is an ES256 (P-256) private key, the PEM file in
+  // base64 on one line; Dastak holds the matching public key. HRMS_EMAILS lists
+  // who may open HRMS, the same list as the frontend's NEXT_PUBLIC_HRMS_EMAILS.
+  // Either unset = no passes, and Dastak asks for its own email code.
+  HRMS_PASS_PRIVATE_KEY: z
+    .string()
+    .min(1)
+    .optional()
+    .refine(key => key === undefined || isP256PrivateKey(Buffer.from(key, "base64").toString("utf8")), {
+      message: "HRMS_PASS_PRIVATE_KEY must be an ES256 (P-256) private key in PEM, base64-encoded"
+    }),
+  HRMS_EMAILS: z.string().default(""),
 
   // IANA timezone that defines the business calendar day (attendance dates,
   // "today" in reports and alerts). The servers and database run in UTC.
