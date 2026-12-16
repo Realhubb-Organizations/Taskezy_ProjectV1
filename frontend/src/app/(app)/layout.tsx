@@ -10,7 +10,8 @@ import { Device } from "@capacitor/device";
 import { useApp, SystemType, CRM_ONLY_MODE, mapApiNotificationToFrontend } from "@/context/AppContext";
 import { notificationHref } from "@/lib/reportDetail";
 import { hasSalesTrackerAccess } from "@/lib/salesTracker";
-import { apiGetNotification, apiRegisterDevice, apiRemoveDevice } from "@/lib/apiClient";
+import { hrmsSignOutUrl, hrmsUrlFor, openHrms } from "@/lib/hrms";
+import { apiGetNotification, apiLogout, apiRegisterDevice, apiRemoveDevice } from "@/lib/apiClient";
 import NotificationBell from "@/components/dashboard/NotificationBell";
 import NotificationPopup from "@/components/dashboard/NotificationPopup";
 import LoginAnimationOverlay from "@/components/LoginAnimationOverlay";
@@ -165,6 +166,29 @@ function ComingSoonNavRow({ label, icon: Icon, collapsed = false }: { label: str
       </span>
       {!collapsed && <ChevronDown className="h-3.5 w-3.5 text-slate-900" strokeWidth={2.5} />}
     </div>
+  );
+}
+
+// HRMS for the accounts in NEXT_PUBLIC_HRMS_EMAILS (lib/hrms.ts): a plain link
+// that opens Dastak in the same tab, styled like the other module rows.
+function HrmsLinkRow({ href, icon: Icon, collapsed = false }: { href: string; icon: React.ElementType; collapsed?: boolean }) {
+  return (
+    <a
+      href={href}
+      onClick={event => {
+        event.preventDefault();
+        void openHrms(href);
+      }}
+      title="HRMS"
+      className={`w-full flex items-center text-[13px] font-extrabold text-slate-900 rounded-lg hover:bg-slate-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
+        collapsed ? "justify-center py-2.5" : "px-[7px] py-[7px]"
+      }`}
+    >
+      <span className={`flex items-center ${collapsed ? "" : "gap-2.5"}`}>
+        <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
+        {!collapsed && "HRMS"}
+      </span>
+    </a>
   );
 }
 
@@ -510,6 +534,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
   // Admins still see HRMS / Finance (as "Soon" rows) while CRM-only mode hides them.
   const showComingSoonModules = CRM_ONLY_MODE && currentUser?.role === "ADMIN";
+  const hrmsUrl = hrmsUrlFor(currentUser?.email);
   // ...except Finance for the Sales Tracker accounts, who get the real group.
   const showFinanceComingSoon = showComingSoonModules && !sidebarGroups.some(g => g.key === "FINANCE");
 
@@ -545,8 +570,18 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // Short names under the bottom-bar icons (a phone tab bar has ~50px per tab).
   const mobileTabLabel = (name: string) => (name === "Data Calling" ? "Calling" : name.endsWith("Dashboard") ? "Dashboard" : name);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (pushTokenRef.current) apiRemoveDevice(pushTokenRef.current).catch(() => {});
+    // HRMS users sign out of HRMS too (lib/hrms.ts). Taskezy's own sign-out
+    // finishes first, so leaving the page can't cut it off. Not in the phone
+    // app, which never opens HRMS in its own window.
+    const hrmsSignOut = Capacitor.isNativePlatform() ? null : hrmsSignOutUrl(currentUser?.email);
+    if (hrmsSignOut) {
+      await apiLogout().catch(() => {});
+      logout();
+      window.location.assign(hrmsSignOut);
+      return;
+    }
     logout();
     router.push("/auth/login");
   };
@@ -615,10 +650,18 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
           <nav className="flex flex-col items-center gap-1">
             {[
-              { key: "HRMS" as SystemType, label: "HRMS", icon: Target as React.ElementType, soon: showComingSoonModules && !sidebarGroups.some(g => g.key === "HRMS") },
+              { key: "HRMS" as SystemType, label: "HRMS", icon: Target as React.ElementType, soon: !hrmsUrl && showComingSoonModules && !sidebarGroups.some(g => g.key === "HRMS") },
               { key: "CRM" as SystemType, label: "CRM", icon: CrmGridIcon as React.ElementType, soon: false },
               { key: "FINANCE" as SystemType, label: "Finance", icon: FinanceDocIcon as React.ElementType, soon: showFinanceComingSoon }
             ].map(entry => {
+              if (entry.key === "HRMS" && hrmsUrl) {
+                const Icon = entry.icon;
+                return (
+                  <a key={entry.key} href={hrmsUrl} onClick={event => { event.preventDefault(); void openHrms(hrmsUrl); }} title="HRMS" aria-label="HRMS" className="flex items-center rounded-lg px-1 py-[7px] transition-colors hover:bg-slate-50">
+                    <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
+                  </a>
+                );
+              }
               const group = sidebarGroups.find(g => g.key === entry.key);
               if (!group && !entry.soon) return null;
               const isOpen = !!group && expandedGroups.has(entry.key);
@@ -686,7 +729,9 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
           {/* Navigation Groups — HRMS/CRM/FINANCE always visible, each independently expandable */}
           <nav className="flex-1 space-y-1 px-3.5">
-            {showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} collapsed={isSidebarCollapsed} />}
+            {hrmsUrl
+              ? <HrmsLinkRow href={hrmsUrl} icon={Target} collapsed={isSidebarCollapsed} />
+              : showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} collapsed={isSidebarCollapsed} />}
             {sidebarGroups.map((group) => {
               const isExpanded = !isSidebarCollapsed && expandedGroups.has(group.key);
               return (
@@ -913,7 +958,9 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               </div>
 
               <nav className="space-y-1 flex-1 overflow-y-auto">
-                {showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} />}
+                {hrmsUrl
+                  ? <HrmsLinkRow href={hrmsUrl} icon={Target} />
+                  : showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} />}
                 {sidebarGroups.map((group) => {
                   const isExpanded = expandedGroups.has(group.key);
                   return (

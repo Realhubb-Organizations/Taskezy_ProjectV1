@@ -252,6 +252,11 @@ export async function apiLogout(): Promise<void> {
   }
 }
 
+// HRMS (Dastak): a one-time pass that signs the current person in there (lib/hrms.ts).
+export function apiGetHrmsPass(): Promise<{ pass: string }> {
+  return request<{ pass: string }>("/api/v1/hrms/pass", { method: "POST" });
+}
+
 export function apiGetMe(): Promise<ApiUser> {
   return request<ApiUser>("/api/v1/auth/me");
 }

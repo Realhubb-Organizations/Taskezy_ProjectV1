@@ -8,6 +8,7 @@ import { ChevronRight } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { hrmsUrlFor, openHrms } from "@/lib/hrms";
 
 // The universal post-login landing page — a lightweight, module-summary
 // front door (CRM/HRMS/Finance), distinct from each module's own dashboard
@@ -90,6 +91,7 @@ export default function HomePage() {
   // Admin is untouched: scopedAgentIds stays undefined and GET /leads/stats
   // falls through to the full, unscoped count exactly as before.
   const isAdmin = currentUser?.role === "ADMIN";
+  const hrmsUrl = hrmsUrlFor(currentUser?.email);
   const scopedAgentIds = useMemo(() => {
     if (isAdmin || !currentUser) return undefined;
     const ids = new Set([currentUser.id]);
@@ -180,7 +182,23 @@ export default function HomePage() {
           <span className={KNOW_MORE}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
         </Link>
 
-        {/* HRMS */}
+        {/* HRMS: Dastak, opened in the same tab, for the accounts in lib/hrms.ts */}
+        {hrmsUrl ? (
+        <a
+          href={hrmsUrl}
+          onClick={event => {
+            event.preventDefault();
+            void openHrms(hrmsUrl);
+          }}
+          className={`${CARD} hover:shadow-[0_6px_14px_rgba(15,23,42,0.14)] transition-shadow`}>
+          <div>
+            <ModuleLogo src="/module-hrms.png" label="HRMS" height={38} />
+            <p className="mt-5 text-xs text-slate-500">Attendance, leave, payroll and people</p>
+            <p className={SUB}>Open the HR workspace</p>
+          </div>
+          <span className={KNOW_MORE}>Open HRMS <ChevronRight className="h-3.5 w-3.5" /></span>
+        </a>
+        ) : (
         <div aria-disabled="true" className={`${CARD} cursor-not-allowed`}>
           <ComingSoonRibbon />
           <div className="flex flex-1 flex-col justify-between blur-[1.5px] opacity-70 select-none pointer-events-none">
@@ -204,6 +222,7 @@ export default function HomePage() {
           <span className={`${KNOW_MORE} text-slate-400`}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
           </div>
         </div>
+        )}
 
         {/* Finance */}
         <div aria-disabled="true" className={`${CARD} cursor-not-allowed`}>
