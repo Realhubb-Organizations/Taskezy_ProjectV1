@@ -8,6 +8,7 @@
 import type { LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { accessChangeBetween, saveAccessChange } from "./accessChange";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "./qualifiedLeads";
+import { waitOutRateLimit } from "./rateLimitWait";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const ACCESS_TOKEN_STORAGE_KEY = "taskezy_access_token";
@@ -20,6 +21,21 @@ export function getAccessToken(): string | null {
     accessToken = window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
   }
   return accessToken;
+}
+
+// Goes up at every sign-out. A list asked for before it is refused after it, so
+// one person's data never lands in the next person's session on the same tab.
+// Only real sign-outs count: a session renewal that fails on a bad connection doesn't.
+let signOutCount = 0;
+// The sign-out the server hasn't answered yet; the next sign-in waits for it.
+let pendingLogout: Promise<void> | null = null;
+
+export function getSignOutCount(): number {
+  return signOutCount;
+}
+
+function stopIfSignedOutSince(startedIn: number): void {
+  if (signOutCount !== startedIn) throw new ApiRequestError(401, "Signed out");
 }
 
 function setAccessToken(token: string | null): void {
@@ -78,7 +94,12 @@ function errorMessageOf(error: Envelope<unknown>["error"] | undefined): string {
 }
 
 // timeoutMs: only for the few calls that legitimately take longer than REQUEST_TIMEOUT_MS (e.g. Meta Page sync).
-async function request<T>(path: string, options: RequestInit & { timeoutMs?: number } = {}, allowRefreshRetry = true): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {},
+  allowRefreshRetry = true,
+  startedIn = signOutCount
+): Promise<T> {
   const token = getAccessToken();
   const { timeoutMs, ...init } = options;
   const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
@@ -105,7 +126,7 @@ async function request<T>(path: string, options: RequestInit & { timeoutMs?: num
   const skipRefreshRetry = path.startsWith("/api/v1/auth/login") || path.startsWith("/api/v1/auth/refresh");
   if (res.status === 401 && allowRefreshRetry && !skipRefreshRetry) {
     const refreshed = await refreshAccessToken();
-    if (refreshed) return request<T>(path, options, false);
+    if (refreshed) return request<T>(path, options, false, startedIn);
   }
 
   const json = (await res.json().catch(() => null)) as Envelope<T> | null;
@@ -118,6 +139,8 @@ async function request<T>(path: string, options: RequestInit & { timeoutMs?: num
     }
     throw new ApiRequestError(res.status, errorMessageOf(json?.error), json?.error?.code);
   }
+  // Reads only: a save that went through must not be reported as failed.
+  if (!init.method || init.method === "GET") stopIfSignedOutSince(startedIn);
   return json.data;
 }
 
@@ -126,7 +149,11 @@ export const FEEDBACK_PENDING_CODE = "FEEDBACK_PENDING";
 /** window event fired with { attemptId } when that happens. */
 export const FEEDBACK_PENDING_EVENT = "taskezy:feedback-pending";
 
-async function requestWithMeta<T>(path: string, allowRefreshRetry = true): Promise<{ data: T[]; meta: Envelope<T[]>["meta"] }> {
+async function requestWithMeta<T>(
+  path: string,
+  allowRefreshRetry = true,
+  startedIn = signOutCount
+): Promise<{ data: T[]; meta: Envelope<T[]>["meta"] }> {
   const token = getAccessToken();
   const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
     credentials: "include",
@@ -140,13 +167,14 @@ async function requestWithMeta<T>(path: string, allowRefreshRetry = true): Promi
   // path.
   if (res.status === 401 && allowRefreshRetry) {
     const refreshed = await refreshAccessToken();
-    if (refreshed) return requestWithMeta<T>(path, false);
+    if (refreshed) return requestWithMeta<T>(path, false, startedIn);
   }
 
   const json = (await res.json().catch(() => null)) as Envelope<T[]> | null;
   if (!res.ok || !json?.success) {
     throw new ApiRequestError(res.status, errorMessageOf(json?.error), json?.error?.code);
   }
+  stopIfSignedOutSince(startedIn);
   return { data: json.data, meta: json.meta };
 }
 
@@ -167,13 +195,19 @@ export async function refreshAccessToken(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     const previousToken = getAccessToken();
+    const startedIn = signOutCount;
+    // Signed out meanwhile: this answer must not bring the old session back, or
+    // end the next person's. (A sign-out still waiting may need it to finish.)
+    const isOver = () => signOutCount !== startedIn && !pendingLogout;
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/api/v1/auth/refresh`, { method: "POST", credentials: "include" });
+      if (isOver()) return false;
       if (!res.ok) {
         setAccessToken(null);
         return false;
       }
       const json = await res.json();
+      if (isOver()) return false;
       const newToken: string = json.data.accessToken;
       // An admin changed this person's access: end the session and say so.
       const change = accessChangeBetween(previousToken, newToken);
@@ -183,14 +217,14 @@ export async function refreshAccessToken(): Promise<boolean> {
           credentials: "include",
           headers: { Authorization: `Bearer ${newToken}` }
         }).catch(() => { /* signed out here either way */ });
-        setAccessToken(null);
+        clearApiSession();
         saveAccessChange(change);
         return false;
       }
       setAccessToken(newToken);
       return true;
     } catch {
-      setAccessToken(null);
+      if (!isOver()) setAccessToken(null);
       return false;
     }
   })();
@@ -224,6 +258,7 @@ export type ApiLoginResult =
   | { otpRequired: true; challengeId: string; maskedEmail: string };
 
 export async function apiLogin(email: string, password: string): Promise<ApiLoginResult> {
+  await pendingLogout;
   const data = await request<
     { otpRequired: true; challengeId: string; email: string } | { otpRequired?: false; accessToken: string; user: ApiUser }
   >("/api/v1/auth/login", {
@@ -251,6 +286,7 @@ export async function apiResendLoginOtp(challengeId: string): Promise<void> {
 // "Sign in with Google": sends the ID token Google gave the browser; the
 // server verifies it and answers exactly like a password login.
 export async function apiGoogleLogin(credential: string): Promise<ApiUser> {
+  await pendingLogout;
   const data = await request<{ accessToken: string; user: ApiUser }>("/api/v1/auth/google", {
     method: "POST",
     body: JSON.stringify({ credential })
@@ -260,11 +296,13 @@ export async function apiGoogleLogin(credential: string): Promise<ApiUser> {
 }
 
 export async function apiLogout(): Promise<void> {
-  try {
-    await request("/api/v1/auth/logout", { method: "POST" });
-  } finally {
+  signOutCount += 1; // from this moment, not only once the server has answered
+  const sent = request("/api/v1/auth/logout", { method: "POST" }).finally(() => {
     setAccessToken(null);
-  }
+    pendingLogout = null;
+  });
+  pendingLogout = sent.then(() => {}, () => {}); // never fails: signed out here either way
+  await sent;
 }
 
 // HRMS (Dastak): a one-time pass that signs the current person in there (lib/hrms.ts).
@@ -281,6 +319,7 @@ export function isApiSessionActive(): boolean {
 }
 
 export function clearApiSession(): void {
+  signOutCount += 1;
   setAccessToken(null);
 }
 
@@ -365,9 +404,13 @@ const MAX_PAGE_SIZE = 500;
 export async function apiListAllLeads(): Promise<ApiLeadRow[]> {
   const all: ApiLeadRow[] = [];
   let page = 1;
+  const startedIn = signOutCount;
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const { data, meta } = await requestWithMeta<ApiLeadRow>(`/api/v1/leads?page=${page}&pageSize=${MAX_PAGE_SIZE}`);
+    const { data, meta } = await waitOutRateLimit(() => {
+      stopIfSignedOutSince(startedIn); // the wait can outlast the session
+      return requestWithMeta<ApiLeadRow>(`/api/v1/leads?page=${page}&pageSize=${MAX_PAGE_SIZE}`);
+    });
     all.push(...data);
     if (!meta || page >= meta.totalPages) break;
     page += 1;

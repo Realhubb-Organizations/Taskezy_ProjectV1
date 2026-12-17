@@ -8,6 +8,7 @@ import {
   apiResendLoginOtp,
   apiGoogleLogin,
   apiLogout,
+  getSignOutCount,
   apiGetMe,
   apiListAllLeads,
   apiGetLead,
@@ -101,6 +102,7 @@ import {
   apiSubmitCallFeedback,
   ApiCallAttemptRow
 } from "@/lib/apiClient";
+import { NO_LOAD_YET, loadFailed, loadFinished, loadRetrying, type LoadState } from "@/lib/campaignTable";
 import { ALL_DATA_TOPICS, EMPTY_DATA_VERSION, useThrottledOnChange, type DataTopic, type DataVersion } from "@/lib/liveRefresh";
 import { usePresenceHeartbeat } from "@/lib/usePresenceHeartbeat";
 import { Capacitor } from "@capacitor/core";
@@ -608,6 +610,12 @@ interface AppState {
   pendingCallAttempt: ApiCallAttemptRow | null;
   adSpendRecords: AdSpendRecord[];
   adLevelSpendRecords: AdLevelSpendRecord[];
+  // Whether the two lists above have loaded / failed, apart from the rest of
+  // the bulk load (isDataLoading), so Campaigns doesn't wait for every lead.
+  adSpendLoad: LoadState;
+  adLevelSpendLoad: LoadState;
+  /** Loads both campaign lists again (Retry on Campaigns). */
+  reloadCampaignData: () => Promise<void>;
   refetchAdLevelSpend: () => Promise<void>;
   triggerAdSpendSync: () => Promise<ApiAdSpendSyncTriggerResult>;
   bulkImportLeads: (input: BulkImportLeadsApiInput) => Promise<BulkImportLeadsApiResult>;
@@ -1157,9 +1165,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
-  const [pendingCallAttempt, setPendingCallAttempt] = useState<ApiCallAttemptRow | null>(null);
+  // Kept when its agent signs out, so signing out is no way around the form, but
+  // shown only to that agent (never over the sign-in page or to the next person).
+  const [openCallAttempt, setPendingCallAttempt] = useState<ApiCallAttemptRow | null>(null);
+  const pendingCallAttempt = openCallAttempt && openCallAttempt.caller_user_id === currentUser?.id ? openCallAttempt : null;
   const [adSpendRecords, setAdSpendRecords] = useState<AdSpendRecord[]>([]);
   const [adLevelSpendRecords, setAdLevelSpendRecords] = useState<AdLevelSpendRecord[]>([]);
+  const [adSpendLoad, setAdSpendLoad] = useState<LoadState>(NO_LOAD_YET);
+  const [adLevelSpendLoad, setAdLevelSpendLoad] = useState<LoadState>(NO_LOAD_YET);
 
   // True from the moment a session starts (fresh login or a restored one)
   // until loadAllRealData's first pass for it finishes. Login/session-restore
@@ -1174,11 +1187,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // See dataLoadError on AppContextType — distinct from an empty org.
   const [dataLoadError, setDataLoadError] = useState(false);
 
+  // Campaign spend (per campaign, and per ad). Each list loads on its own, so
+  // one failing doesn't empty the other. Never throws: a failure is reported
+  // through the load states and the previous rows stay.
+  // Only the newest run counts, so a slow older one can't undo a Retry.
+  const campaignRunRef = useRef(0);
+  const dataRunRef = useRef(0);
+  const reloadCampaignData = async () => {
+    const run = ++campaignRunRef.current;
+    const isLatest = () => run === campaignRunRef.current;
+    setAdSpendLoad(loadRetrying);
+    setAdLevelSpendLoad(loadRetrying);
+    await Promise.all([
+      apiListAdSpend()
+        .then(rows => { if (!isLatest()) return; setAdSpendRecords(rows.map(mapApiAdSpendToFrontend)); setAdSpendLoad(loadFinished()); })
+        .catch(err => { console.warn("Could not load campaign spend:", err); if (isLatest()) setAdSpendLoad(loadFailed); }),
+      apiListAdLevelSpend()
+        .then(rows => { if (!isLatest()) return; setAdLevelSpendRecords(rows.map(mapApiAdLevelSpendToFrontend)); setAdLevelSpendLoad(loadFinished()); })
+        .catch(err => { console.warn("Could not load ad-level spend:", err); if (isLatest()) setAdLevelSpendLoad(loadFailed); })
+    ]);
+  };
+
+  // Signed out: everything loaded for that person goes back to its starting
+  // value, so the next person on this tab, who may have less access, never sees
+  // it. Replies still on their way are refused in apiClient (signOutCount), and
+  // the run counters stop an old load from reporting into the next session.
+  // (Held call feedback clears in its own effect; the open call-feedback form
+  // stays for the same person, see openCallAttempt.)
+  useEffect(() => {
+    if (currentUser) return;
+    campaignRunRef.current += 1;
+    dataRunRef.current += 1;
+    setAllLeads([]);
+    setUsers([]);
+    setProperties([]);
+    setResaleUnits([]);
+    setPendingTasks([]);
+    setNotifications([]);
+    setAttendanceRecords([]);
+    setReimbursements([]);
+    setTimesheets([]);
+    setInvoices([]);
+    setCalendarEvents([]);
+    setAdSpendRecords([]);
+    setAdLevelSpendRecords([]);
+    setAdSpendLoad(NO_LOAD_YET);
+    setAdLevelSpendLoad(NO_LOAD_YET);
+    setTenantSettings(null);
+    setMetaConnected(false);
+    setIsDataLoading(true);
+    setDataLoadError(false);
+  }, [currentUser]);
+
   // Real backend integration (Taskezy-Server) — every domain below is fetched
   // from the real database. Nothing in this file falls back to mock data.
   const loadAllRealData = async (user?: User | null) => {
+    // A load left over from the person who just signed out must not fill in, or
+    // fail, the next person's session. With two loads for the same person
+    // (pull-to-refresh), both fill the lists and the newest reports the state.
+    const startedIn = getSignOutCount();
+    const isSignedOut = () => getSignOutCount() !== startedIn;
+    const run = ++dataRunRef.current;
+    const isOld = () => isSignedOut() || run !== dataRunRef.current;
     setIsDataLoading(true);
     setDataLoadError(false);
+    // /ad-spend and /meta/connections are Admin + Marketing only (same as
+    // Campaigns, see layout.tsx's checkUserAccess) — other roles keep the
+    // empty defaults rather than eating a guaranteed 403.
+    const canSeeCampaigns = user?.role === "ADMIN" || isMarketing(user);
+    // Asked for first, not after every lead: Campaigns only needs these, and
+    // the last calls of a load are the ones the rate limit refuses.
+    const campaignData = canSeeCampaigns ? reloadCampaignData() : Promise.resolve();
     try {
       // Each list loads on its own (allSettled): one failing endpoint — e.g.
       // a 500 or 429 on resale units — used to throw away EVERY list and
@@ -1204,6 +1283,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListTimesheets>>) : apiListTimesheets(),
         apiGetTenantSettings()
       ]);
+      if (isSignedOut()) return;
       const failed: string[] = [];
       const use = <T,>(r: PromiseSettledResult<T>, name: string, apply: (v: T) => void) => {
         if (r.status === "fulfilled") apply(r.value);
@@ -1220,23 +1300,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       use(timesheetsR, "timesheets", v => setTimesheets(v.map(mapApiTimesheetToFrontend)));
       use(tenantR, "tenant settings", v => setTenantSettings(mapApiTenantSettingsToFrontend(v)));
       // The CRM can't work without these two — flag it so pages can say so.
-      if (failed.includes("leads") || failed.includes("users")) setDataLoadError(true);
+      if (!isOld() && (failed.includes("leads") || failed.includes("users"))) setDataLoadError(true);
 
-      // /api/v1/ad-spend and /api/v1/meta/connections are Admin + Marketing
-      // only (same as Campaigns, see layout.tsx's checkUserAccess) — only
-      // attempt them for those, other roles keep the empty/false defaults
-      // rather than eating a guaranteed 403. These used to sit inside the
-      // Promise.all above, which meant a single 403 from either one on a
-      // Manager/Member session failed EVERY call in the batch, so nothing
-      // loaded anywhere in the app for non-admin roles.
-      if (user?.role === "ADMIN" || isMarketing(user)) {
-        try {
-          const [apiAdSpend, apiAdLevelSpend] = await Promise.all([apiListAdSpend(), apiListAdLevelSpend()]);
-          setAdSpendRecords(apiAdSpend.map(mapApiAdSpendToFrontend));
-          setAdLevelSpendRecords(apiAdLevelSpend.map(mapApiAdLevelSpendToFrontend));
-        } catch {
-          // Non-fatal — Campaigns page will still show real state on its own fetch.
-        }
+      // isDataLoading still covers the campaign lists too (Home, Reports, Settings).
+      await campaignData;
+      if (canSeeCampaigns) {
         try {
           const connections = await apiListMetaConnections();
           setMetaConnected(connections.some(c => c.status === "ACTIVE"));
@@ -1248,9 +1316,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Server unreachable or session invalid. Nothing to fall back to
       // anymore — surfaced as empty lists in the UI, not fake data.
       console.warn("Could not load real data from the API:", err);
-      setDataLoadError(true);
+      if (!isOld()) setDataLoadError(true);
     } finally {
-      setIsDataLoading(false);
+      if (!isOld()) setIsDataLoading(false);
     }
   };
 
@@ -1260,6 +1328,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refetchAdLevelSpend = async () => {
     const apiAdLevelSpend = await apiListAdLevelSpend();
     setAdLevelSpendRecords(apiAdLevelSpend.map(mapApiAdLevelSpendToFrontend));
+    setAdLevelSpendLoad(loadFinished());
   };
 
   // Admin CRM Data Calling's bulk Excel upload. The server queues this
@@ -1616,7 +1685,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Manager/Member session's adspend bump doesn't eat a guaranteed 403.
   useThrottledOnChange(dataVersion.adspend, 30_000, () => {
     if (!currentUser || (currentUser.role !== "ADMIN" && !isMarketing(currentUser))) return;
-    apiListAdSpend().then((rows) => setAdSpendRecords(rows.map(mapApiAdSpendToFrontend))).catch(() => { /* keep the previous list */ });
+    apiListAdSpend().then((rows) => { setAdSpendRecords(rows.map(mapApiAdSpendToFrontend)); setAdSpendLoad(loadFinished()); }).catch(() => { /* keep the previous list */ });
   });
   // Full reload of the bulk-loaded leads (Data Calling, dashboard cards read
   // these) — only for bulk changes, where fetching each changed lead one by
@@ -2119,6 +2188,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
     if (isApiSessionActive()) {
       apiLogout().catch(() => {});
+    } else {
+      clearApiSession();
     }
   };
 
@@ -2950,6 +3021,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openHeldCallFeedback,
         adSpendRecords,
         adLevelSpendRecords,
+        adSpendLoad,
+        adLevelSpendLoad,
+        reloadCampaignData,
         refetchAdLevelSpend,
         triggerAdSpendSync,
         bulkImportLeads,
