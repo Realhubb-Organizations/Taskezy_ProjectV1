@@ -8,6 +8,7 @@ import NativeStatusBar from "@/components/NativeStatusBar";
 import { DialogProvider } from "@/components/ui/DialogProvider";
 import CallFeedbackGate from "@/components/CallFeedbackGate";
 import UpdatePrompt from "@/components/UpdatePrompt";
+import AccessChangedNotice from "@/components/AccessChangedNotice";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -45,6 +46,7 @@ export default function RootLayout({
               {children}
               <CallFeedbackGate />
               <UpdatePrompt />
+              <AccessChangedNotice />
             </AppProvider>
           </DialogProvider>
         </SkeletonTheme>

@@ -6,12 +6,13 @@ import { useApp, User, Role } from "@/context/AppContext";
 import { ShieldCheck, Edit, X, AlertTriangle, Eye, EyeOff, CheckCircle, Plus } from "lucide-react";
 import { TableRowsSkeleton } from "@/components/ui/Skeletons";
 import { useDialog } from "@/components/ui/DialogProvider";
+import { isSuperAdminUser } from "@/lib/superAdmin";
 import { useMakeUserInactive } from "@/components/dashboard/useMakeUserInactive";
 import FieldError, { fieldErrorClass } from "@/components/ui/FieldError";
 import { collectErrors, normalizeIndianMobile, phoneInputProps, sanitizePhoneInput, validateEmail, validatePassword, validatePersonName, validatePhone, validateText } from "@/lib/validation";
 
 export default function AdminPage() {
-  const { users, activeRole, updateUserFields, addTeamMember, isDataLoading } = useApp();
+  const { users, currentUser, activeRole, updateUserFields, addTeamMember, isDataLoading } = useApp();
   const { toast } = useDialog();
 
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
@@ -407,7 +408,7 @@ export default function AdminPage() {
                   >
                     <option value="AGENT">AGENT (Sales/IT/Mktg)</option>
                     <option value="FINANCE">FINANCE OPS</option>
-                    <option value="ADMIN">GLOBAL ADMIN</option>
+                    {isSuperAdminUser(currentUser?.email) && <option value="ADMIN">GLOBAL ADMIN</option>}
                   </select>
                 </div>
               </div>

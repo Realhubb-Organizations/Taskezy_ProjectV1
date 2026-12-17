@@ -4,6 +4,7 @@
  * lead", so a router that loses blockViewOnlyWrites would let them edit.
  * Run via `npm run guard:access` (part of `npm run build`).
  */
+import { isOutdatedAccess, noteAccessChange } from "../src/utils/currentAccess";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,5 +36,28 @@ assert.equal(hasSalesTrackerAccess({ ...user("AGENT", "SALES"), email: "Bhavuk@r
 for (const other of [user("AGENT", "MARKETING"), user("AGENT", "SALES"), user("ADMIN", "HR"), user("ADMIN", null), null]) {
   assert.equal(hasSalesTrackerAccess(other), false);
 }
+
+// Add User and Edit User can both give Admin access, so each must stay behind the Super Admin check.
+const usersRoutes = readFileSync(join(__dirname, "../src/modules/users/users.routes.ts"), "utf8");
+assert.match(
+  usersRoutes,
+  /req\.body\.role !== existing\.role\) \{\s+if \(!\(await repo\.isSuperAdmin\(req\.user!\.sub\)\)\)/,
+  "users.routes.ts lost the Super Admin check on changing a user's role"
+);
+assert.match(
+  usersRoutes,
+  /req\.body\.role === "ADMIN" && !\(await repo\.isSuperAdmin\(req\.user!\.sub\)\)/,
+  "users.routes.ts lost the Super Admin check on creating an admin"
+);
+
+// After an access change, only tokens issued up to then are refused: a token
+// issued later is always trusted, so nobody can be locked out.
+const held = { sub: "u1", name: "A", role: "ADMIN", department: "SALES", roleType: "MEMBER" };
+const nowSeconds = Math.floor(Date.now() / 1000);
+noteAccessChange("u1", { role: "AGENT", department: "MARKETING", roleType: "MEMBER" });
+assert.equal(isOutdatedAccess({ ...held, iat: nowSeconds - 60 }), true);
+assert.equal(isOutdatedAccess({ ...held, role: "AGENT", department: "MARKETING", iat: nowSeconds }), false);
+assert.equal(isOutdatedAccess({ ...held, iat: nowSeconds + 60 }), false);
+assert.equal(isOutdatedAccess({ ...held, sub: "u2", iat: nowSeconds - 60 }), false);
 
 console.log("✅ View-only access guard passed");

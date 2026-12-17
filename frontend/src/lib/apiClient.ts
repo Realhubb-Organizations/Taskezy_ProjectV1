@@ -6,6 +6,7 @@
 // circular dependency even though leadSummaryStats.ts itself imports a type
 // from AppContext.tsx, which imports functions from this very file.
 import type { LeadSummaryStats } from "@/lib/leadSummaryStats";
+import { accessChangeBetween, saveAccessChange } from "./accessChange";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "./qualifiedLeads";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
@@ -165,6 +166,7 @@ let refreshPromise: Promise<boolean> | null = null;
 export async function refreshAccessToken(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
+    const previousToken = getAccessToken();
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/api/v1/auth/refresh`, { method: "POST", credentials: "include" });
       if (!res.ok) {
@@ -172,7 +174,20 @@ export async function refreshAccessToken(): Promise<boolean> {
         return false;
       }
       const json = await res.json();
-      setAccessToken(json.data.accessToken);
+      const newToken: string = json.data.accessToken;
+      // An admin changed this person's access: end the session and say so.
+      const change = accessChangeBetween(previousToken, newToken);
+      if (change) {
+        await fetchWithTimeout(`${API_BASE_URL}/api/v1/auth/logout`, {
+          method: "POST",
+          credentials: "include",
+          headers: { Authorization: `Bearer ${newToken}` }
+        }).catch(() => { /* signed out here either way */ });
+        setAccessToken(null);
+        saveAccessChange(change);
+        return false;
+      }
+      setAccessToken(newToken);
       return true;
     } catch {
       setAccessToken(null);
@@ -1088,6 +1103,8 @@ export function apiCreateUser(input: CreateUserApiInput): Promise<ApiFullUser> {
 }
 
 export interface EditUserApiInput {
+  /** Gives or removes Admin access; Super Admin only. */
+  role?: "ADMIN" | "AGENT";
   firstName?: string;
   lastName?: string;
   email?: string;

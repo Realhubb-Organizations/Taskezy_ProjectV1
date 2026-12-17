@@ -4,12 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp, User, Role, mapApiUserDirectoryEntryToFrontendUser } from "@/context/AppContext";
-import { isMarketing } from "@/lib/viewOnlyAccess";
+import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import StuckCallsButton from "@/components/dashboard/StuckCallsButton";
 import { isSuperAdminUser } from "@/lib/superAdmin";
 import {
   apiDisconnectMeta,
   apiGetMetaConnectUrl,
+  apiListLeadsPage,
   apiListMetaConnections,
   ApiMetaConnection,
   apiListGoogleAdsAccounts,
@@ -143,6 +144,8 @@ export default function SettingsPage() {
   // admin account — so other admins don't see controls that would 403.
   const canManageUser = (u: { id: string; role: string }) =>
     u.role !== "ADMIN" || isSuperAdmin || u.id === currentUser?.id;
+  // Giving or removing Admin access: Super Admin only, never on their own account.
+  const canSetLicense = (u: { id: string }) => isSuperAdmin && u.id !== currentUser?.id;
   const { toast, confirm: confirmDialog } = useDialog();
 
   // Marketing only views the connected Meta / Google accounts here.
@@ -475,6 +478,7 @@ export default function SettingsPage() {
   const [addErrors, setAddErrors] = useState<UserFormErrors>({});
   const [editErrors, setEditErrors] = useState<UserFormErrors>({});
   const [department, setDepartment] = useState<User["department"]>(undefined);
+  const [license, setLicense] = useState<Role>("AGENT");
   const [addSaving, setAddSaving] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const clearAddError = (k: keyof UserFormErrors) => setAddErrors(prev => (prev[k] || prev._form ? { ...prev, [k]: undefined, _form: undefined } : prev));
@@ -728,6 +732,7 @@ export default function SettingsPage() {
     setEmail(user.email || "");
     setDesignation(user.designation || "");
     setDepartment(user.department);
+    setLicense(user.role);
     setRoleType(user.role_type || "Member");
     setStatus(user.status || "ACTIVE");
     // Blank = keep the current password; it's only reset when one is typed.
@@ -767,7 +772,27 @@ export default function SettingsPage() {
         setTimeout(() => setUsersRefreshKey(k => k + 1), 400);
         return;
       }
-      await updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, status, managerId || null, email.trim(), department);
+      // Ask before giving or removing Admin access, and before someone who
+      // still holds leads becomes view only (Marketing / HR).
+      const newRole = canSetLicense(selectedUser) && license !== selectedUser.role && license !== "FINANCE" ? license : undefined;
+      const becomesViewOnly = isViewOnly({ role: newRole ?? selectedUser.role, department }) && !isViewOnly(selectedUser);
+      const leadsHeld = becomesViewOnly ? (await apiListLeadsPage(1, 1, { assignedAgentId: [selectedUser.id] })).totalCount : 0;
+      if (newRole || leadsHeld > 0) {
+        const first = firstName.trim();
+        const ok = await confirmDialog({
+          title: newRole === "ADMIN" ? `Make ${first} an Admin?` : newRole ? (selectedUser.role === "ADMIN" ? `Remove ${first}'s Admin access?` : `Change ${first}'s access?`) : `Move ${first} to ${department === "HR" ? "HR" : "Marketing"}?`,
+          message: [
+            newRole === "ADMIN" ? `${first} will be able to see and change all leads, campaigns, reports, settings and non-admin users.` : "",
+            newRole === "AGENT" ? `${first} will only have the access of their department${becomesViewOnly ? ", and won't be able to edit leads" : ""}.` : "",
+            leadsHeld > 0 ? `${first} still holds ${leadsHeld} lead${leadsHeld === 1 ? "" : "s"}. Reassign ${leadsHeld === 1 ? "it" : "them"} first, because ${first} won't be able to edit ${leadsHeld === 1 ? "it" : "them"} after this.` : "",
+            `${first} will be logged out and must log in again.`
+          ].filter(Boolean).join(" "),
+          confirmLabel: newRole === "ADMIN" ? "Make Admin" : leadsHeld > 0 ? "Move Anyway" : selectedUser.role === "ADMIN" ? "Remove Admin" : "Change Access",
+          danger: newRole !== "ADMIN"
+        });
+        if (!ok) return;
+      }
+      await updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, status, managerId || null, email.trim(), department, newRole);
       setSuccessMsg(`Successfully updated ${firstName.trim()} ${lastName.trim()}${passwordHash ? " and set a new password" : ""}.`);
       setSelectedUser(null);
       setTimeout(() => setSuccessMsg(""), 5000);
@@ -2194,7 +2219,7 @@ export default function SettingsPage() {
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">SaaS License Type</label>
                   <SearchableSelect
-                    options={LICENSE_OPTIONS}
+                    options={LICENSE_OPTIONS.filter(o => o.value !== "ADMIN" || isSuperAdmin)}
                     value={addRole}
                     onChange={(v) => setAddRole(v as Role)}
                     searchPlaceholder="Search license types..."
@@ -2322,10 +2347,14 @@ export default function SettingsPage() {
                   <SearchableSelect
                     options={DEPARTMENT_OPTIONS}
                     value={department ?? ""}
-                    onChange={(v) => setDepartment(v as User["department"])}
+                    onChange={(v) => {
+                      setDepartment(v as User["department"]);
+                      // Marketing and HR are normally not Admins; the license below can be set back.
+                      if (canSetLicense(selectedUser) && license === "ADMIN" && (v === "MARKETING" || v === "HR")) setLicense("AGENT");
+                    }}
                     searchPlaceholder="Search departments..."
                   />
-                  {selectedUser.role === "ADMIN" && (
+                  {selectedUser.role === "ADMIN" && !canSetLicense(selectedUser) && (
                     <p className="text-[9px] text-slate-400 mt-1">Admins keep full access in any department.</p>
                   )}
                 </div>
@@ -2370,6 +2399,19 @@ export default function SettingsPage() {
                   )}
                 </div>
               </div>
+
+              {canSetLicense(selectedUser) && selectedUser.status !== "INACTIVE" && (
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase">SaaS License Type</label>
+                  <SearchableSelect
+                    options={LICENSE_OPTIONS.filter(o => o.value !== "FINANCE" || selectedUser.role === "FINANCE")}
+                    value={license}
+                    onChange={(v) => setLicense(v as Role)}
+                    searchPlaceholder="Search license types..."
+                  />
+                  <p className="text-[9px] text-slate-400 mt-1">GLOBAL ADMIN has full access in any department. Only the Super Admin can change this.</p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase">Reports To</label>

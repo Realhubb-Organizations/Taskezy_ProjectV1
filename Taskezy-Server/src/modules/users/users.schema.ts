@@ -53,6 +53,9 @@ export const createUserSchema = z.object({
 });
 
 export const editUserSchema = z.object({
+  // Gives or removes Admin access. Super Admin only, and never on their own
+  // account (checked in users.routes.ts).
+  role: z.enum(["ADMIN", "AGENT"]).optional(),
   firstName: personName(100).optional(),
   lastName: personName(100, 1).optional().or(z.literal("")),
   // The login identifier (auth.service.ts matches on this column) — Admin

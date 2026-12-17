@@ -17,7 +17,8 @@ export interface ConfirmOptions {
   title: string;
   message?: React.ReactNode;
   confirmLabel?: string;
-  cancelLabel?: string;
+  /** null: no Cancel button, for a message that only needs an OK. */
+  cancelLabel?: string | null;
   /** Red confirm button, for deletes and other destructive actions. */
   danger?: boolean;
 }
@@ -149,7 +150,7 @@ function DialogModal({ dialog, onClose }: { dialog: ActiveDialog; onClose: (resu
   const opts = dialog.opts;
   const danger = dialog.kind === "confirm" && dialog.opts.danger;
   const confirmLabel = opts.confirmLabel ?? (isPrompt ? "Save" : "Confirm");
-  const cancelLabel = dialog.kind === "confirm" ? dialog.opts.cancelLabel ?? "Cancel" : "Cancel";
+  const cancelLabel = dialog.kind === "confirm" ? (dialog.opts.cancelLabel === undefined ? "Cancel" : dialog.opts.cancelLabel) : "Cancel";
 
   return (
     <div
@@ -209,13 +210,15 @@ function DialogModal({ dialog, onClose }: { dialog: ActiveDialog; onClose: (resu
           )}
         </div>
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={cancel}
-            className="ui-btn ui-btn-secondary"
-          >
-            {cancelLabel}
-          </button>
+          {cancelLabel !== null && (
+            <button
+              type="button"
+              onClick={cancel}
+              className="ui-btn ui-btn-secondary"
+            >
+              {cancelLabel}
+            </button>
+          )}
           <button
             type="submit"
             className={`ui-btn ui-btn-primary ${danger ? "bg-red-600 hover:bg-red-700" : " "}`}

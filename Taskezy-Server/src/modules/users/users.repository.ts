@@ -229,6 +229,7 @@ export async function create(input: CreateUserInput): Promise<string> {
 }
 
 export interface EditUserInput {
+  role?: "ADMIN" | "AGENT";
   firstName?: string;
   lastName?: string;
   email?: string;
@@ -245,7 +246,7 @@ export async function update(id: string, input: EditUserInput): Promise<void> {
   const sets: string[] = [];
   const params: unknown[] = [];
   const columnMap: Record<string, string> = {
-    firstName: "first_name", lastName: "last_name", email: "email", designation: "designation",
+    role: "role", firstName: "first_name", lastName: "last_name", email: "email", designation: "designation",
     roleType: "role_type", department: "department", status: "status", managerId: "manager_id",
     canBulkUploadCrmLeads: "can_bulk_upload_crm_leads", canBulkChangeLeadProperty: "can_bulk_change_lead_property"
   };

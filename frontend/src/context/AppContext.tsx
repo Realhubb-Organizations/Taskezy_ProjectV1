@@ -112,6 +112,7 @@ import { todayIso, toIsoDate } from "@/components/ui/DateRangePicker";
 import { consumePendingCallDial } from "@/lib/callTrigger";
 import { setPhoneMaskingUser } from "@/lib/maskPII";
 import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
+import { onAccessChange } from "@/lib/accessChange";
 
 // --- Types ---
 export type Role = "ADMIN" | "FINANCE" | "AGENT";
@@ -659,7 +660,8 @@ interface AppActions {
     status: "ACTIVE" | "INACTIVE",
     managerId?: string | null,
     email?: string,
-    department?: User["department"]
+    department?: User["department"],
+    role?: "ADMIN" | "AGENT"
   ) => Promise<void>;
   setCurrentUserPasswordActive: () => void;
   /** Completes the forced-password-reset flow: verifies currentPassword server-side, then sets newPassword. */
@@ -1453,6 +1455,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // An admin changed this person's access (lib/accessChange.ts): signed out
+  // here too, and the layout then sends them to the login page.
+  useEffect(() => onAccessChange(() => {
+    clearApiSession();
+    setCurrentUser(null);
+  }), []);
+
   // Connectivity & Edge Sync Simulation
   const [isOnline, setIsOnline] = useState(true);
   const [pendingSyncQueue, setPendingSyncQueue] = useState<any[]>([]);
@@ -1940,7 +1949,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     status: "ACTIVE" | "INACTIVE",
     managerId?: string | null,
     email?: string,
-    department?: User["department"]
+    department?: User["department"],
+    role?: "ADMIN" | "AGENT"
   ) => {
     if (isApiSessionActive() && isRealId(userId)) {
       await apiEditUser(userId, {
@@ -1951,7 +1961,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         roleType: roleType === "Manager" ? "MANAGER" : "MEMBER",
         status,
         managerId: managerId !== undefined ? (managerId || null) : undefined,
-        department
+        department,
+        role
       });
       // Only when the admin typed a new one — a profile edit no longer
       // resets the password (it used to, to whatever was in the box).
@@ -1966,6 +1977,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           last_name: lastName,
           ...(email ? { email, company_email: email } : {}),
           ...(department ? { department } : {}),
+          ...(role ? { role } : {}),
           name: `${firstName} ${lastName}`.trim(),
           designation,
           role_type: roleType,

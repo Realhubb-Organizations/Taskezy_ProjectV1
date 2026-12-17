@@ -6,6 +6,7 @@ import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { ApiError } from "../../utils/ApiError";
 import { AccessTokenPayload } from "../../utils/tokens";
 import { isViewOnly } from "../../config/viewOnlyAccess";
+import { noteAccessChange } from "../../utils/currentAccess";
 import { hashPassword } from "../../utils/password";
 import { createUserSchema, editUserSchema, listUsersQuerySchema, resetPasswordSchema, userIdParamSchema, updateOwnEodReportTimeSchema } from "./users.schema";
 import * as repo from "./users.repository";
@@ -110,6 +111,9 @@ usersRouter.post(
   requireRole("ADMIN"),
   validate({ body: createUserSchema }),
   asyncHandler(async (req, res) => {
+    if (req.body.role === "ADMIN" && !(await repo.isSuperAdmin(req.user!.sub))) {
+      throw ApiError.forbidden("Only the Super Admin can create an admin account.");
+    }
     if (req.body.managerId && !(await repo.isActiveManager(req.body.managerId))) {
       throw ApiError.badRequest("managerId must be an active user with roleType MANAGER.");
     }
@@ -166,6 +170,16 @@ usersRouter.patch(
       }
     }
 
+    // Giving or removing Admin access: Super Admin only, and not on their own
+    // account, so they can't lock themselves out.
+    if (req.body.role !== undefined && req.body.role !== existing.role) {
+      if (!(await repo.isSuperAdmin(req.user!.sub))) {
+        throw ApiError.forbidden("Only the Super Admin can give or remove Admin access.");
+      }
+      if (existing.id === req.user!.sub) throw ApiError.badRequest("You can't change your own Admin access.");
+      if (existing.status !== "ACTIVE") throw ApiError.badRequest("An inactive user's access can't be changed.");
+    }
+
     // Inactive is one-way: an inactive user is never made active again.
     // Making someone inactive goes through POST /:id/deactivate (its own
     // checks: not yourself, not the last admin).
@@ -192,7 +206,11 @@ usersRouter.patch(
       }
       throw err;
     }
-    sendOk(res, await repo.findById(req.params.id));
+    const updated = await repo.findById(req.params.id);
+    if (updated && (updated.role !== existing.role || updated.department !== existing.department || updated.role_type !== existing.role_type)) {
+      noteAccessChange(updated.id, { role: updated.role, department: updated.department, roleType: updated.role_type });
+    }
+    sendOk(res, updated);
   })
 );
 
