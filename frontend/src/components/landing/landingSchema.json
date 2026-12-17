@@ -1,0 +1,85 @@
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://taskezy.in/#org",
+      "name": "Taskezy",
+      "url": "https://taskezy.in/",
+      "logo": "https://taskezy.in/landing/logo-dark.webp"
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://taskezy.in/#site",
+      "url": "https://taskezy.in/",
+      "name": "Taskezy",
+      "publisher": {
+        "@id": "https://taskezy.in/#org"
+      },
+      "inLanguage": "en-IN"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Taskezy CRM",
+      "applicationCategory": "BusinessApplication",
+      "applicationSubCategory": "Real estate CRM",
+      "operatingSystem": "Web",
+      "url": "https://taskezy.in/",
+      "description": "Real estate CRM that connects Meta, Google, ChatGPT and affiliate ad accounts, and includes reporting, data calling, campaigns, finance ROI, payroll and HRMS.",
+      "offers": {
+        "@type": "Offer",
+        "price": "499",
+        "priceCurrency": "INR",
+        "description": "Starting price per user per month"
+      },
+      "publisher": {
+        "@id": "https://taskezy.in/#org"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "How much does Taskezy cost?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Taskezy starts at ₹499 per user per month. Your final price depends on team size and the verticals you switch on, such as Finance, payroll and HRMS."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which ad platforms can I connect to Taskezy?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Meta Ads, Google Ads, ChatGPT ads, affiliate networks and other lead sources, with multiple ad accounts per platform, plug and play."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How secure are my leads in Taskezy?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Access follows each person's role: salespeople see only their own leads and managers see their team's. A manager's lead export needs a reason and is recorded."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does Taskezy compare with a competitor?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Taskezy starts at ₹499 per user per month and adds finance ROI, payroll and HRMS with salesperson performance tracking to lead management and reporting."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Who is Taskezy built for?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Real estate developers, channel partners, small businesses and individual agents who buy leads from multiple ad platforms."
+          }
+        }
+      ]
+    }
+  ]
+}

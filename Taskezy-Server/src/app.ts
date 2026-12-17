@@ -36,6 +36,7 @@ import { tasksRouter } from "./modules/tasks/tasks.routes";
 import { missedRecordsRouter } from "./modules/missed-records/missedRecords.routes";
 import { teamReportRouter } from "./modules/reports/teamReport.routes";
 import { reportExportsRouter } from "./modules/reports/reportExports.routes";
+import { demoRequestsRouter } from "./modules/demo-requests/demoRequests.routes";
 import { broadcastOnWrite } from "./utils/dataChanged";
 
 export function createApp(): Express {
@@ -124,6 +125,9 @@ export function createApp(): Express {
   // top-level mount, not nested under /api/v1/leads, so it never runs through
   // that router's blanket requireAuth (leads.routes.ts:26).
   app.use("/api/v1/integrations/sheet-leads", sheetImportRouter);
+
+  // Public: the landing page's "Book a demo" form.
+  app.use("/api/v1/demo-requests", demoRequestsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -98,3 +98,13 @@ export const refreshRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, error: { code: "RATE_LIMITED", message: "Too many refresh attempts, please try again later" } }
 });
+
+// Public "Book a demo" form: each request emails the support inbox.
+export const demoRequestRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  skipFailedRequests: true, // a typo or a failed email shouldn't use up the visitor's tries
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: { code: "RATE_LIMITED", message: "Too many requests, please try again later" } }
+});
