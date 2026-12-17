@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useApp } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { useSearchParams, useRouter } from "next/navigation";
 import { AlertTriangle, Clock } from "lucide-react";
@@ -41,10 +42,10 @@ function ReportsPageContent() {
 
   // Marketing spend/CPL/campaign data and other managers' team performance
   // aren't a Manager's or Member's concern — hide both tabs entirely for
-  // non-admins, and don't let a direct ?tab=marketing/?tab=manager URL
+  // them (Marketing and HR see all three), and don't let a direct ?tab=marketing/?tab=manager URL
   // bypass that (defense in depth, not just hidden buttons —
   // ManagerReports.tsx also independently scopes its own data server-role-side).
-  const visibleTabs = isAdmin ? MAIN_TABS : MAIN_TABS.filter(t => t.key === "agent");
+  const visibleTabs = isAdmin || isViewOnly(currentUser) ? MAIN_TABS : MAIN_TABS.filter(t => t.key === "agent");
 
   const requestedTab = (searchParams.get("tab") as (typeof MAIN_TABS)[number]["key"]) || "agent"; // opens on Team Reports
   const activeTab = visibleTabs.some(t => t.key === requestedTab) ? requestedTab : visibleTabs[0].key;

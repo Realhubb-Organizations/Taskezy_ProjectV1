@@ -5,6 +5,7 @@ import { sendOk } from "../../utils/apiResponse";
 import { query } from "../../db/pool";
 import { findDirectReportIds } from "../users/users.repository";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { canSeeMissedTaskCount } from "../leads/leads.handover";
 import { REACHED_FOLLOWUP_OR_SITE_VISIT_SQL } from "../leads/leadStatusTransitions";
 import { FEEDBACK_PENDING_LOG_PREFIX } from "../call-attempts/feedbackLock";
@@ -20,7 +21,7 @@ tasksRouter.use(requireAuth);
 // than imported, same precedent as those two (not exported from either
 // module). undefined = unrestricted (Admin/Finance).
 async function scopedUserIdsForCaller(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT") return undefined;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
   if (caller.roleType === "MEMBER") return [caller.sub];
   if (caller.roleType === "MANAGER") {
     const reportIds = await findDirectReportIds(caller.sub);

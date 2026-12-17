@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth";
+import { requireAuth, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
@@ -12,7 +12,7 @@ import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 
 export const callLogRouter = Router();
 
-callLogRouter.use(requireAuth);
+callLogRouter.use(requireAuth, blockViewOnlyWrites);
 
 /**
  * Same three-way split as leads.service.ts's scopeForCaller (Admin/Finance

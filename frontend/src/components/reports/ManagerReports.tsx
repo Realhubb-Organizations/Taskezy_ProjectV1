@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { AlertTriangle, FileText, Home, Users } from "lucide-react";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import type { MarketingSource } from "@/lib/apiClient";
@@ -57,13 +58,13 @@ export default function ManagerReports({ dateRange }: { dateRange: DateRange }) 
   // Real reporting-line grouping via users.managerId (see Settings → Manage
   // Users → "Reports To") — previously this grouped leads against a hardcoded
   // name-string lookup with no connection to the actual roster.
-  // Role-scoped: ADMIN sees every manager's team; a Manager only ever sees
+  // Role-scoped: ADMIN, Marketing and HR see every manager's team; a Manager only ever sees
   // their own row (peer managers' team performance isn't their business);
   // a Member sees none of this — this used to show every manager's full
   // team breakdown to any authenticated viewer regardless of role.
   const managers = useMemo(() => {
     const all = users.filter(u => u.role_type === "Manager");
-    if (activeRole === "ADMIN") return all;
+    if (activeRole === "ADMIN" || isViewOnly(currentUser)) return all;
     if (currentUser?.role_type === "Manager") return all.filter(m => m.id === currentUser.id);
     return [];
   }, [users, activeRole, currentUser]);

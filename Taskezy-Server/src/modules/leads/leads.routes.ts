@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth, requireRole, requireAdminOrManager } from "../../middleware/auth";
+import { requireAuth, requireRole, requireAdminOrManager, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import {
@@ -21,6 +21,7 @@ import {
   leadAnalyticsStatsQuerySchema,
   leadIdParamSchema,
   leadStatsQuerySchema,
+  leadBreakdownQuerySchema,
   listLeadsQuerySchema,
   managerReportStatsQuerySchema,
   reassignLeadSchema,
@@ -51,6 +52,7 @@ import {
   getRnrCallAveragesHandler,
   getLeadHandler,
   getLeadStatsHandler,
+  getLeadBreakdownHandler,
   getManagerReportStatsHandler,
   listLeadsHandler,
   reassignLeadHandler,
@@ -65,7 +67,7 @@ import {
 
 export const leadsRouter = Router();
 
-leadsRouter.use(requireAuth);
+leadsRouter.use(requireAuth, blockViewOnlyWrites);
 
 leadsRouter.get("/", validate({ query: listLeadsQuerySchema }), asyncHandler(listLeadsHandler));
 // Admin CRM Leads tab's 7 stat cards (Total/New/RNR/Call Backs/Follow Ups/
@@ -75,6 +77,8 @@ leadsRouter.get("/", validate({ query: listLeadsQuerySchema }), asyncHandler(lis
 // leadsService.getLeadStats applies the same sales-member -> own-leads-only
 // scoping as listLeads, just not a role gate beyond being logged in.
 leadsRouter.get("/stats", validate({ query: leadStatsQuerySchema }), asyncHandler(getLeadStatsHandler));
+// Marketing Dashboard's cards, line graph and pie chart. Same scoping as /stats.
+leadsRouter.get("/breakdown", validate({ query: leadBreakdownQuerySchema }), asyncHandler(getLeadBreakdownHandler));
 // Leads Analytics tab's per-agent breakdown (LeadDashboard.tsx) — same
 // no-extra-role-gate reasoning as /stats above; a Member calling this
 // directly just gets their own single-row self-scoped result.

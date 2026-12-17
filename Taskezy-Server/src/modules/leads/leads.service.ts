@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { QUALIFIED_STATUS_CODES } from "./qualifiedLeads";
 import { query, withTransaction } from "../../db/pool";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { ApiError } from "../../utils/ApiError";
 import * as repo from "./leads.repository";
 import { CreateLeadInput } from "./leads.repository";
@@ -13,7 +14,7 @@ import { findPropertyIdBySheetSource, findPropertyIdByGoogleCampaignName, findBy
 import { pickAgentForProperty, createPropertyAgentPicker } from "../properties/properties.assignment";
 import { broadcastLeadChanged, broadcastManyLeadsChanged } from "./leads.realtime";
 import { publishToUser } from "../../utils/sseHub";
-import { HANDOVER_NOTE_PREFIX } from "./leads.handover";
+import { canSeeMissedTaskCount, HANDOVER_NOTE_PREFIX } from "./leads.handover";
 import { normalizeTypedLeadPhone } from "../../utils/validation";
 import { logger } from "../../utils/logger";
 import { SALES_TRACKER_EMAILS } from "../../config/salesTracker";
@@ -32,7 +33,7 @@ import { assertTransitionAllowed, LeadStatusCode, REVIVED_CODE } from "./leadSta
  * to, or undefined for "no restriction" (Finance/Admin).
  */
 export async function scopeForCaller(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT") return undefined;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
   if (caller.roleType === "MEMBER") return [caller.sub];
   if (caller.roleType === "MANAGER") {
     const reportIds = await usersRepo.findDirectReportIds(caller.sub);
@@ -374,6 +375,22 @@ export async function getLeadAnalyticsStats(caller: AccessTokenPayload, filter: 
   });
 }
 
+/** Marketing Dashboard's cards and charts — same caller scoping and filters as getLeadStats, so the numbers agree. */
+export async function getLeadBreakdown(caller: AccessTokenPayload, filter: {
+  dateFrom?: string; dateTo?: string; sourceBucket?: string[]; excludeBulkUpload?: boolean;
+}) {
+  const scopedToAgentIds = await scopeForCaller(caller);
+  const rows = await repo.getLeadBreakdown({ ...filter, scopedToAgentIds });
+  return rows.map(r => ({
+    day: r.day,
+    propertyId: r.property_id,
+    propertyName: r.property_name,
+    status: r.status_code,
+    source: r.source_bucket,
+    count: Number(r.count)
+  }));
+}
+
 export interface PropertyAnalyticsStats {
   propertyId: string | null;
   total: number;
@@ -473,7 +490,7 @@ export async function getAgentReportStats(caller: AccessTokenPayload, filter: {
     allocatedSpend: Number(row.allocated_spend),
     missedLeads: Number(row.missed_leads),
     missedFollowups,
-    totalMissedTasks: (caller.role === "ADMIN" || caller.roleType === "MANAGER") ? Number(row.total_missed_tasks) : undefined
+    totalMissedTasks: canSeeMissedTaskCount(caller) ? Number(row.total_missed_tasks) : undefined
   };
 }
 

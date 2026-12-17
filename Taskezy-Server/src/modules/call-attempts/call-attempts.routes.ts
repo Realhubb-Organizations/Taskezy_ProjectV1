@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireAdminOrManager } from "../../middleware/auth";
+import { requireAuth, requireAdminOrManager, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk } from "../../utils/apiResponse";
@@ -18,7 +18,7 @@ import { FEEDBACK_PENDING_LOG_PREFIX, FEEDBACK_PENDING_OUTCOME, FEEDBACK_REOPENE
 
 export const callAttemptsRouter = Router();
 
-callAttemptsRouter.use(requireAuth);
+callAttemptsRouter.use(requireAuth, blockViewOnlyWrites);
 
 const SELECT = `
   SELECT id, lead_id, caller_user_id, channel, started_at, ended_at, duration_seconds, status, outcome, notes, created_at

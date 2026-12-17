@@ -8,6 +8,7 @@ import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import MissedTaskReport from "./MissedTaskReport";
 import { useApp } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { DateRange, REPORTS_ALL_TIME_START, reportsAllTimeRange } from "./DateRangeFilter";
 import DateRangePicker from "@/components/ui/DateRangePicker";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
@@ -336,7 +337,8 @@ export default function TeamReports({ dateRange, onDateRangeChange, initialAgent
   const { toast } = useDialog();
   // Clicking a lead row anywhere on this tab opens the lead's details.
   const quickView = useLeadQuickView();
-  const isAdmin = activeRole === "ADMIN";
+  // Marketing and HR read this report exactly as an admin does.
+  const isAdmin = activeRole === "ADMIN" || isViewOnly(currentUser);
   const isManager = !isAdmin && currentUser?.role_type === "Manager";
   // The pinned filter row's height, so card headings stick right under it.
   const pinnedFilterRow = usePinnedFilterRow<HTMLDivElement>();

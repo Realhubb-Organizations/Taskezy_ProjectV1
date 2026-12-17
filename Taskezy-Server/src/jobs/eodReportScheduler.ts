@@ -31,7 +31,8 @@ interface DueUser {
  * is typically 'MEMBER' by default, not a distinct value, and Finance
  * users don't make CRM calls at all. So only role = 'ADMIN' (company
  * digest) or role = 'AGENT' (role_type decides Member-vs-Manager) are
- * claimed — Finance is excluded entirely, same exclusion precedent as
+ * claimed — Marketing and HR (view only) make no calls either, so they
+ * are skipped. Finance is excluded entirely, same exclusion precedent as
  * users.repository.ts's own `role_type IS DISTINCT FROM 'MANAGER' AND
  * role <> 'ADMIN'` branch.
  */
@@ -42,6 +43,7 @@ async function notifyEodReports(): Promise<void> {
      FROM tenant_settings t
      WHERE u.status = 'ACTIVE'
        AND u.role IN ('ADMIN', 'AGENT')
+       AND NOT (u.role = 'AGENT' AND COALESCE(u.department::text, '') IN ('MARKETING', 'HR'))
        AND (now() AT TIME ZONE $1)::time >= COALESCE(u.eod_report_time, t.eod_report_time)
        AND (u.eod_notified_date IS NULL OR u.eod_notified_date < (now() AT TIME ZONE $1)::date)
      RETURNING u.id, u.role, u.role_type, u.first_name, u.last_name`,

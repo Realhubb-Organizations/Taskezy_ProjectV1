@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState, useRef } from "react";
 import LeadRowActionsMenu from "./LeadRowActionsMenu";
 import { createPortal } from "react-dom";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { apiGetDistinctCampaigns, apiGetLead, LeadListFilters } from "@/lib/apiClient";
 import LeadDetailDrawer from "./LeadDetailDrawer";
 import { openOnRowClick, LEAD_ROW_CLASS } from "@/lib/rowClick";
@@ -292,16 +293,18 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose, showCa
   showCampaign?: boolean;
 }) {
   const { currentUser, users, activeRole, recordCallEnded, recordWhatsAppOpened } = useApp();
-  const campaignCol = showCampaign ?? activeRole === "ADMIN";
+  const viewOnly = isViewOnly(currentUser); // Marketing / HR: the admin's view, no editing
+  const asAdmin = activeRole === "ADMIN" || viewOnly;
+  const campaignCol = showCampaign ?? (activeRole === "ADMIN" || (viewOnly && !!currentUser?.canViewCampaigns));
   const handleDrillStatusChange = useLeadStatusChange();
   // RNR/Call Back/Followup/Site Visit Scheduled are gated behind a
   // blocking popup (LeadScheduleModal below) before handleDrillStatusChange
   // (which already handles the Booked deal-value prompt) actually runs.
   const statusScheduler = useLeadStatusScheduler(handleDrillStatusChange);
-  const callAllowed = canTriggerLeadCall(activeRole === "ADMIN", currentUser?.email);
+  const callAllowed = canTriggerLeadCall(asAdmin, currentUser?.email);
   const handleCall = (lead: Lead) => {
     triggerLeadCall(lead, {
-      isAdmin: activeRole === "ADMIN",
+      isAdmin: asAdmin,
       userEmail: currentUser?.email,
       onCallEnded: (leadId, startedAt, durationSeconds) => {
         recordCallEnded(leadId, startedAt, durationSeconds).catch((err) =>
@@ -312,7 +315,7 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose, showCa
   };
   const handleWhatsApp = (lead: Lead) => {
     triggerLeadWhatsApp(lead, {
-      isAdmin: activeRole === "ADMIN",
+      isAdmin: asAdmin,
       senderName: currentUser?.name,
       onReturn: (leadId) => {
         recordWhatsAppOpened(leadId).catch((err) => console.warn("Could not record WhatsApp feedback gate:", err));

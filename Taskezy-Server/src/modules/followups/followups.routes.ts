@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth";
+import { requireAuth, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
@@ -11,6 +11,7 @@ import { findDirectReportIds, findById as findUserById } from "../users/users.re
 import { getAssignedAgentId } from "../leads/leads.repository";
 import { canSeeMissedTaskCount } from "../leads/leads.handover";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { assertNoScheduleConflict } from "./scheduleConflict";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
@@ -24,7 +25,7 @@ export const followupsRouter = Router();
 // rather than imported since that function isn't exported (see call-log's
 // and call-attempts' own copies of this same pattern for precedent).
 async function scopedAssigneeIdsForCaller(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT") return undefined;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
   if (caller.roleType === "MEMBER") return [caller.sub];
   if (caller.roleType === "MANAGER") {
     const reportIds = await findDirectReportIds(caller.sub);
@@ -33,7 +34,7 @@ async function scopedAssigneeIdsForCaller(caller: AccessTokenPayload): Promise<s
   return undefined;
 }
 
-followupsRouter.use(requireAuth);
+followupsRouter.use(requireAuth, blockViewOnlyWrites);
 
 const SELECT = `
   SELECT fc.id, fc.scheduled_at, fc.status, fc.lead_id, fc.lead_name, fc.phone, fc.call_type,

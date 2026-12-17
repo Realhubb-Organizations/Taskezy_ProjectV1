@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FileText, Home, Users } from "lucide-react";
 import ProjectReportTable, { type ProjectReportColumn } from "./ProjectReportTable";
 import ReportNumberLink from "./ReportNumberLink";
+import ActiveCampaignsList from "./ActiveCampaignsList";
 import { usePinnedFilterRow } from "@/lib/usePinnedFilterRow";
 import { REPORT_SOURCE_OPTIONS, renderReportSourceLabel, reportTeamOptions } from "./reportFilters";
 import LeadDrillDownPanel from "@/components/crm/LeadDrillDownPanel";
@@ -11,8 +12,6 @@ import { useApp } from "@/context/AppContext";
 import { DateRange, reportsAllTimeRange } from "./DateRangeFilter";
 import DateRangePicker from "@/components/ui/DateRangePicker";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
-import { PlatformLabel } from "@/components/icons/ContactIcons";
-import TablePagination, { usePagination } from "@/components/ui/TablePagination";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { formatCurrency } from "@/lib/reportMetrics";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
@@ -213,8 +212,6 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
     />
   );
 
-  const { pageRows: campaignPageRows, paginationProps: campaignPaginationProps } = usePagination(stats.activeCampaignList, 10, filtersKey);
-
   // Filter buttons carry a blue icon (per the mockup).
   const filterIcon = (Icon: typeof Home) => <Icon className="h-4 w-4 text-blue-600 shrink-0" />;
 
@@ -309,39 +306,7 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
 
       {/* The selected card's list */}
       {selectedCard === "Active Campaigns" ? (
-        <div className="bg-white rounded-2xl shadow-md border border-slate-100 animate-fade-in overflow-clip">
-          <div className="sticky-card-head px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="ui-title">Active Campaigns</h3>
-            <button onClick={() => setSelectedCard(null)} className="text-[11px] font-bold text-slate-400 hover:text-slate-700">
-              Close ✕
-            </button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse min-w-[520px]">
-              <thead>
-                <tr className="border-b border-slate-200 font-bold text-slate-800">
-                  <th className="px-4 py-3 whitespace-nowrap">Campaign</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Source</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Amount Spend</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {campaignPageRows.length === 0 ? (
-                  <tr><td colSpan={3} className="px-4 py-8 text-center text-slate-400 italic">No active campaigns for these filters.</td></tr>
-                ) : (
-                  campaignPageRows.map(c => (
-                    <tr key={c.name}>
-                      <td className="px-4 py-3 text-slate-800 font-semibold [overflow-wrap:anywhere]">{c.name}</td>
-                      <td className="px-4 py-3"><PlatformLabel text={c.platform === "GOOGLE" ? "Google" : "Meta"} /></td>
-                      <td className="px-4 py-3 text-slate-700 tabular-nums">{formatCurrency(c.spend)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <TablePagination {...campaignPaginationProps} rowLabel="Campaign" />
-        </div>
+        <ActiveCampaignsList campaigns={stats.activeCampaignList} resetKey={filtersKey} onClose={() => setSelectedCard(null)} />
       ) : (
         <LeadDrillDownPanel showCampaign={canSeeCampaigns}
           title={selectedCard}

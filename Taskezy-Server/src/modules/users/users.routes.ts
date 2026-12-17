@@ -5,6 +5,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { ApiError } from "../../utils/ApiError";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { hashPassword } from "../../utils/password";
 import { createUserSchema, editUserSchema, listUsersQuerySchema, resetPasswordSchema, userIdParamSchema, updateOwnEodReportTimeSchema } from "./users.schema";
 import * as repo from "./users.repository";
@@ -38,7 +39,7 @@ usersRouter.use(requireAuth);
 // Finance, the only roles with a real reason to browse the whole company's
 // reporting chain — e.g. Settings "Manage Users").
 async function reportingLineVisibleIds(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT") return undefined;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
   if (caller.roleType === "MANAGER") {
     const reportIds = await repo.findDirectReportIds(caller.sub);
     return [caller.sub, ...reportIds];

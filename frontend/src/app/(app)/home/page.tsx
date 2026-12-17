@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useApp } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { apiGetLeadStats, apiListFollowupsPage } from "@/lib/apiClient";
 import { ChevronRight } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
@@ -93,7 +94,7 @@ export default function HomePage() {
   const isAdmin = currentUser?.role === "ADMIN";
   const hrmsUrl = hrmsUrlFor(currentUser?.email);
   const scopedAgentIds = useMemo(() => {
-    if (isAdmin || !currentUser) return undefined;
+    if (isAdmin || !currentUser || isViewOnly(currentUser)) return undefined;
     const ids = new Set([currentUser.id]);
     if (currentUser.role_type === "Manager") {
       users.filter(u => u.managerId === currentUser.id).forEach(u => ids.add(u.id));

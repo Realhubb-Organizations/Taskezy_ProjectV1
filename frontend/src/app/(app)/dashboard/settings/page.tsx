@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp, User, Role, mapApiUserDirectoryEntryToFrontendUser } from "@/context/AppContext";
+import { isMarketing } from "@/lib/viewOnlyAccess";
 import StuckCallsButton from "@/components/dashboard/StuckCallsButton";
 import { isSuperAdminUser } from "@/lib/superAdmin";
 import {
@@ -70,7 +71,8 @@ const DEPARTMENT_OPTIONS = [
   { value: "SALES", label: "SALES" },
   { value: "TECH", label: "IT / TECH" },
   { value: "MARKETING", label: "MARKETING" },
-  { value: "FINANCE", label: "FINANCE" }
+  { value: "FINANCE", label: "FINANCE" },
+  { value: "HR", label: "HR" }
 ];
 const ROLE_TYPE_OPTIONS = ["Member", "Manager"];
 const LICENSE_OPTIONS = [
@@ -120,6 +122,7 @@ const DEPT_BADGE: Record<string, string> = {
   TECH: "bg-indigo-50 text-indigo-700 border-indigo-100",
   MARKETING: "bg-pink-50 text-pink-700 border-pink-100",
   FINANCE: "bg-emerald-50 text-emerald-700 border-emerald-100",
+  HR: "bg-amber-50 text-amber-700 border-amber-100",
   ADMIN: "bg-violet-50 text-violet-700 border-violet-100"
 };
 
@@ -142,15 +145,18 @@ export default function SettingsPage() {
     u.role !== "ADMIN" || isSuperAdmin || u.id === currentUser?.id;
   const { toast, confirm: confirmDialog } = useDialog();
 
+  // Marketing only views the connected Meta / Google accounts here.
+  const marketing = isMarketing(currentUser);
+  const tabs: readonly Tab[] = marketing ? ["Connected Apps"] : TABS;
   const initialTabParam = searchParams.get("tab");
-  const initialTab = (TABS as readonly string[]).includes(initialTabParam || "") ? (initialTabParam as Tab) : "Connected Apps";
+  const initialTab = (tabs as readonly string[]).includes(initialTabParam || "") ? (initialTabParam as Tab) : "Connected Apps";
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
 
   // Deep-links from the sidebar (?tab=HRMS / ?tab=Finance) should re-select the tab
   // even when this page instance is already mounted (client-side navigation).
   useEffect(() => {
     const t = searchParams.get("tab");
-    if (t && (TABS as readonly string[]).includes(t)) {
+    if (t && (tabs as readonly string[]).includes(t)) {
       setActiveTab(t as Tab);
     }
   }, [searchParams]);
@@ -235,7 +241,7 @@ export default function SettingsPage() {
   const [metaBanner, setMetaBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const loadMetaConnections = async () => {
-    if (activeRole !== "ADMIN") {
+    if (activeRole !== "ADMIN" && !marketing) {
       setMetaConnectionsLoaded(true);
       return;
     }
@@ -327,7 +333,7 @@ export default function SettingsPage() {
   const [googleCheckError, setGoogleCheckError] = useState(false);
 
   const loadGoogleAccounts = async () => {
-    if (activeRole !== "ADMIN") {
+    if (activeRole !== "ADMIN" && !marketing) {
       setGoogleAccountsLoaded(true);
       return;
     }
@@ -359,7 +365,7 @@ export default function SettingsPage() {
   const integrationSummaries: IntegrationSummary[] = [
     { key: "meta", name: "Meta Ads", active: activeMetaConnections.length > 0, kind: "meta" },
     { key: "google", name: "Google Ads", active: activeGoogleAccounts.length > 0, kind: "google" },
-    ...integrations.map((it, idx): IntegrationSummary => ({ key: `placeholder-${idx}`, name: it.name, active: it.status.includes("Active"), kind: "placeholder", placeholderIdx: idx }))
+    ...(marketing ? [] : integrations).map((it, idx): IntegrationSummary => ({ key: `placeholder-${idx}`, name: it.name, active: it.status.includes("Active"), kind: "placeholder", placeholderIdx: idx }))
   ];
   const integrationActiveCount = integrationSummaries.filter(s => s.active).length;
   const integrationInactiveCount = integrationSummaries.length - integrationActiveCount;
@@ -456,7 +462,7 @@ export default function SettingsPage() {
   const [addEmail, setAddEmail] = useState("");
   const [addPhone, setAddPhone] = useState("");
   const [addDesignation, setAddDesignation] = useState("Sales Associate");
-  const [addDepartment, setAddDepartment] = useState<"SALES" | "TECH" | "MARKETING" | "FINANCE">("SALES");
+  const [addDepartment, setAddDepartment] = useState<"SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR">("SALES");
   const [addRoleType, setAddRoleType] = useState<"Manager" | "Member">("Member");
   const [addRole, setAddRole] = useState<Role>("AGENT");
   const [addPassword, setAddPassword] = useState("");
@@ -550,7 +556,8 @@ export default function SettingsPage() {
   // Manage Users is the CRM's user directory (admins, sales managers, sales
   // agents) unless the HRMS/Finance side is open — including for an admin,
   // whose default activeSystem is "ADMIN". There, with no card picked, the
-  // list is still limited to CRM people ("crm"), never IT/Marketing/Finance.
+  // list is limited to people with CRM access ("crm": admins, Sales,
+  // Marketing and HR), never IT/Finance.
   const isCrmUserDirectory = activeSystem !== "HRMS" && activeSystem !== "FINANCE";
   const effectiveUserGroup = isCrmUserDirectory ? (userGroup ?? "crm") : null;
   useEffect(() => {
@@ -926,7 +933,7 @@ export default function SettingsPage() {
           instead of overflowing the page horizontally. */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-sm overflow-x-auto">
         <div className="flex gap-1 min-w-max">
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const Icon = TAB_ICONS[t];
             return (
               <button
@@ -1284,13 +1291,13 @@ export default function SettingsPage() {
                     className="bg-white border border-slate-200 rounded-lg pl-8 pr-3 py-2 text-xs font-semibold text-slate-700 w-48 focus:outline-none focus:border-brand-500"
                   />
                 </div>
-                <button
+                {!marketing && <button
                   onClick={handleRequestIntegration}
                   className="ui-btn ui-btn-primary"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add Integration
-                </button>
+                </button>}
               </div>
             </div>
 
@@ -1330,7 +1337,7 @@ export default function SettingsPage() {
               )}
 
               {/* Need another integration CTA */}
-              <div className="border-2 border-dashed border-slate-200 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-2">
+              {!marketing && <div className="border-2 border-dashed border-slate-200 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-2">
                 <div className="h-9 w-9 rounded-full bg-slate-100 flex items-center justify-center">
                   <Plus className="h-4.5 w-4.5 text-slate-500" />
                 </div>
@@ -1344,7 +1351,7 @@ export default function SettingsPage() {
                 >
                   Request Integration
                 </button>
-              </div>
+              </div>}
             </div>
           </div>
         );
@@ -2153,7 +2160,7 @@ export default function SettingsPage() {
                   <SearchableSelect
                     options={DEPARTMENT_OPTIONS}
                     value={addDepartment}
-                    onChange={(v) => setAddDepartment(v as "SALES" | "TECH" | "MARKETING" | "FINANCE")}
+                    onChange={(v) => setAddDepartment(v as "SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR")}
                     searchPlaceholder="Search departments..."
                   />
                 </div>

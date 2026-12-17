@@ -35,7 +35,7 @@ export default function AdminPage() {
   const [addEmail, setAddEmail] = useState("");
   const [addPhone, setAddPhone] = useState("");
   const [addDesignation, setAddDesignation] = useState("Sales Associate");
-  const [addDepartment, setAddDepartment] = useState<"SALES" | "TECH" | "MARKETING" | "FINANCE">("SALES");
+  const [addDepartment, setAddDepartment] = useState<"SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR">("SALES");
   const [addRoleType, setAddRoleType] = useState<"Manager" | "Member">("Member");
   const [addRole, setAddRole] = useState<Role>("AGENT");
   const [addPassword, setAddPassword] = useState("");
@@ -361,13 +361,14 @@ export default function AdminPage() {
                   <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Department</label>
                   <select
                     value={addDepartment}
-                    onChange={(e) => setAddDepartment(e.target.value as "SALES" | "TECH" | "MARKETING" | "FINANCE")}
+                    onChange={(e) => setAddDepartment(e.target.value as "SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR")}
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700 focus:outline-none"
                   >
                     <option value="SALES">SALES</option>
                     <option value="TECH">IT / TECH</option>
                     <option value="MARKETING">MARKETING</option>
                     <option value="FINANCE">FINANCE</option>
+                    <option value="HR">HR</option>
                   </select>
                 </div>
                 <div>

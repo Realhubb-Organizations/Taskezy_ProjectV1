@@ -5,6 +5,7 @@ import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
+import { isMarketing } from "@/lib/viewOnlyAccess";
 import {
   apiListMetaConnections,
   apiGetMetaConnectUrl,
@@ -183,7 +184,10 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   const key: IntegrationKey = keyParam === "google" ? "google" : "meta";
   const info = INTEGRATION_INFO[key];
 
-  const { activeRole, users, leads, isDataLoading } = useApp();
+  const { activeRole, currentUser, users, leads, isDataLoading } = useApp();
+  // Marketing may look at the connections; only an Admin changes them.
+  const isAdmin = activeRole === "ADMIN";
+  const canView = isAdmin || isMarketing(currentUser);
   const { adSpendRecords } = useApp();
   const { toast, confirm: confirmDialog } = useDialog();
 
@@ -201,7 +205,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   const [pageTableRowsPerPage, setPageTableRowsPerPage] = useState(PAGE_TABLE_SIZE);
 
   const loadMetaConnections = async () => {
-    if (activeRole !== "ADMIN") {
+    if (!canView) {
       setMetaConnectionsLoaded(true);
       return;
     }
@@ -250,7 +254,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   };
 
   // Live Page states from Meta (connected / connection lost / ready / disconnected) and the Sync.
-  const metaPages = useMetaPageStatuses(key === "meta" && activeRole === "ADMIN");
+  const metaPages = useMetaPageStatuses(key === "meta" && isAdmin);
   const metaPageState = new Map((metaPages.statuses?.pages ?? []).map(p => [p.pageId, p]));
   const [metaSyncing, setMetaSyncing] = useState(false);
   const handleSyncMeta = async (pageIds?: string[]) => {
@@ -343,7 +347,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   const [googleCheckError, setGoogleCheckError] = useState(false);
 
   const loadGoogleAccounts = async () => {
-    if (key !== "google" || activeRole !== "ADMIN") {
+    if (key !== "google" || !canView) {
       setGoogleAccountsLoaded(true);
       return;
     }
@@ -409,7 +413,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
     return `${base}/api/v1/meta/webhook`;
   }, []);
 
-  const notConnectedSection = key === "meta" && activeRole === "ADMIN" ? (
+  const notConnectedSection = key === "meta" && isAdmin ? (
     <NotConnectedPages
       pages={metaPages.statuses?.pages ?? []}
       loading={metaPages.loading}
@@ -438,7 +442,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
               className="bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-xs font-semibold text-slate-700 w-48 focus:outline-none focus:border-brand-500"
             />
           </div>
-          {key === "meta" && (
+          {key === "meta" && isAdmin && (
             <button
               onClick={handleConnectMeta}
               disabled={metaLoading}
@@ -458,13 +462,13 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
               <th className="px-5 py-2.5">Status</th>
               <th className="px-5 py-2.5">{key === "meta" ? "Leads (Last 30 Days)" : "Spend Synced"}</th>
               <th className="px-5 py-2.5">{key === "meta" ? "Last Lead" : "Connected Since"}</th>
-              {key === "meta" && <th className="px-5 py-2.5 text-right">Actions</th>}
+              {key === "meta" && isAdmin && <th className="px-5 py-2.5 text-right">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 font-semibold">
             {key === "meta" ? (
               pagedMetaConnections.length === 0 ? (
-                <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400 italic">No connected Pages{pageSearch ? " match your search" : " yet"}.</td></tr>
+                <tr><td colSpan={isAdmin ? 6 : 5} className="px-5 py-8 text-center text-slate-400 italic">No connected Pages{pageSearch ? " match your search" : " yet"}.</td></tr>
               ) : (
                 pagedMetaConnections.map(c => (
                   <tr key={c.id}>
@@ -479,12 +483,12 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                       {isDataLoading ? <LineSkeleton width={24} height={12} /> : leadsForPageLast30Days(c.page_name)}
                     </td>
                     <td className="px-5 py-3 text-slate-500">{lastLeadForPage(c) ? formatDateTime(lastLeadForPage(c)) : "No leads yet"}</td>
-                    <td className="px-5 py-3 text-right">
+                    {isAdmin && <td className="px-5 py-3 text-right">
                       <RowActionsMenu
                         label="Page actions"
                         actions={[{ label: "Disconnect", icon: <Unplug className="h-4 w-4" />, onClick: () => handleDisconnectMeta(c.id, c.page_name), danger: true }]}
                       />
-                    </td>
+                    </td>}
                   </tr>
                 ))
               )
@@ -563,7 +567,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
         </div>
       )}
 
-      {activeRole !== "ADMIN" ? (
+      {!canView ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 text-xs text-slate-500 italic">
           Only an Admin can view integration details.
         </div>
@@ -631,7 +635,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                 <p className="text-[10px] text-slate-500 font-bold whitespace-nowrap">{key === "meta" ? "Total Leads" : "Total Spend Synced"}</p>
               </div>
             </div>
-            {key === "meta" && activeRole === "ADMIN" ? (
+            {key === "meta" && isAdmin ? (
               <div className="w-full flex flex-wrap items-center justify-end gap-3 -mt-1">
                 <p className="text-[10px] text-slate-400 font-semibold flex items-center gap-1.5">
                   <span className={`h-1.5 w-1.5 rounded-full ${lastSyncedAt ? "bg-emerald-500" : "bg-slate-300"}`} />
@@ -661,7 +665,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
           <div className="border-b border-slate-200 overflow-x-auto">
             <div className="flex gap-6 text-xs font-bold text-slate-500 min-w-max">
               {key === "meta"
-                ? (["overview", "pages", "mapping", "webhooks", "sync", "settings"] as MetaTab[]).map(t => (
+                ? ((isAdmin ? ["overview", "pages", "mapping", "webhooks", "sync", "settings"] : ["overview", "pages"]) as MetaTab[]).map(t => (
                   <button
                     key={t}
                     onClick={() => setMetaTab(t)}
@@ -723,7 +727,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                   {key === "meta" ? (
                     active ? (
                       <>
-                        <button
+                        {isAdmin && <button
                           onClick={async () => {
                             const single = activeMetaConnections.length === 1;
                             if (!(await confirmDialog({
@@ -741,7 +745,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                           className="ui-btn ui-btn-secondary w-full border bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
                         >
                           Disconnect
-                        </button>
+                        </button>}
                         <div className="space-y-2.5 text-xs pt-1">
                           <div className="flex items-center gap-2"><Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" /><span className="text-slate-400 font-semibold">Connected Since</span></div>
                           <p className="font-bold text-slate-700 -mt-1.5 pl-5.5">{formatDate(firstMetaConnectedAt)}</p>
@@ -763,7 +767,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                           <p className="text-slate-400 -mt-1.5">New leads are delivered instantly — always on, can&apos;t be turned off for a webhook integration.</p>
                         </div>
                       </>
-                    ) : (
+                    ) : isAdmin && (
                       <button
                         onClick={handleConnectMeta}
                         disabled={metaLoading}
@@ -780,7 +784,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="ui-section-title">Account Information</h3>
-                    {key === "meta" && active && (
+                    {key === "meta" && active && isAdmin && (
                       <button
                         onClick={handleConnectMeta}
                         className="inline-flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 transition-colors"

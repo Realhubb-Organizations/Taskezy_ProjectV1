@@ -24,7 +24,7 @@ export const listUsersQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
   // The CRM Manage Users stat cards (Admin / Managers / Agents); same
   // definitions as the card counts on that page.
-  // "crm" = all three together (everyone the CRM's user directory shows).
+  // "crm" = all three plus Marketing and HR (everyone with CRM access).
   group: z.enum(["crm", "admin", "sales-managers", "sales-agents"]).optional(),
   // Independent of group — defaults to ACTIVE server-side (see
   // users.routes.ts) so every existing caller's behavior is unchanged.
@@ -42,7 +42,7 @@ export const createUserSchema = z.object({
   role: z.enum(["ADMIN", "FINANCE", "AGENT"]),
   roleType: z.enum(["MANAGER", "MEMBER"]).optional(),
   employmentType: z.enum(["FULL_TIME", "FREELANCER", "INTERN", "AGENCY"]).optional(),
-  department: z.enum(["SALES", "TECH", "MARKETING", "FINANCE"]).optional(),
+  department: z.enum(["SALES", "TECH", "MARKETING", "FINANCE", "HR"]).optional(),
   // Who this person reports to — nullable-by-omission (top-level managers/
   // admins have no manager). Not enforced to be role_type=MANAGER at the
   // schema level; the service layer checks that, since it needs a DB lookup.
@@ -60,7 +60,7 @@ export const editUserSchema = z.object({
   email: z.string().trim().email("Enter a valid email address").max(254).optional(),
   designation: z.string().max(200).optional(),
   roleType: z.enum(["MANAGER", "MEMBER"]).optional(),
-  department: z.enum(["SALES", "TECH", "MARKETING", "FINANCE"]).optional(),
+  department: z.enum(["SALES", "TECH", "MARKETING", "FINANCE", "HR"]).optional(),
   status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
   // null clears it (e.g. promoting someone to no longer report to anyone);
   // omitted leaves it unchanged, same convention as leads' editLeadSchema.

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useApp, mapApiPropertyToFrontend, Property, PropertyTeamAssignmentMode, LeadAssignmentMode, PropertyTeamMember } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { apiListPropertiesPage, apiAutoAssignLeadsWaitingForProperty, type PropertyKind, type PropertyListFilters } from "@/lib/apiClient";
 import {
   Search,
@@ -72,6 +73,8 @@ export default function PropertiesPage() {
   const { toast, confirm: confirmDialog } = useDialog();
   const { properties, users, leads, deleteProperty, editProperty, activeRole, currentUser, addLead, manualRefreshSignal } = useApp();
   const isAdmin = activeRole === "ADMIN";
+  // Marketing / HR see the whole team like an admin, but change nothing.
+  const viewOnly = isViewOnly(currentUser);
 
   // Drawer (view/edit) state
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
@@ -160,7 +163,7 @@ export default function PropertiesPage() {
   // sees the property's whole team (every sales member for "All Members"),
   // a Manager only their own direct reports on it; agents get no names.
   const teamMembersToList = (p: Property): { userId: string; name: string }[] => {
-    if (isAdmin) {
+    if (isAdmin || viewOnly) {
       return p.teamAssignmentMode === "CUSTOM_MEMBERS" && p.assignedTeam && p.assignedTeam.length > 0
         ? p.assignedTeam
         : salesTeam.map(u => ({ userId: u.id, name: u.name }));
@@ -169,7 +172,7 @@ export default function PropertiesPage() {
   };
 
   const teamLabelForProperty = (p: Property): string => {
-    if (isAdmin) {
+    if (isAdmin || viewOnly) {
       if (p.teamAssignmentMode === "CUSTOM_MEMBERS" && p.assignedTeam && p.assignedTeam.length > 0) {
         return p.assignedTeam.length === 1 ? p.assignedTeam[0].name : `${p.assignedTeam.length} Members`;
       }
@@ -1073,7 +1076,7 @@ export default function PropertiesPage() {
                   )}
 
                   {/* Data Calling properties never create leads here. */}
-                  {selectedProperty.kind !== "DATA_CALLING" && (
+                  {selectedProperty.kind !== "DATA_CALLING" && !viewOnly && (
                   <div className="border-t border-slate-200 pt-6 space-y-4">
                     <div>
                       <h4 className="ui-subheading">Register client interest</h4>

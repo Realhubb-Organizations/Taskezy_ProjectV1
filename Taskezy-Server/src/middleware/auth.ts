@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/ApiError";
 import { AccessTokenPayload, verifyAccessToken } from "../utils/tokens";
+import { isViewOnly, ViewOnlyDepartment } from "../config/viewOnlyAccess";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -69,4 +70,28 @@ export function requireAdminOrManager(action: string) {
     }
     next();
   };
+}
+
+/** Admins, plus users of the given view-only departments (config/viewOnlyAccess.ts) — for reads those departments' pages need. */
+export function requireAdminOrDepartment(...departments: ViewOnlyDepartment[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user) throw ApiError.unauthorized();
+    const allowed = req.user.role === "ADMIN" || (isViewOnly(req.user) && departments.some(d => d === req.user!.department));
+    if (!allowed) throw ApiError.forbidden();
+    next();
+  };
+}
+
+/**
+ * Marketing and HR see every lead but change nothing. Goes right after
+ * requireAuth on each router whose reads they get, so a route added there
+ * later is covered too. Must stay in place wherever isViewOnly widens a
+ * scope: several lead writes only check "can you see this lead".
+ */
+export function blockViewOnlyWrites(req: Request, _res: Response, next: NextFunction): void {
+  if (!req.user) throw ApiError.unauthorized();
+  if (isViewOnly(req.user) && req.method !== "GET" && req.method !== "HEAD") {
+    throw ApiError.forbidden("Your access is view only.");
+  }
+  next();
 }

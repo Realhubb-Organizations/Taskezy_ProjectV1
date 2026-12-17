@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { BOOKING_VALUE_SQL, ON_LEADS_PAGE_SQL, QUALIFIED_LEAD_SQL, QUALIFIED_STATUS_CODES, RNR_NOT_PICKED_UP_SQL, RNR_PICKED_UP_SQL, UNQUALIFIED_LEAD_SQL, UNQUALIFIED_STATUS_CODES } from "../leads/qualifiedLeads";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../middleware/auth";
+import { requireAdminOrDepartment, requireAuth } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk } from "../../utils/apiResponse";
@@ -18,11 +18,15 @@ import { canViewCampaigns, requireCampaignAccessForCampaignFilter } from "../rep
 export const adSpendRouter = Router();
 
 adSpendRouter.use(requireAuth);
-// Campaigns is admin-only (see frontend/src/app/(app)/layout.tsx's
+// Campaigns is for Admins and Marketing (see frontend/src/app/(app)/layout.tsx's
 // checkUserAccess — Sales Member/Manager are deliberately excluded there).
 // That was UI-only gating; this enforces the same boundary server-side so
 // the data can't be reached by calling the API directly.
-adSpendRouter.use(requireRole("ADMIN"));
+// HR gets only the read behind Reports → Marketing, which leaves campaign
+// names out for anyone without campaign access.
+const marketingOnly = requireAdminOrDepartment("MARKETING");
+const marketingOrHr = requireAdminOrDepartment("MARKETING", "HR");
+adSpendRouter.use((req, res, next) => (req.path === "/marketing-project-stats" ? marketingOrHr : marketingOnly)(req, res, next));
 
 adSpendRouter.get(
   "/",
@@ -752,6 +756,7 @@ adSpendRouter.get(
  */
 adSpendRouter.post(
   "/sync",
+  requireAdminOrDepartment("MARKETING"),
   asyncHandler(async (_req, res) => {
     const meta = triggerMetaAdSpendSyncNow();
     const google = triggerGoogleAdsSpendSyncNow();
