@@ -474,6 +474,7 @@ export default function SettingsPage() {
   type UserFormErrors = Partial<Record<"firstName" | "lastName" | "email" | "phone" | "designation" | "password" | "_form", string>>;
   const [addErrors, setAddErrors] = useState<UserFormErrors>({});
   const [editErrors, setEditErrors] = useState<UserFormErrors>({});
+  const [department, setDepartment] = useState<User["department"]>(undefined);
   const [addSaving, setAddSaving] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const clearAddError = (k: keyof UserFormErrors) => setAddErrors(prev => (prev[k] || prev._form ? { ...prev, [k]: undefined, _form: undefined } : prev));
@@ -726,6 +727,7 @@ export default function SettingsPage() {
     setLastName(user.last_name || user.name.split(" ")[1] || "");
     setEmail(user.email || "");
     setDesignation(user.designation || "");
+    setDepartment(user.department);
     setRoleType(user.role_type || "Member");
     setStatus(user.status || "ACTIVE");
     // Blank = keep the current password; it's only reset when one is typed.
@@ -755,7 +757,7 @@ export default function SettingsPage() {
       if (goingInactive) {
         const name = `${firstName.trim()} ${lastName.trim()}`.trim();
         // Asks first; the other edits are saved only if the admin confirms.
-        if (!(await makeUserInactive({ id: selectedUser.id, name }, () => updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, currentStatus, managerId || null, email.trim())))) {
+        if (!(await makeUserInactive({ id: selectedUser.id, name }, () => updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, currentStatus, managerId || null, email.trim(), department)))) {
           setStatus(currentStatus);
           return;
         }
@@ -765,7 +767,7 @@ export default function SettingsPage() {
         setTimeout(() => setUsersRefreshKey(k => k + 1), 400);
         return;
       }
-      await updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, status, managerId || null, email.trim());
+      await updateUserFields(selectedUser.id, firstName.trim(), lastName.trim(), passwordHash, designation.trim(), roleType, status, managerId || null, email.trim(), department);
       setSuccessMsg(`Successfully updated ${firstName.trim()} ${lastName.trim()}${passwordHash ? " and set a new password" : ""}.`);
       setSelectedUser(null);
       setTimeout(() => setSuccessMsg(""), 5000);
@@ -2314,17 +2316,31 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase">Designation</label>
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={designation}
-                  onChange={(e) => { setDesignation(e.target.value); clearEditError("designation"); }}
-                  aria-invalid={!!editErrors.designation}
-                  className={`w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-805 focus:outline-none ${fieldErrorClass(!!editErrors.designation)}`}
-                />
-                <FieldError message={editErrors.designation} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase">Department</label>
+                  <SearchableSelect
+                    options={DEPARTMENT_OPTIONS}
+                    value={department ?? ""}
+                    onChange={(v) => setDepartment(v as User["department"])}
+                    searchPlaceholder="Search departments..."
+                  />
+                  {selectedUser.role === "ADMIN" && (
+                    <p className="text-[9px] text-slate-400 mt-1">Admins keep full access in any department.</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase">Designation</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={designation}
+                    onChange={(e) => { setDesignation(e.target.value); clearEditError("designation"); }}
+                    aria-invalid={!!editErrors.designation}
+                    className={`w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-805 focus:outline-none ${fieldErrorClass(!!editErrors.designation)}`}
+                  />
+                  <FieldError message={editErrors.designation} />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

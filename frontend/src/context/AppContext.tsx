@@ -658,7 +658,8 @@ interface AppActions {
     roleType: "Manager" | "Member",
     status: "ACTIVE" | "INACTIVE",
     managerId?: string | null,
-    email?: string
+    email?: string,
+    department?: User["department"]
   ) => Promise<void>;
   setCurrentUserPasswordActive: () => void;
   /** Completes the forced-password-reset flow: verifies currentPassword server-side, then sets newPassword. */
@@ -1938,7 +1939,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     roleType: "Manager" | "Member",
     status: "ACTIVE" | "INACTIVE",
     managerId?: string | null,
-    email?: string
+    email?: string,
+    department?: User["department"]
   ) => {
     if (isApiSessionActive() && isRealId(userId)) {
       await apiEditUser(userId, {
@@ -1948,7 +1950,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         designation,
         roleType: roleType === "Manager" ? "MANAGER" : "MEMBER",
         status,
-        managerId: managerId !== undefined ? (managerId || null) : undefined
+        managerId: managerId !== undefined ? (managerId || null) : undefined,
+        department
       });
       // Only when the admin typed a new one — a profile edit no longer
       // resets the password (it used to, to whatever was in the box).
@@ -1962,6 +1965,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           first_name: firstName,
           last_name: lastName,
           ...(email ? { email, company_email: email } : {}),
+          ...(department ? { department } : {}),
           name: `${firstName} ${lastName}`.trim(),
           designation,
           role_type: roleType,
