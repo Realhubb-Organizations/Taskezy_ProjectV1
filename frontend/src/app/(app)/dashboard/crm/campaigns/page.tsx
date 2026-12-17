@@ -20,7 +20,8 @@ import {
   Building,
   Minus,
   Download,
-  RefreshCw
+  RefreshCw,
+  AlertTriangle
 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from "recharts";
 import { LineSkeleton, TableRowsSkeleton, CardListSkeleton } from "@/components/ui/Skeletons";
@@ -37,6 +38,7 @@ import {
   BOOKING_LEAD_STATUSES,
   buildCampaignsList
 } from "@/lib/campaignBuilder";
+import { NO_LOAD_YET, bothLoads, emptyCampaignsText, isLoading, loadFailed, loadFinished, loadRetrying, matchesDefaultStatus, type LoadState } from "@/lib/campaignTable";
 import { formatNextFollowup, nextCallFor } from "@/lib/followups";
 import NextCallCell from "@/components/crm/NextCallCell";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
@@ -186,7 +188,7 @@ const STATUS_DEFAULT_VISIBLE_COLUMNS: Record<StatusColumnKey, boolean> = {
 };
 
 export default function AdminCampaignsPage() {
-  const { adSpendRecords, adLevelSpendRecords, refetchAdLevelSpend, triggerAdSpendSync, isDataLoading, activeRole } = useApp();
+  const { adSpendRecords, adLevelSpendRecords, refetchAdLevelSpend, triggerAdSpendSync, adSpendLoad, adLevelSpendLoad, reloadCampaignData, activeRole } = useApp();
   const isAdmin = activeRole === "ADMIN";
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -312,6 +314,35 @@ export default function AdminCampaignsPage() {
   // Two independent fetches, matching the two buildCampaignsList call sites
   // below: one scoped to the current Date Range, one always all-time.
   const [scopedLeadStats, setScopedLeadStats] = useState<CampaignLeadStats[]>([]);
+  // Load state of this page's own requests (the campaign lists' are in
+  // AppContext), so a failed one says so instead of showing 0. The last two
+  // are only shown on the Analytics tab.
+  const [statsLoad, setStatsLoad] = useState<Record<"campaigns" | "daily" | "leads" | "statusTable" | "adLeads", LoadState>>({
+    campaigns: NO_LOAD_YET, daily: NO_LOAD_YET, leads: NO_LOAD_YET, statusTable: NO_LOAD_YET, adLeads: NO_LOAD_YET
+  });
+  // Which dates/campaigns each one's numbers are for. A failed refresh keeps
+  // them; a failed load for OTHER dates must not leave them under the new dates.
+  const statsLoadedFor = useRef<Partial<Record<keyof typeof statsLoad, string>>>({});
+  const statsStarted = (part: keyof typeof statsLoad) =>
+    setStatsLoad(prev => (prev[part].failed ? { ...prev, [part]: loadRetrying(prev[part]) } : prev));
+  const statsLoaded = (part: keyof typeof statsLoad, key: string) => {
+    statsLoadedFor.current[part] = key;
+    setStatsLoad(prev => ({ ...prev, [part]: loadFinished() }));
+  };
+  const statsFailed = (part: keyof typeof statsLoad, key: string) => {
+    const sameNumbers = statsLoadedFor.current[part] === key;
+    setStatsLoad(prev => ({ ...prev, [part]: loadFailed(sameNumbers ? prev[part] : NO_LOAD_YET) }));
+  };
+  // The list needs the spend rows and the lead counts of the same dates.
+  const campaignListLoad = bothLoads(adSpendLoad, statsLoad.campaigns);
+  const leadCountsReady = statsLoad.leads.ready && statsLoad.daily.ready;
+  const [retrySignal, setRetrySignal] = useState(0);
+  const campaignLoads = [adSpendLoad, statsLoad.campaigns, statsLoad.daily, statsLoad.leads];
+  const isCampaignDataLoading = campaignLoads.some(isLoading);
+  const retryCampaignData = () => {
+    setRetrySignal(n => n + 1);
+    void reloadCampaignData();
+  };
   // Live: other people's lead changes AND a completed Meta/Google ad-spend
   // sync cycle (background 6h or manual Sync Now) both refresh this page's
   // numbers — without "adspend", a completed sync only showed up on a
@@ -321,12 +352,14 @@ export default function AdminCampaignsPage() {
   useEffect(() => {
     let cancelled = false;
     const { dateFrom, dateTo } = campaignServerDateBounds();
+    const key = JSON.stringify([dateFrom, dateTo]);
+    statsStarted("campaigns");
     apiGetCampaignLeadStats(dateFrom, dateTo)
-      .then(result => { if (!cancelled) setScopedLeadStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
+      .then(result => { if (!cancelled) { setScopedLeadStats(result); statsLoaded("campaigns", key); } })
+      .catch(() => { if (!cancelled) statsFailed("campaigns", key); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, appliedCustomRange, leadsLive]);
+  }, [dateRange, appliedCustomRange, leadsLive, retrySignal]);
   const scopedLeadStatsMap = useMemo(
     () => new Map(scopedLeadStats.map(s => [s.campaign.toLowerCase(), s])),
     [scopedLeadStats]
@@ -339,7 +372,7 @@ export default function AdminCampaignsPage() {
       .then(result => { if (!cancelled) setAllTimeLeadStats(result); })
       .catch(() => { /* leave the previous numbers showing on a transient failure */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [retrySignal]);
   const allTimeLeadStatsMap = useMemo(
     () => new Map(allTimeLeadStats.map(s => [s.campaign.toLowerCase(), s])),
     [allTimeLeadStats]
@@ -354,12 +387,14 @@ export default function AdminCampaignsPage() {
   useEffect(() => {
     let cancelled = false;
     const { dateFrom, dateTo } = campaignServerDateBounds();
+    const key = JSON.stringify([dateFrom, dateTo]);
+    statsStarted("daily");
     apiGetCampaignDailyStats(dateFrom, dateTo)
-      .then(result => { if (!cancelled) setCampaignDailyStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
+      .then(result => { if (!cancelled) { setCampaignDailyStats(result); statsLoaded("daily", key); } })
+      .catch(() => { if (!cancelled) statsFailed("daily", key); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, appliedCustomRange, leadsLive]);
+  }, [dateRange, appliedCustomRange, leadsLive, retrySignal]);
 
   // The real, Date-Range-scoped campaigns list — each campaign's own
   // totalLeads is the sum of its real per-day leads (see
@@ -371,8 +406,8 @@ export default function AdminCampaignsPage() {
   // Dashboard and admin Leads page use for their own Total Leads card, so
   // all three agree.
   const campaignsListResult = useMemo(
-    () => buildCampaignsList(adSpendRecords.filter(recordInSelectedRange), scopedLeadStatsMap),
-    [adSpendRecords, scopedLeadStatsMap, appliedCustomRange, dateRange, today]
+    () => buildCampaignsList(campaignListLoad.ready ? adSpendRecords.filter(recordInSelectedRange) : [], scopedLeadStatsMap),
+    [campaignListLoad.ready, adSpendRecords, scopedLeadStatsMap, appliedCustomRange, dateRange, today]
   );
   const campaignsList: CampaignItem[] = campaignsListResult.items;
   // Pure Meta+Google+Other self-reported total for the same Date Range —
@@ -407,12 +442,14 @@ export default function AdminCampaignsPage() {
     let cancelled = false;
     // campaignLeadsOnly: Data Calling leads never count here — they didn't come from a campaign.
     const filters: LeadListFilters = { ...campaignServerDateBounds(), campaign: campaignFilterActive ? campaignFilters : undefined, campaignLeadsOnly: true };
+    const key = JSON.stringify(filters);
+    statsStarted("leads");
     apiGetLeadStats(filters)
-      .then(result => { if (!cancelled) setLeadsStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
+      .then(result => { if (!cancelled) { setLeadsStats(result); statsLoaded("leads", key); } })
+      .catch(() => { if (!cancelled) statsFailed("leads", key); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, appliedCustomRange, campaignFilterActive, campaignFilters, leadsLive]);
+  }, [dateRange, appliedCustomRange, campaignFilterActive, campaignFilters, leadsLive, retrySignal]);
 
   // Same real campaigns, but always all-time — a campaign's status
   // (Active/Pause/Stopped) and platform are snapshot properties of the
@@ -440,8 +477,8 @@ export default function AdminCampaignsPage() {
   // same "which campaigns are even considered" role inSelectedCampaigns
   // always played, just applied to server rows instead of per-lead.
   const campaignDailyStatsFiltered = useMemo(
-    () => campaignFilterActive ? campaignDailyStats.filter(r => selectedCampaignNames.has(r.campaign.toLowerCase())) : campaignDailyStats,
-    [campaignDailyStats, campaignFilterActive, selectedCampaignNames]
+    () => !statsLoad.daily.ready ? [] : campaignFilterActive ? campaignDailyStats.filter(r => selectedCampaignNames.has(r.campaign.toLowerCase())) : campaignDailyStats,
+    [statsLoad.daily.ready, campaignDailyStats, campaignFilterActive, selectedCampaignNames]
   );
 
   // Status-code DB bucket for each category's drill-down (matches the
@@ -620,7 +657,8 @@ export default function AdminCampaignsPage() {
     // Total Leads card above (summaryMetrics.totalLeads), same invariant
     // the old per-lead version kept, just without a per-lead platform guess
     // for this one edge-case bucket.
-    const unmatched = Math.max(0, summaryMetrics.totalLeads - matchedTotal);
+    // Only when both counts are known: one without the other would put every lead here.
+    const unmatched = leadCountsReady ? Math.max(0, summaryMetrics.totalLeads - matchedTotal) : 0;
     if (unmatched > 0) {
       const key = typeGroupBy === "Platform" ? "Other" : "Unmatched";
       if (!map[key]) map[key] = { spend: 0, leads: 0, platformLeads: 0 };
@@ -629,7 +667,7 @@ export default function AdminCampaignsPage() {
     return Object.entries(map)
       .map(([type, v]) => ({ type, spend: v.spend, leads: v.leads, platformLeads: v.platformLeads }))
       .sort((a, b) => b.spend - a.spend);
-  }, [campaignsList, campaignsListAllTime, campaignDailyStatsFiltered, campaignByName, typeGroupBy, summaryMetrics.totalLeads]);
+  }, [campaignsList, campaignsListAllTime, campaignDailyStatsFiltered, campaignByName, typeGroupBy, summaryMetrics.totalLeads, leadCountsReady]);
 
   const typeBreakdownTotal = typeBreakdown.filter(t => isTypeChecked(t.type)).reduce((acc, t) => acc + t.spend, 0);
   const typeBreakdownLeadsTotal = typeBreakdown.filter(t => isTypeChecked(t.type)).reduce((acc, t) => acc + t.leads, 0);
@@ -872,11 +910,13 @@ export default function AdminCampaignsPage() {
   const [adLevelLeadStats, setAdLevelLeadStats] = useState<AdLevelLeadStat[]>([]);
   useEffect(() => {
     let cancelled = false;
+    statsStarted("adLeads");
     apiGetAdLevelLeadStats()
-      .then(result => { if (!cancelled) setAdLevelLeadStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
+      .then(result => { if (!cancelled) { setAdLevelLeadStats(result); statsLoaded("adLeads", "all"); } })
+      .catch(() => { if (!cancelled) statsFailed("adLeads", "all"); });
     return () => { cancelled = true; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrySignal]);
   const adLevelLeadStatsMap = useMemo(() => new Map(adLevelLeadStats.map(s => [s.adId, s])), [adLevelLeadStats]);
   const qualifiedLeadsForAd = (adId: string): number => adLevelLeadStatsMap.get(adId)?.qualifiedLeads ?? 0;
   const cplForAd = (ad: DeepDiveAdRow): number => {
@@ -1003,12 +1043,14 @@ export default function AdminCampaignsPage() {
     if (breakdownTab !== "Status") return;
     let cancelled = false;
     if (!breakdownLiveRefresh.isBackground()) setStatusBreakdownLoading(true);
+    const key = JSON.stringify([statusBreakdownPage, statusBreakdownRowsPerPage, statusDateFrom, statusDateTo, breakdownCampaignFilters]);
+    statsStarted("statusTable");
     apiGetCampaignStatusBreakdown(statusBreakdownPage, statusBreakdownRowsPerPage, statusDateFrom, statusDateTo, breakdownCampaignFilters.length > 0 ? breakdownCampaignFilters : undefined)
-      .then(result => { if (!cancelled) setStatusBreakdownResult(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ })
+      .then(result => { if (!cancelled) { setStatusBreakdownResult(result); statsLoaded("statusTable", key); } })
+      .catch(() => { if (!cancelled) statsFailed("statusTable", key); })
       .finally(() => { if (!cancelled) setStatusBreakdownLoading(false); });
     return () => { cancelled = true; };
-  }, [breakdownTab, statusBreakdownPage, statusBreakdownRowsPerPage, statusDateFrom, statusDateTo, breakdownCampaignFilters, leadsLive]);
+  }, [breakdownTab, statusBreakdownPage, statusBreakdownRowsPerPage, statusDateFrom, statusDateTo, breakdownCampaignFilters, leadsLive, retrySignal]);
   const statusDateBreakdown = useMemo(() => statusBreakdownResult.rows.map(row => {
     const d = new Date(row.date);
     const dateLabel = isNaN(d.getTime()) ? row.date : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -1071,19 +1113,39 @@ export default function AdminCampaignsPage() {
   );
 
   // Filtered table rows. By default only Active campaigns (by their overall
-  // status, not just this range's); campaigns picked in the dropdown show
+  // status, not just this range's), or all of them when none is Active
+  // (lib/campaignTable.ts); campaigns picked in the dropdown show
   // whatever their status, and the Campaign Status column filter wins.
   const filteredCampaigns = useMemo(() => {
+    const statusOf = (c: CampaignItem) => campaignByName[c.name.toLowerCase()]?.status ?? c.status;
+    const statusesInRange = campaignsList.map(statusOf);
     return campaignsList.filter(c => {
-      const status = campaignByName[c.name.toLowerCase()]?.status ?? c.status;
+      const status = statusOf(c);
       const matchesSearch = !searchQuery || c.name.toLowerCase().includes(searchQuery.toLowerCase());
       const matchesStatus = selectedStatuses.length > 0
         ? selectedStatuses.includes(status)
-        : campaignFilterActive || status === "Active";
+        : campaignFilterActive || matchesDefaultStatus(status, statusesInRange);
       return matchesSearch && matchesStatus && inSelectedCampaigns(c.name);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaignsList, campaignByName, searchQuery, selectedStatuses, campaignFilterActive, selectedCampaignNames]);
+
+  // Why a campaigns table has no rows.
+  const latestSpendDay = useMemo(
+    () => adSpendRecords.reduce<string | null>((latest, r) => (latest === null || r.date > latest ? r.date : latest), null),
+    [adSpendRecords]
+  );
+  const emptyTable = {
+    load: campaignListLoad,
+    preset: selectedPreset(),
+    today: toIsoDate(today),
+    latestDay: latestSpendDay,
+    campaignsInRange: campaignsList.length
+  };
+  const emptyTableText = emptyCampaignsText(emptyTable);
+  const showLoadFailed = campaignLoads.some(l => l.failed) || (activeTab === "Analytics" && (
+    adLevelSpendLoad.failed || statsLoad.adLeads.failed || (breakdownTab === "Status" && statsLoad.statusTable.failed)
+  ));
 
   const currentPageClamped = Math.min(currentPage, Math.max(1, Math.ceil(filteredCampaigns.length / rowsPerPage)));
   const paginatedCampaigns = filteredCampaigns.slice((currentPageClamped - 1) * rowsPerPage, currentPageClamped * rowsPerPage);
@@ -1126,6 +1188,18 @@ export default function AdminCampaignsPage() {
         </div>
       </div>
 
+      {/* A refused or failed request must not look like "no campaigns". */}
+      {showLoadFailed && (
+        <div className="bg-amber-50 border border-amber-150 rounded-xl px-3 py-2 flex items-start gap-2">
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-extrabold text-amber-700">Couldn&apos;t load some campaign data</p>
+            <p className="text-[10px] text-amber-600">Some numbers below may be missing or old. Please try again in a minute.</p>
+          </div>
+          <button type="button" onClick={retryCampaignData} className="text-[10px] font-bold text-amber-700 hover:underline shrink-0">Retry</button>
+        </div>
+      )}
+
       {/* Date Filter & Metrics — one unified card matching the CRM dashboard's
           layout: a header bar (date range) sitting directly on top of the
           stat columns, separated by a divider instead of floating as a
@@ -1150,15 +1224,15 @@ export default function AdminCampaignsPage() {
                 same "open the respective card" pattern as the CRM Dashboard. */}
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-[3px] pb-1">
               {([
-                { label: "Active Campaigns", value: summaryMetrics.activeCampaigns, color: "text-slate-900", subtitle: null as string | null },
+                { label: "Active Campaigns", loaded: campaignListLoad.ready, value: summaryMetrics.activeCampaigns, color: "text-slate-900", subtitle: null as string | null },
                 // Headline = sum of the campaign rows' totalLeads (per
                 // campaign-day max of platform-reported and real leads, see
                 // campaignLeadsTotal); Meta/Google's own figure underneath.
-                { label: "Total Leads", value: campaignLeadsTotal, color: "text-slate-900", subtitle: `${platformReportedLeadsTotal.toLocaleString("en-IN")} reported by Meta/Google` },
-                { label: "Qualified Leads", value: summaryMetrics.qualifiedLeads, color: "text-rose-600", subtitle: null },
-                { label: "Site Visits", value: summaryMetrics.siteVisits, color: "text-amber-500", subtitle: null },
-                { label: "Follow Ups", value: summaryMetrics.followUps, color: "text-blue-500", subtitle: null },
-                { label: "Call Backs", value: summaryMetrics.callBacks, color: "text-orange-500", subtitle: null }
+                { label: "Total Leads", loaded: campaignListLoad.ready, value: campaignLeadsTotal, color: "text-slate-900", subtitle: `${platformReportedLeadsTotal.toLocaleString("en-IN")} reported by Meta/Google` },
+                { label: "Qualified Leads", loaded: statsLoad.daily.ready, value: summaryMetrics.qualifiedLeads, color: "text-rose-600", subtitle: null },
+                { label: "Site Visits", loaded: statsLoad.leads.ready, value: summaryMetrics.siteVisits, color: "text-amber-500", subtitle: null },
+                { label: "Follow Ups", loaded: statsLoad.leads.ready, value: summaryMetrics.followUps, color: "text-blue-500", subtitle: null },
+                { label: "Call Backs", loaded: statsLoad.leads.ready, value: summaryMetrics.callBacks, color: "text-orange-500", subtitle: null }
               ] as const).map(s => {
                 const isActive = selectedCategory === s.label;
                 return (
@@ -1175,13 +1249,13 @@ export default function AdminCampaignsPage() {
                     <span>
                       <span className="flex items-center justify-between mt-1.5">
                         <span className={`text-[20px] leading-7 font-bold ${s.color}`}>
-                          {isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}
+                          {isCampaignDataLoading ? <LineSkeleton width={36} height={18} /> : s.loaded ? s.value : "—"}
                         </span>
                         <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                       </span>
-                      {s.subtitle && (
+                      {s.subtitle && (isCampaignDataLoading || s.loaded) && (
                         <span className="text-[10px] text-slate-400 block mt-0.5" title="What Meta + Google themselves report for this Date Range. Total Leads above takes, per campaign and day, the bigger of this and the real leads in Taskezy.">
-                          {isDataLoading ? <LineSkeleton width={48} height={10} /> : s.subtitle}
+                          {isCampaignDataLoading ? <LineSkeleton width={48} height={10} /> : s.subtitle}
                         </span>
                       )}
                     </span>
@@ -1248,12 +1322,12 @@ export default function AdminCampaignsPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-[12px] text-slate-700">
-                        {isDataLoading && shownCampaignsPage.length === 0 ? (
+                        {isCampaignDataLoading && shownCampaignsPage.length === 0 ? (
                           <TableRowsSkeleton rows={6} columns={4} />
                         ) : shownCampaignsPage.length === 0 ? (
                           <tr>
                             <td colSpan={4} className="px-4 py-6 text-center text-slate-400 italic">
-                              No campaigns found.
+                              {emptyCampaignsText(emptyTable, "No campaigns found.")}
                             </td>
                           </tr>
                         ) : (
@@ -1512,7 +1586,7 @@ export default function AdminCampaignsPage() {
                 <span className="text-right">Spend</span>
               </div>
               <div className="overflow-y-auto max-h-[160px] divide-y divide-slate-50">
-                {isDataLoading && typeBreakdown.length === 0 ? (
+                {isCampaignDataLoading && typeBreakdown.length === 0 ? (
                   <CardListSkeleton count={4} />
                 ) : typeBreakdown.length === 0 ? (
                   <p className="text-xs text-slate-400 italic py-4 text-center">No data yet.</p>
@@ -1538,10 +1612,10 @@ export default function AdminCampaignsPage() {
                           a row showing a small synced-only figure that looks
                           like it doesn't add up to a much bigger Total. */}
                       <span className="text-slate-600 text-right">
-                        {t.platformLeads.toLocaleString("en-IN")}
-                        <span className="block text-right text-[9px] font-normal text-slate-400">{t.leads.toLocaleString("en-IN")} synced</span>
+                        {campaignListLoad.ready ? t.platformLeads.toLocaleString("en-IN") : "—"}
+                        <span className="block text-right text-[9px] font-normal text-slate-400">{leadCountsReady ? t.leads.toLocaleString("en-IN") : "—"} synced</span>
                       </span>
-                      <span className="text-slate-600 text-right pt-0.5">{formatCurrency(t.spend)}</span>
+                      <span className="text-slate-600 text-right pt-0.5">{campaignListLoad.ready ? formatCurrency(t.spend) : "—"}</span>
                     </label>
                   ))
                 )}
@@ -1549,16 +1623,16 @@ export default function AdminCampaignsPage() {
               <div className="grid grid-cols-[1fr_64px_112px] gap-x-4 items-start pt-2 mt-2 border-t border-slate-200 text-xs font-bold text-slate-900">
                 <span className="pt-0.5">Total</span>
                 <span className="text-right">
-                  {isDataLoading ? <LineSkeleton width={32} height={14} /> : typeBreakdownPlatformLeadsTotal.toLocaleString("en-IN")}
+                  {isCampaignDataLoading ? <LineSkeleton width={32} height={14} /> : campaignListLoad.ready ? typeBreakdownPlatformLeadsTotal.toLocaleString("en-IN") : "—"}
                   {/* Spend was actually incurred to generate this larger
                       platform-reported count, not the smaller real-synced
                       number underneath it — shown here so the two never
                       read as an unexplained ~10x cost-per-lead jump. */}
                   <span className="block text-right text-[9px] font-normal text-slate-400" title="Real individual leads actually synced into the CRM for this Date Range">
-                    {isDataLoading ? <LineSkeleton width={40} height={10} /> : `${typeBreakdownLeadsTotal.toLocaleString("en-IN")} synced`}
+                    {isCampaignDataLoading ? <LineSkeleton width={40} height={10} /> : `${leadCountsReady ? typeBreakdownLeadsTotal.toLocaleString("en-IN") : "—"} synced`}
                   </span>
                 </span>
-                <span className="text-right pt-0.5">{isDataLoading ? <LineSkeleton width={48} height={14} /> : formatCurrency(typeBreakdownTotal)}</span>
+                <span className="text-right pt-0.5">{isCampaignDataLoading ? <LineSkeleton width={48} height={14} /> : campaignListLoad.ready ? formatCurrency(typeBreakdownTotal) : "—"}</span>
               </div>
             </div>
           </div>
@@ -1672,11 +1746,11 @@ export default function AdminCampaignsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[12px] font-medium text-slate-700">
-                      {isDataLoading && propertyBreakdown.length === 0 ? (
+                      {isCampaignDataLoading && propertyBreakdown.length === 0 ? (
                         <TableRowsSkeleton rows={6} columns={BREAKDOWN_COLUMNS.filter(c => breakdownVisibleColumns[c.key]).length || 1} />
                       ) : propertyBreakdown.length === 0 ? (
                         <tr>
-                          <td colSpan={BREAKDOWN_COLUMNS.filter(c => breakdownVisibleColumns[c.key]).length || 1} className="px-4 py-8 text-center text-slate-400 italic">No campaign/ad-spend data yet.</td>
+                          <td colSpan={BREAKDOWN_COLUMNS.filter(c => breakdownVisibleColumns[c.key]).length || 1} className="px-4 py-8 text-center text-slate-400 italic">{emptyCampaignsText(emptyTable, "No campaign/ad-spend data yet.")}</td>
                         </tr>
                       ) : (
                         propertyPagination.pageRows.map(row => {
@@ -1790,11 +1864,11 @@ export default function AdminCampaignsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[12px] font-medium text-slate-700">
-                      {statusBreakdownLoading && statusDateBreakdown.length === 0 ? (
+                      {statusBreakdownLoading && (statusDateBreakdown.length === 0 || !statsLoad.statusTable.ready) ? (
                         <TableRowsSkeleton rows={6} columns={STATUS_COLUMNS.filter(c => statusVisibleColumns[c.key]).length || 1} />
-                      ) : statusBreakdownResult.totalCount === 0 ? (
+                      ) : statusBreakdownResult.totalCount === 0 || !statsLoad.statusTable.ready ? (
                         <tr>
-                          <td colSpan={STATUS_COLUMNS.filter(c => statusVisibleColumns[c.key]).length || 1} className="px-4 py-8 text-center text-slate-400 italic">No ad-spend data yet.</td>
+                          <td colSpan={STATUS_COLUMNS.filter(c => statusVisibleColumns[c.key]).length || 1} className="px-4 py-8 text-center text-slate-400 italic">{statsLoad.statusTable.failed ? "Couldn't load campaign data." : "No ad-spend data yet."}</td>
                         </tr>
                       ) : (
                         statusDateBreakdown.map(row => (
@@ -1981,11 +2055,11 @@ export default function AdminCampaignsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[12px] font-medium text-slate-700">
-                  {isDataLoading && deepDiveCampaigns.length === 0 ? (
+                  {isCampaignDataLoading && deepDiveCampaigns.length === 0 ? (
                     <TableRowsSkeleton rows={6} columns={8} />
                   ) : deepDiveCampaigns.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400 italic">No campaigns found matching filter.</td>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400 italic">{emptyTableText}</td>
                     </tr>
                   ) : (
                     deepDivePagination.pageRows.map(c => {
@@ -2198,12 +2272,12 @@ export default function AdminCampaignsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[12px] font-medium text-slate-700">
-                  {isDataLoading && paginatedCampaigns.length === 0 ? (
+                  {isCampaignDataLoading && paginatedCampaigns.length === 0 ? (
                     <TableRowsSkeleton rows={6} columns={2 + CAMPAIGN_COLUMNS.filter(c => campaignVisibleColumns[c.key]).length} />
                   ) : paginatedCampaigns.length === 0 ? (
                     <tr>
                       <td colSpan={2 + CAMPAIGN_COLUMNS.filter(c => campaignVisibleColumns[c.key]).length} className="px-4 py-8 text-center text-slate-400 italic">
-                        No campaigns found matching filter.
+                        {emptyTableText}
                       </td>
                     </tr>
                   ) : (
