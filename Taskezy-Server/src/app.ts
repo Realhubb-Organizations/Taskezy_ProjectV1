@@ -57,6 +57,9 @@ export function createApp(): Express {
         }
       },
       credentials: true, // required for the httpOnly refresh-token cookie
+      // Browsers ask permission (an extra OPTIONS request) before each call;
+      // this lets them remember the answer for 2 hours, Chrome's maximum.
+      maxAge: 7200,
       // Lets the browser read the file name of a download (Leads export).
       exposedHeaders: ["Content-Disposition"]
     })

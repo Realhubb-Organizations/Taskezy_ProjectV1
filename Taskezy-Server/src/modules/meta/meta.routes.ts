@@ -1,7 +1,7 @@
 import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { env } from "../../config/env";
-import { requireAuth, requireRole } from "../../middleware/auth";
+import { requireAdminOrDepartment, requireAuth, requireRole } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { sendOk } from "../../utils/apiResponse";
 import { asyncHandler } from "../../utils/asyncHandler";
@@ -114,7 +114,8 @@ metaRouter.get(
   })
 );
 
-metaRouter.get("/connections", requireAuth, requireRole("ADMIN"), asyncHandler(async (_req: Request, res: Response) => {
+// Marketing reads this list (Settings → Connected Apps, view only); every other route here stays Admin only.
+metaRouter.get("/connections", requireAuth, requireAdminOrDepartment("MARKETING"), asyncHandler(async (_req: Request, res: Response) => {
   sendOk(res, await repo.listConnections());
 }));
 

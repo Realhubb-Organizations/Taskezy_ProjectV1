@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { isSuperAdminUser } from "@/lib/superAdmin";
 import { Sliders, Sparkles, Plus, Check, ChevronDown, ChevronRight, Search, X, Minus, Download, RotateCcw, Users, Trash2, AlertTriangle, Building2, ClipboardList, Upload, GripVertical, CirclePlus, CircleMinus, ArrowLeft } from "lucide-react";
@@ -188,7 +189,10 @@ export default function LeadDashboard() {
   // Admin-only UI within the (now shared) Leads console — the top Campaigns
   // quick-filter stays admin-exclusive; a Sales Member gets the same Leads
   // table and stat bar without it.
-  const isAdmin = currentUser?.role === "ADMIN";
+  // Marketing / HR get the admin's page too, minus everything that changes a
+  // lead (upload, assign, delete, status, notes, property).
+  const viewOnly = isViewOnly(currentUser);
+  const isAdmin = currentUser?.role === "ADMIN" || viewOnly;
   // Campaign names (Campaigns filters, Campaign column) are shown only to
   // people Tech Admin gave "View campaigns in Reports" (Settings → Manage
   // Users → Access Control) — same switch as the Reports pages. Tech Admin
@@ -230,7 +234,7 @@ export default function LeadDashboard() {
   const canViewLeadsAnalytics = isAdmin || currentUser?.role_type === "Manager";
   // Bulk select + Assign/Reshuffle (same workflow as Data Calling) — Admin
   // and Manager only; who they can pick is scoped in lib/leadAssignment.ts.
-  const canBulkAssign = isAdmin || currentUser?.role_type === "Manager";
+  const canBulkAssign = (isAdmin && !viewOnly) || currentUser?.role_type === "Manager";
   // Bulk "Change Property" — Super Admin always (every other admin is
   // blocked); a Manager needs the Access Control toggle (Settings > Manage
   // Users, Super Admin only), off by default. The server re-checks this
@@ -2286,7 +2290,7 @@ export default function LeadDashboard() {
                                     onWhatsApp={() => handleWhatsApp(l)}
                                     onCall={() => handleCall(l)}
                                     callAllowed={callAllowed}
-                                    onDelete={isAdmin ? () => openSingleDelete(l) : undefined}
+                                    onDelete={isAdmin && !viewOnly ? () => openSingleDelete(l) : undefined}
                                   />
                                 </td>
                               )

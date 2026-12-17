@@ -1,31 +1,19 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
-import type { ApexOptions } from "apexcharts";
 import { ApiPendingTaskRow } from "@/lib/apiClient";
 import { applyTaskBuckets, PendingTask } from "@/lib/salesPendingTasks";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import { TAB_BUCKETS, TeamTaskTab } from "@/components/dashboard/TeamTasksTable";
-
-// ApexCharts touches `window`, so it only loads in the browser.
-const ApexChart = dynamic(() => import("react-apexcharts"), {
-  ssr: false,
-  loading: () => <div className="h-[300px] rounded-xl bg-slate-50 animate-pulse" />
-});
+import { ApexChart, BarLegend, CHART_CARD, DonutLegend, SERIES_COLORS, TODAY_TAG, donutOptions, stackedBarOptions } from "@/components/dashboard/chartParts";
 
 // Due-date chart window: one bar per day from a week ago to a week ahead,
 // plus "Older" / "Later" bars so no task is ever left off the chart.
 const DAYS_BACK = 7;
 const DAYS_AHEAD = 7;
-// Stack colors, one per agent or task type; anything past the eighth is
-// "Other". Soft, evenly weighted tones so no single group shouts.
-const SERIES_COLORS = ["#4F46E5", "#8B5CF6", "#38BDF8", "#FBBF24", "#FB7185", "#34D399", "#F472B6", "#CBD5E1"];
 
 interface TrendSeries { key: string; name: string; color: string; total: number }
 interface TrendRow { label: string; total: number; [seriesKey: string]: string | number }
-
-const escapeHtml = (v: string) => v.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 interface TaskFilter {
   agents: string[]; // empty means every agent
@@ -167,105 +155,31 @@ export default function TaskInsightsCharts({
     const visible = trend.series.filter(sr => !hiddenSeries.has(sr.name));
     // Zero → null so only the real top part of each stack gets rounded.
     const series = visible.map(sr => ({ name: sr.name, data: trend.data.map(r => Number(r[sr.key]) || null) }));
-    const options: ApexOptions = {
-      chart: {
-        type: "bar",
-        stacked: true,
-        fontFamily: "inherit",
-        toolbar: { show: false },
-        zoom: { enabled: false },
-        animations: { enabled: true, speed: 450, animateGradually: { enabled: true, delay: 25 }, dynamicAnimation: { enabled: true, speed: 350 } }
-      },
+    const options = stackedBarOptions({
+      labels,
+      labelColors: labels.map((l, i) => (l === "Today" ? "#1E1B4B" : i < todayIndex ? "#FB7185" : "#94A3B8")),
       colors: visible.map(sr => sr.color),
-      plotOptions: {
-        bar: { columnWidth: "48%", borderRadius: 6, borderRadiusApplication: "end", borderRadiusWhenStacked: "last" }
-      },
-      // A thin white edge between stacked parts keeps each one readable.
-      stroke: { show: true, width: 1.5, colors: ["#ffffff"] },
-      dataLabels: { enabled: false },
-      grid: {
-        borderColor: "#EEF2F7",
-        strokeDashArray: 4,
-        xaxis: { lines: { show: false } },
-        padding: { left: 8, right: 8, top: 0 }
-      },
-      xaxis: {
-        categories: labels,
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-        tooltip: { enabled: false },
-        labels: {
-          rotate: 0,
-          hideOverlappingLabels: true,
-          style: { colors: labels.map((l, i) => (l === "Today" ? "#1E1B4B" : i < todayIndex ? "#FB7185" : "#94A3B8")), fontSize: "11px", fontWeight: 500 }
-        }
-      },
-      yaxis: {
-        min: 0,
-        forceNiceScale: true,
-        labels: { style: { colors: ["#94A3B8"], fontSize: "11px" }, formatter: (v: number) => String(Math.round(v)) }
-      },
       // Overdue days are marked by rose date labels plus an "Overdue" tag
       // (a shaded band would sit on top of the bars and wash them out).
-      annotations: {
-        xaxis: [
-          {
-            x: trend.firstOverdueLabel,
-            borderColor: "transparent",
-            label: {
-              text: "Overdue",
-              orientation: "horizontal",
-              position: "top",
-              textAnchor: "start",
-              offsetY: -6,
-              borderWidth: 0,
-              style: { background: "transparent", color: "#E11D48", fontSize: "11px", fontWeight: 600 }
-            }
-          },
-          {
-            x: "Today",
-            borderColor: "transparent",
-            label: {
-              text: "Today",
-              orientation: "horizontal",
-              position: "top",
-              offsetY: -6,
-              borderWidth: 0,
-              style: { background: "#EEF2FF", color: "#3730A3", fontSize: "10px", fontWeight: 700, padding: { left: 6, right: 6, top: 2, bottom: 2 } }
-            }
+      tags: [
+        {
+          x: trend.firstOverdueLabel,
+          borderColor: "transparent",
+          label: {
+            text: "Overdue",
+            orientation: "horizontal",
+            position: "top",
+            textAnchor: "start",
+            offsetY: -6,
+            borderWidth: 0,
+            style: { background: "transparent", color: "#E11D48", fontSize: "11px", fontWeight: 600 }
           }
-        ]
-      },
-      // Our own legend below the chart (tap to hide/show a group).
-      legend: { show: false },
-      states: { hover: { filter: { type: "darken" } }, active: { filter: { type: "none" } } },
-      tooltip: {
-        shared: true,
-        intersect: false,
-        // One card per day: the date, its total, and only the non-zero parts.
-        custom: ({ series: values, dataPointIndex, w }: { series: number[][]; dataPointIndex: number; w: { globals: { seriesNames: string[]; colors: string[] } } }) => {
-          const label = labels[dataPointIndex] ?? "";
-          const title = label === "Older" ? "Older (overdue)" : label;
-          const rows = values
-            .map((vals, i) => ({ name: w.globals.seriesNames[i], color: w.globals.colors[i], value: Number(vals[dataPointIndex]) || 0 }))
-            .filter(r => r.value > 0);
-          const total = rows.reduce((sum, r) => sum + r.value, 0);
-          return `<div style="padding:10px 12px;min-width:170px;font-size:11px;font-family:inherit">
-            <div style="display:flex;justify-content:space-between;gap:12px;font-weight:700;color:#0f172a;margin-bottom:${rows.length ? 6 : 0}px">
-              <span>${escapeHtml(title)}</span><span>${total} task${total === 1 ? "" : "s"}</span>
-            </div>
-            ${rows.map(r => `<div style="display:flex;align-items:center;gap:6px;color:#475569;margin-top:3px">
-              <span style="width:8px;height:8px;border-radius:9999px;background:${r.color};flex-shrink:0"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}</span>
-              <span style="margin-left:auto;padding-left:12px;font-weight:600;color:#0f172a">${r.value}</span>
-            </div>`).join("")}
-          </div>`;
-        }
-      },
-      responsive: [
-        { breakpoint: 640, options: { plotOptions: { bar: { columnWidth: "62%", borderRadius: 4 } } } }
-      ]
-    };
+        },
+        TODAY_TAG
+      ],
+      unit: "task",
+      tooltipTitle: l => (l === "Older" ? "Older (overdue)" : l)
+    });
     return { series, options };
   }, [trend, hiddenSeries]);
 
@@ -279,43 +193,16 @@ export default function TaskInsightsCharts({
     const groups: [string, number][] = sorted.length > SERIES_COLORS.length
       ? [...sorted.slice(0, SERIES_COLORS.length - 1), ["Other", sorted.slice(SERIES_COLORS.length - 1).reduce((sum, [, v]) => sum + v, 0)]]
       : sorted;
-    const slices = groups.map(([name, value], i) => ({ name, value, color: SERIES_COLORS[i] }));
-    const total = slices.reduce((sum, sl) => sum + sl.value, 0);
-    const options: ApexOptions = {
-      chart: { type: "donut", fontFamily: "inherit", animations: { enabled: true, speed: 450 } },
-      labels: slices.map(sl => sl.name),
-      colors: slices.map(sl => sl.color),
-      legend: { show: false },
-      dataLabels: { enabled: false },
-      stroke: { width: 2, colors: ["#ffffff"] },
-      states: { hover: { filter: { type: "darken" } }, active: { filter: { type: "none" } } },
-      plotOptions: {
-        pie: {
-          expandOnClick: false,
-          donut: {
-            size: "68%",
-            labels: {
-              show: true,
-              name: { show: true, fontSize: "11px", color: "#64748b", offsetY: 18 },
-              value: { show: true, fontSize: "22px", fontWeight: 800, color: "#0f172a", offsetY: -14, formatter: (v: string) => v },
-              total: { show: true, showAlways: true, label: tab === "all" ? "Open tasks" : "Overdue tasks", fontSize: "11px", color: "#64748b", formatter: () => String(total) }
-            }
-          }
-        }
-      },
-      tooltip: {
-        y: { formatter: (v: number) => `${v} task${v === 1 ? "" : "s"} · ${total ? Math.round((v / total) * 100) : 0}%` }
-      }
-    };
-    return { slices, total, series: slices.map(sl => sl.value), options };
+    const slices = groups.map(([name, total], i) => ({ name, total, color: SERIES_COLORS[i] }));
+    const total = slices.reduce((sum, sl) => sum + sl.total, 0);
+    const options = donutOptions({ slices, total, centerLabel: tab === "all" ? "Open tasks" : "Overdue tasks", unit: "task" });
+    return { slices, total, series: slices.map(sl => sl.total), options };
   }, [tasks, pieFilter, tab]);
-
-  const cardClass = "bg-white rounded-2xl shadow-md p-5";
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)] gap-4">
       {/* All Task / Pending Task — the active tab's tasks by due date */}
-      <div className={cardClass}>
+      <div className={CHART_CARD}>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h3 className="ui-section-title">{tab === "all" ? "All Task" : "Pending Task"}</h3>
@@ -335,34 +222,13 @@ export default function TaskInsightsCharts({
             <div className="-mx-2">
               <ApexChart type="bar" height={290} series={trendChart.series} options={trendChart.options} />
             </div>
-            <ul className="mt-1 flex flex-wrap gap-1.5">
-              {trend.series.map(sr => {
-                const off = hiddenSeries.has(sr.name);
-                return (
-                  <li key={sr.key}>
-                    <button
-                      type="button"
-                      aria-pressed={!off}
-                      onClick={() => toggleSeries(sr.name)}
-                      title={off ? `Show ${sr.name}` : `Hide ${sr.name}`}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all duration-200 ${
-                        off ? "border-slate-200 bg-white text-slate-400" : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-white hover:shadow-sm"
-                      }`}
-                    >
-                      <span className="h-2 w-2 rounded-full shrink-0 transition-opacity" style={{ background: sr.color, opacity: off ? 0.3 : 1 }} />
-                      <span className={`truncate max-w-[150px] ${off ? "line-through" : ""}`}>{sr.name}</span>
-                      <span className={`font-semibold tabular-nums ${off ? "text-slate-400" : "text-slate-900"}`}>{sr.total}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <BarLegend groups={trend.series} hidden={hiddenSeries} onToggle={toggleSeries} />
           </>
         )}
       </div>
 
       {/* Task Type — the active tab's tasks (All / Pending) split by type */}
-      <div className={cardClass}>
+      <div className={CHART_CARD}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="ui-section-title">{tab === "all" ? "All Task" : "Pending Task"} Type</h3>
@@ -381,17 +247,7 @@ export default function TaskInsightsCharts({
             <div className="mx-auto mt-4 max-w-[280px]">
               <ApexChart type="donut" height={250} series={pie.series} options={pie.options} />
             </div>
-            <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-              {pie.slices.map(sl => (
-                <li key={sl.name} className="flex items-center gap-1.5 min-w-0">
-                  <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: sl.color }} />
-                  <span className="text-slate-600 truncate" title={sl.name}>{sl.name}</span>
-                  <span className="ml-auto text-slate-800 font-semibold tabular-nums">
-                    {sl.value} <span className="text-slate-400 font-normal">({Math.round((sl.value / pie.total) * 100)}%)</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <DonutLegend slices={pie.slices} total={pie.total} />
           </>
         )}
       </div>

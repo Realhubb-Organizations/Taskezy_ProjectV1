@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth";
+import { requireAuth, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
@@ -10,7 +10,7 @@ import { createNotification } from "../notifications/notifications.service";
 
 export const calendarEventsRouter = Router();
 
-calendarEventsRouter.use(requireAuth);
+calendarEventsRouter.use(requireAuth, blockViewOnlyWrites);
 
 const SELECT = `
   SELECT ce.id, ce.system, ce.event_type, ce.title, ce.event_date, ce.event_time, ce.description,

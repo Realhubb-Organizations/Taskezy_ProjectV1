@@ -41,6 +41,13 @@ export async function getLeadStatsHandler(req: Request, res: Response): Promise<
   sendOk(res, stats);
 }
 
+export async function getLeadBreakdownHandler(req: Request, res: Response): Promise<void> {
+  const { dateFrom, dateTo, sourceBucket, excludeBulkUpload } = req.query as unknown as {
+    dateFrom?: string; dateTo?: string; sourceBucket?: string[]; excludeBulkUpload?: boolean;
+  };
+  sendOk(res, await leadsService.getLeadBreakdown(req.user!, { dateFrom, dateTo, sourceBucket, excludeBulkUpload }));
+}
+
 export async function getDistinctCampaignsHandler(req: Request, res: Response): Promise<void> {
   const { status, assignedAgentId, propertyId, noProperty, dateFrom, dateTo, excludeBulkUpload, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds } = req.query as unknown as {
     status?: string[]; assignedAgentId?: string[]; propertyId?: string[]; noProperty?: boolean; dateFrom?: string; dateTo?: string;

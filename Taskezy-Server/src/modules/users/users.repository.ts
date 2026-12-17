@@ -55,7 +55,8 @@ export async function findManyUsers(filter: UserListFilter): Promise<{ rows: Use
   const conditions: string[] = [`u.status = $1`];
 
   if (filter.group === "crm") {
-    conditions.push(`(u.role = 'ADMIN' OR (u.department = 'SALES' AND u.role <> 'FINANCE'))`);
+    // ::text so this also works before migration 075 adds 'HR' to the enum.
+    conditions.push(`(u.role = 'ADMIN' OR (u.department::text IN ('SALES', 'MARKETING', 'HR') AND u.role <> 'FINANCE'))`);
   } else if (filter.group === "admin") {
     conditions.push(`u.role = 'ADMIN'`);
   } else if (filter.group === "sales-managers") {

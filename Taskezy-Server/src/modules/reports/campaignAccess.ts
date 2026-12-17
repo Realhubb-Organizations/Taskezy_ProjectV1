@@ -9,8 +9,7 @@ import { findById } from "../users/users.repository";
 
 /** Whether this user may see campaign information. */
 export async function canViewCampaigns(userId: string): Promise<boolean> {
-  const user = await findById(userId);
-  return hasCampaignAccess(user?.email);
+  return hasCampaignAccess(await findById(userId));
 }
 
 /** Refuses a report request that filters by campaign from a user without campaign access. */

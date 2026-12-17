@@ -36,7 +36,6 @@ import {
   apiDeleteProperty,
   apiListResaleUnits,
   apiCreateResaleUnit,
-  apiListFollowups,
   apiGetPendingTasks,
   ApiPendingTaskRow,
   apiCreateFollowup,
@@ -82,7 +81,6 @@ import {
   ApiPropertyRow,
   type PropertyKind,
   ApiResaleUnitRow,
-  ApiFollowupRow,
   ApiAttendanceRow,
   ApiReimbursementRow,
   ApiInvoiceRow,
@@ -113,6 +111,7 @@ import { initNotificationSoundUnlock, playNotificationSound } from "@/lib/notifi
 import { todayIso, toIsoDate } from "@/components/ui/DateRangePicker";
 import { consumePendingCallDial } from "@/lib/callTrigger";
 import { setPhoneMaskingUser } from "@/lib/maskPII";
+import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 
 // --- Types ---
 export type Role = "ADMIN" | "FINANCE" | "AGENT";
@@ -129,7 +128,7 @@ export function getAvailableSystems(user: { role: string; department?: string } 
   if (!user) return [];
   const systems: SystemType[] = [];
 
-  if (user.role === "ADMIN" || user.department === "SALES") {
+  if (user.role === "ADMIN" || user.department === "SALES" || isViewOnly(user)) {
     systems.push("CRM");
   }
 
@@ -151,7 +150,7 @@ export function getAvailableSystems(user: { role: string; department?: string } 
 export function getDefaultSystem(user: { role: string; department?: string } | null): SystemType {
   if (!user) return "CRM";
   if (user.role === "ADMIN") return "ADMIN";
-  if (user.department === "SALES") return "CRM";
+  if (user.department === "SALES" || isViewOnly(user)) return "CRM";
   if (CRM_ONLY_MODE) return "CRM";
   if (user.department === "FINANCE" || user.role === "FINANCE") return "FINANCE";
   return "HRMS";
@@ -178,7 +177,7 @@ export interface User {
   designation?: string;
   role_type?: "Manager" | "Member";
   employment_type?: "FULL TIME" | "FREELANCER" | "INTERN" | "AGENCY";
-  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE";
+  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR";
   status?: "ACTIVE" | "INACTIVE";
   managerId?: string; // real reporting-line relationship — who this person reports to
   managerName?: string;
@@ -593,7 +592,6 @@ interface AppState {
   dataCallingLeads: Lead[]; // ONLY bulk-uploaded leads — the two are mutually exclusive
   properties: Property[];
   resaleUnits: ResaleUnit[];
-  followupCalls: FollowupCall[];
   pendingTasks: ApiPendingTaskRow[];
   attendanceRecords: AttendanceRecord[];
   reimbursements: ReimbursementClaim[];
@@ -763,8 +761,6 @@ interface AppActions {
   // Calendar actions
   addCalendarEvent: (event: Omit<CalendarEvent, "id">) => void;
   addFollowupCall: (input: { scheduledAt: string; leadId?: string; leadName: string; phone?: string; callType: "CALLBACK" | "MEETING" | "SITE_VISIT"; assignedToName: string; rescheduleReason?: string; logActivity?: boolean }) => Promise<void>;
-  /** Record a follow-up that was already created through the API (e.g. by the call-feedback popup), so tables showing Next Call Date refresh. */
-  recordFollowupCreated: (row: ApiFollowupRow) => void;
   deleteCalendarEvent: (id: string) => void;
 }
 
@@ -786,7 +782,8 @@ function mapApiUserToFrontendUser(apiUser: ApiUser): User {
     first_name: apiUser.first_name,
     last_name: apiUser.last_name || undefined,
     designation: apiUser.designation || undefined,
-    role_type: apiUser.role_type === "MANAGER" ? "Manager" : apiUser.role_type === "MEMBER" ? "Member" : undefined,
+    // Marketing and HR aren't part of a sales team, so no Manager/Member rules apply to them.
+    role_type: isViewOnly(apiUser) ? undefined : apiUser.role_type === "MANAGER" ? "Manager" : apiUser.role_type === "MEMBER" ? "Member" : undefined,
     department: (apiUser.department as User["department"]) || undefined,
     status: "ACTIVE",
     canViewCampaigns: apiUser.can_view_campaigns ?? false
@@ -931,27 +928,6 @@ export function mapApiResaleUnitToFrontend(row: ApiResaleUnitRow): ResaleUnit {
     description: row.description || "",
     listedBy: row.listed_by || "",
     contactNumber: row.contact_number || ""
-  };
-}
-
-const FOLLOWUP_STATUS_MAP: Record<string, FollowupCall["status"]> = { MISSED: "Missed", UPCOMING: "Upcoming", COMPLETED: "Completed" };
-const FOLLOWUP_TYPE_MAP: Record<string, FollowupCall["type"]> = { CALLBACK: "Callback", MEETING: "Meeting", SITE_VISIT: "Site Visit" };
-
-export function mapApiFollowupToFrontend(row: ApiFollowupRow): FollowupCall {
-  return {
-    id: row.id,
-    leadId: row.lead_id || undefined,
-    date: toIsoDate(new Date(row.scheduled_at)),
-    scheduledAt: row.scheduled_at,
-    time: new Date(row.scheduled_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }).toLowerCase(),
-    status: FOLLOWUP_STATUS_MAP[row.status] || "Upcoming",
-    leadName: row.lead_name,
-    phone: row.phone || "",
-    type: FOLLOWUP_TYPE_MAP[row.call_type] || "Callback",
-    assignedTo: row.assigned_to_name,
-    dueNotifiedAt: row.due_notified_at || undefined,
-    leadMissedCount: row.lead_missed_count ?? undefined,
-    violationNotifiedAt: row.violation_notified_at || undefined
   };
 }
 
@@ -1145,7 +1121,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   // Set during render (not in an effect) so the pages rendered below this
   // provider already mask — or don't — on their very first paint.
-  setPhoneMaskingUser(currentUser?.email);
+  setPhoneMaskingUser(currentUser);
   const [authLoading, setAuthLoading] = useState(true);
   const [activeRole, setActiveRole] = useState<Role>("ADMIN");
   const [activeSystem, setActiveSystem] = useState<SystemType>("ADMIN");
@@ -1165,7 +1141,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [allLeads, setAllLeads] = useState<Lead[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [resaleUnits, setResaleUnits] = useState<ResaleUnit[]>([]);
-  const [followupCalls, setFollowupCalls] = useState<FollowupCall[]>([]);
   // Sales dashboard's Pending Tasks queue — server-merged (see
   // apiGetPendingTasks), scoped entirely server-side off the session. Kept
   // out of loadAllRealData's own Promise.allSettled batch and given its own
@@ -1198,7 +1173,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Real backend integration (Taskezy-Server) — every domain below is fetched
   // from the real database. Nothing in this file falls back to mock data.
-  const loadAllRealData = async (role?: Role) => {
+  const loadAllRealData = async (user?: User | null) => {
     setIsDataLoading(true);
     setDataLoadError(false);
     try {
@@ -1214,12 +1189,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // their own date-range data instead of reading this bulk array.
       // Flipping CRM_ONLY_MODE back to false restores all five automatically.
       const skip = <T,>(empty: T) => Promise.resolve(empty);
-      const [leadsR, usersR, propertiesR, resaleR, followupsR, attendanceR, reimbursementsR, invoicesR, calendarR, timesheetsR, tenantR] = await Promise.allSettled([
+      const [leadsR, usersR, propertiesR, resaleR, attendanceR, reimbursementsR, invoicesR, calendarR, timesheetsR, tenantR] = await Promise.allSettled([
         apiListAllLeads(),
         apiListUsers(),
         apiListProperties(),
         apiListResaleUnits(),
-        apiListFollowups(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListAttendance>>) : apiListAttendance(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListReimbursements>>) : apiListReimbursements(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListInvoices>>) : apiListInvoices(),
@@ -1236,7 +1210,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       use(usersR, "users", v => setUsers(v.map(mapApiUserDirectoryEntryToFrontendUser)));
       use(propertiesR, "properties", v => setProperties(v.map(mapApiPropertyToFrontend)));
       use(resaleR, "resale units", v => setResaleUnits(v.map(mapApiResaleUnitToFrontend)));
-      use(followupsR, "follow-ups", v => setFollowupCalls(v.map(mapApiFollowupToFrontend)));
       use(attendanceR, "attendance", v => setAttendanceRecords(v.map(mapApiAttendanceToFrontend)));
       use(reimbursementsR, "reimbursements", v => setReimbursements(v.map(mapApiReimbursementToFrontend)));
       use(invoicesR, "invoices", v => setInvoices(v.map(mapApiInvoiceToFrontend)));
@@ -1246,14 +1219,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // The CRM can't work without these two — flag it so pages can say so.
       if (failed.includes("leads") || failed.includes("users")) setDataLoadError(true);
 
-      // /api/v1/ad-spend and /api/v1/meta/connections are both ADMIN-only
-      // (Campaigns is admin-only, see layout.tsx's checkUserAccess) — only
-      // attempt them for admins, other roles keep the empty/false defaults
+      // /api/v1/ad-spend and /api/v1/meta/connections are Admin + Marketing
+      // only (same as Campaigns, see layout.tsx's checkUserAccess) — only
+      // attempt them for those, other roles keep the empty/false defaults
       // rather than eating a guaranteed 403. These used to sit inside the
       // Promise.all above, which meant a single 403 from either one on a
       // Manager/Member session failed EVERY call in the batch, so nothing
       // loaded anywhere in the app for non-admin roles.
-      if (role === "ADMIN") {
+      if (user?.role === "ADMIN" || isMarketing(user)) {
         try {
           const [apiAdSpend, apiAdLevelSpend] = await Promise.all([apiListAdSpend(), apiListAdLevelSpend()]);
           setAdSpendRecords(apiAdSpend.map(mapApiAdSpendToFrontend));
@@ -1437,7 +1410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // fresh login, this app-wide stall was coming from). The fetch
         // itself still runs, just in the background — see isDataLoading.
         setAuthLoading(false);
-        loadAllRealData(mapped.role);
+        loadAllRealData(mapped);
         // Re-shows CallFeedbackGate after a force-quit/relaunch mid-feedback
         // — not just within the same in-memory session, and not just on the
         // same device: call_attempts.status = PENDING_FEEDBACK is scoped to
@@ -1549,7 +1522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const triggerManualRefresh = () => {
     setLeadsChangedSignal((s) => s + 1);
     setManualRefreshSignal((s) => s + 1);
-    loadAllRealData(currentUser?.role);
+    loadAllRealData(currentUser);
   };
 
   // Fetched once per login (plus pull-to-refresh via manualRefreshSignal),
@@ -1558,7 +1531,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // "New Lead" leads each becoming their own task), so refetching it on
   // every single lead/follow-up change anywhere in the company was too
   // expensive. Same "fetch at login, refresh on pull-to-refresh" cadence
-  // leads/followupCalls themselves already use.
+  // leads themselves already use.
   useEffect(() => {
     if (!currentUser) return;
     let cancelled = false;
@@ -1618,10 +1591,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!currentUser) return;
     apiGetPendingTasks().then(setPendingTasks).catch(() => { /* keep the previous tasks */ });
   });
-  useThrottledOnChange(dataVersion.followups, 30_000, () => {
-    if (!currentUser) return;
-    apiListFollowups().then((rows) => setFollowupCalls(rows.map(mapApiFollowupToFrontend))).catch(() => { /* keep the previous list */ });
-  });
   useThrottledOnChange(dataVersion.users, 5_000, () => {
     if (!currentUser) return;
     apiListUsers().then((rows) => setUsers(rows.map(mapApiUserDirectoryEntryToFrontendUser))).catch(() => { /* keep the previous list */ });
@@ -1633,10 +1602,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Bulk-loaded ad-spend records (Campaigns tab table, CSV export, Deep
   // Dive's base list) — loaded once at login otherwise, so without this a
   // completed Meta/Google sync never showed up on an already-open session
-  // short of a manual reload. Admin-only, same as the initial load, so a
+  // short of a manual reload. Admin + Marketing, same as the initial load, so a
   // Manager/Member session's adspend bump doesn't eat a guaranteed 403.
   useThrottledOnChange(dataVersion.adspend, 30_000, () => {
-    if (!currentUser || currentUser.role !== "ADMIN") return;
+    if (!currentUser || (currentUser.role !== "ADMIN" && !isMarketing(currentUser))) return;
     apiListAdSpend().then((rows) => setAdSpendRecords(rows.map(mapApiAdSpendToFrontend))).catch(() => { /* keep the previous list */ });
   });
   // Full reload of the bulk-loaded leads (Data Calling, dashboard cards read
@@ -1902,16 +1871,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       rescheduleReason: input.rescheduleReason,
       logActivity: input.logActivity
     })
-      .then((created) => {
-        setFollowupCalls(prev => [...prev, mapApiFollowupToFrontend(created)]);
+      .then(() => {
         refreshOwnTasksSoon(); // the new call shows as Upcoming right away
       });
     if (input.logActivity) return saved;
     return saved.catch((err) => console.warn("Could not persist new follow-up to the database:", err));
-  };
-
-  const recordFollowupCreated = (row: ApiFollowupRow) => {
-    setFollowupCalls(prev => [...prev, mapApiFollowupToFrontend(row)]);
   };
 
   const deleteCalendarEvent = (id: string) => {
@@ -2028,7 +1992,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // replaced (the API refuses these calls anyway) — changeOwnPassword
     // loads the data afterwards.
     if (mapped.passwordStatus !== "TEMPORARY") {
-      loadAllRealData(mapped.role);
+      loadAllRealData(mapped);
       setShowLoginSplash(true);
     }
     return mapped;
@@ -2092,7 +2056,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(mapped);
       setActiveRole(mapped.role);
       setActiveSystem(getDefaultSystem(mapped));
-      loadAllRealData(mapped.role);
+      loadAllRealData(mapped);
       setShowLoginSplash(true);
       return { user: mapped };
     } catch (err) {
@@ -2124,7 +2088,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await apiChangePassword(currentPassword, newPassword);
       // Leaving the forced reset: the data load skipped at login runs now.
-      if (currentUser?.passwordStatus === "TEMPORARY") loadAllRealData(currentUser.role);
+      if (currentUser?.passwordStatus === "TEMPORARY") loadAllRealData(currentUser);
       setCurrentUserPasswordActive();
       return { success: true };
     } catch (err) {
@@ -2954,7 +2918,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dataCallingLeads,
         properties,
         resaleUnits,
-        followupCalls,
         pendingTasks,
         attendanceRecords,
         reimbursements,
@@ -3033,7 +2996,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearNotifications,
         addCalendarEvent,
         addFollowupCall,
-        recordFollowupCreated,
         deleteCalendarEvent
       }}
     >

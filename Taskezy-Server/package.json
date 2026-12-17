@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "guard:logs": "tsx scripts/check-log-redaction.ts",
-    "build": "npm run guard:logs && tsc -p tsconfig.json",
+    "guard:access": "tsx scripts/check-view-only-access.ts",
+    "build": "npm run guard:logs && npm run guard:access && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "pgboss:migrate": "pg-boss migrate --schema pgboss"

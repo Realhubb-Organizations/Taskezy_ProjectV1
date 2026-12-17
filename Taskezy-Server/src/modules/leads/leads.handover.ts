@@ -1,4 +1,5 @@
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 
 // When a user is deleted, their leads are split between several agents. Each
 // lead only ever names its OWN new owner ("Reassigned from Rohan to Neha");
@@ -51,10 +52,11 @@ const AGENT_VISIBLE_STUB = "Lead received.";
 const SOURCE_KEYWORDS = ["meta", "google", "facebook"];
 const REDACTED = "[hidden]";
 
-const seesHandoverNotes = (caller: AccessTokenPayload) => caller.role === "ADMIN" || caller.roleType === "MANAGER";
+const seesHandoverNotes = (caller: AccessTokenPayload) =>
+  caller.role === "ADMIN" || (caller.roleType === "MANAGER" && !isViewOnly(caller));
 
-/** Who may see a lead's missed_task_count (migration 047) — Admins and Managers only, never the agent. */
-export const canSeeMissedTaskCount = seesHandoverNotes;
+/** Who may see missed_task_count (migration 047) in lists and reports — Admins, Managers and the view-only departments, never the agent. */
+export const canSeeMissedTaskCount = (caller: AccessTokenPayload) => seesHandoverNotes(caller) || isViewOnly(caller);
 
 function isSystemOriginLog(message: string): boolean {
   return SYSTEM_ORIGIN_LOG_PREFIXES.some(prefix => message.startsWith(prefix));
@@ -89,12 +91,14 @@ export function leadForCaller<T>(caller: AccessTokenPayload, lead: T): T {
     result.logs = withExtras.logs
       .filter(l => !l.message.startsWith(HANDOVER_NOTE_PREFIX))
       .map(l => {
+        // Marketing/HR aren't the agent being kept from the lead's source.
+        if (isViewOnly(caller)) return l;
         if (isSystemOriginLog(l.message)) return { ...l, message: AGENT_VISIBLE_STUB };
         const redacted = redactSourceKeywords(l.message);
         return redacted === l.message ? l : { ...l, message: redacted };
       });
   }
-  if (withExtras.missed_task_count !== undefined) {
+  if (withExtras.missed_task_count !== undefined && !canSeeMissedTaskCount(caller)) {
     delete result.missed_task_count;
   }
   return result;

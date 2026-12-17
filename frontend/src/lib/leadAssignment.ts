@@ -1,4 +1,5 @@
 import type { Lead, Property, User } from "@/context/AppContext";
+import { isViewOnly } from "./viewOnlyAccess";
 
 // Rules for the Leads page's bulk Assign / Reshuffle, kept in one place so
 // the picker never offers someone the backend would reject
@@ -39,7 +40,7 @@ export function isLeadAssignableUser(u: { role: string; status?: string; departm
 
 /** Mirrors the server rule: the lead's owner, the owner's manager, or an admin may change its status. */
 export function canChangeLeadStatus(lead: Lead, currentUser: User | null, users: User[]): boolean {
-  if (!currentUser) return false;
+  if (!currentUser || isViewOnly(currentUser)) return false;
   if (currentUser.role === "ADMIN") return true;
   const ownerId = lead.assignedAgentId ?? users.find(u => u.name === lead.assignedAgent)?.id;
   if (!ownerId) return false;

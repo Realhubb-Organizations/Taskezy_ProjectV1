@@ -162,6 +162,12 @@ export const managerReportStatsQuerySchema = z.object({
   noProperty: listLeadsQuerySchema.shape.noProperty
 });
 
+// Marketing Dashboard's cards and charts: date range + Source only, its other
+// filters narrow the returned rows in the browser.
+export const leadBreakdownQuerySchema = listLeadsQuerySchema.pick({
+  dateFrom: true, dateTo: true, sourceBucket: true, excludeBulkUpload: true
+});
+
 export const leadIdParamSchema = z.object({
   id: z.string().uuid()
 });

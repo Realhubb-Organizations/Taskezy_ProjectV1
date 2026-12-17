@@ -13,12 +13,15 @@ export const salesTrackerRouter = Router();
 
 salesTrackerRouter.use(requireAuth);
 
-// Only the Sales Tracker accounts (config/salesTracker.ts) — the access
+// Only the Sales Tracker accounts and HR (config/salesTracker.ts) — the access
 // token carries no email, so it's looked up per request (one PK read).
 salesTrackerRouter.use(
   asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
-    const { rows } = await query<{ email: string }>(`SELECT email FROM users WHERE id = $1 AND status = 'ACTIVE'`, [req.user!.sub]);
-    if (!hasSalesTrackerAccess(rows[0]?.email)) throw ApiError.forbidden("You don't have access to the Sales Tracker.");
+    const { rows } = await query<{ email: string; role: string; department: string | null }>(
+      `SELECT email, role, department FROM users WHERE id = $1 AND status = 'ACTIVE'`,
+      [req.user!.sub]
+    );
+    if (!hasSalesTrackerAccess(rows[0])) throw ApiError.forbidden("You don't have access to the Sales Tracker.");
     next();
   })
 );

@@ -6,6 +6,7 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { ApiError } from "../../utils/ApiError";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { refreshCampaignListsNow } from "../../jobs/campaignListSync";
 import { listLeadsWaitingForProperty, assignLeadsWaitingForProperty, autoAssignLeadsWaitingForProperty } from "../leads/leads.service";
 import { findDirectReportIds } from "../users/users.repository";
@@ -31,7 +32,7 @@ propertiesRouter.use(requireAuth);
 // nor the page's "Download" button (which just serializes the row as-is)
 // can read the full property team roster past what that role is meant to see.
 async function scopedTeamAgentIdsForCaller(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT") return undefined;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
   if (caller.roleType === "MEMBER") return [caller.sub];
   if (caller.roleType === "MANAGER") {
     const reportIds = await findDirectReportIds(caller.sub);

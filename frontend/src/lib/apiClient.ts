@@ -588,6 +588,20 @@ export function apiGetLeadStats(filters: LeadListFilters = {}): Promise<LeadSumm
   return request<LeadSummaryStats>(`/api/v1/leads/stats${qs ? `?${qs}` : ""}`);
 }
 
+/** Lead counts per created day, property, status (DB code) and source — the Marketing Dashboard. */
+export interface LeadBreakdownRow {
+  day: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  status: string;
+  source: "META" | "GOOGLE" | "DATA" | "OTHER";
+  count: number;
+}
+export function apiGetLeadBreakdown(filters: Pick<LeadListFilters, "dateFrom" | "dateTo" | "sourceBucket" | "excludeBulkUpload">): Promise<LeadBreakdownRow[]> {
+  const qs = buildLeadFilterParams(filters).toString();
+  return request<LeadBreakdownRow[]>(`/api/v1/leads/breakdown${qs ? `?${qs}` : ""}`);
+}
+
 // LeadDrillDownPanel's Campaign filter dropdown — distinct campaign names
 // for the same scope/filters as whatever the panel is currently showing.
 export function apiGetDistinctCampaigns(filters: LeadListFilters = {}): Promise<string[]> {
@@ -1064,7 +1078,7 @@ export interface CreateUserApiInput {
   role: "ADMIN" | "FINANCE" | "AGENT";
   roleType?: "MANAGER" | "MEMBER";
   employmentType?: "FULL_TIME" | "FREELANCER" | "INTERN" | "AGENCY";
-  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE";
+  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR";
   managerId?: string;
   password: string;
 }
@@ -1079,7 +1093,7 @@ export interface EditUserApiInput {
   email?: string;
   designation?: string;
   roleType?: "MANAGER" | "MEMBER";
-  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE";
+  department?: "SALES" | "TECH" | "MARKETING" | "FINANCE" | "HR";
   status?: "ACTIVE" | "INACTIVE";
   managerId?: string | null;
   // Super-Admin-only fields — the server rejects either from any other admin.
@@ -1470,27 +1484,6 @@ export interface ApiFollowupRow {
   /** The lead's missed_task_count — Admins/Managers only (server leaves it out for agents). */
   lead_missed_count?: number | null;
 }
-// Pages through every follow-up and concatenates the results — same bridge
-// pattern as apiListAllLeads, now that GET /followups has real LIMIT/OFFSET
-// pagination (see followups.routes.ts) instead of one unbounded SELECT.
-// TeamTasksTable/SalesPendingTasksTable/TaskInsightsCharts no longer need
-// this bulk array themselves — see apiGetPendingTasks below, which now
-// does their merge server-side — but Reports' own filterFollowupsByRange/
-// missed-follow-up counts (reportMetrics.ts) still read this full array,
-// so it stays.
-export async function apiListFollowups(): Promise<ApiFollowupRow[]> {
-  const all: ApiFollowupRow[] = [];
-  let page = 1;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const { data, meta } = await requestWithMeta<ApiFollowupRow>(`/api/v1/followups?page=${page}&pageSize=${MAX_PAGE_SIZE}`);
-    all.push(...data);
-    if (!meta || page >= meta.totalPages) break;
-    page += 1;
-  }
-  return all;
-}
-
 export interface ApiPendingTaskRow {
   id: string;
   leadId?: string;
@@ -1526,7 +1519,7 @@ export function apiGetPendingTasks(): Promise<ApiPendingTaskRow[]> {
 
 // Real server-side pagination for a dedicated, specifically-filtered
 // followups list — not used by the dashboard's merged task queues (see
-// apiListFollowups above) but available for any future table that renders
+// apiGetPendingTasks above) but available for any future table that renders
 // raw follow-up rows (e.g. a single-status "Upcoming" or "Missed" list)
 // instead of the derived, cross-referenced task view. Mirrors
 // followups.schema's listFollowupsQuerySchema: `status` is a repeated-query-
@@ -1926,7 +1919,7 @@ export interface ApiNotificationRow {
   created_at: string;
 }
 // Pages through every notification and concatenates the results — same
-// bridge pattern as apiListAllLeads/apiListFollowups, now that GET
+// bridge pattern as apiListAllLeads, now that GET
 // /notifications has real LIMIT/OFFSET pagination (see notifications.routes.ts)
 // instead of one unbounded SELECT. notifications is one of the fastest-
 // growing, zero-cap tables in this schema (broadcast rows accumulate

@@ -14,6 +14,7 @@ import { SearchableMultiSelect, SearchableSelect } from "@/components/ui/Searcha
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
 import DateRangePicker, { DateRangeValue, toIsoDate } from "@/components/ui/DateRangePicker";
 import DateRangeSelect from "@/components/ui/DateRangeSelect";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { canChangeLeadStatus, canUploadLeads, uploadAssignableUsers, STATUS_LOCKED_HINT } from "@/lib/leadAssignment";
 import { nextCallFor } from "@/lib/followups";
 import NextCallCell from "@/components/crm/NextCallCell";
@@ -224,8 +225,10 @@ function DataCallingPageContent() {
     bulkImportLeads, removeLeadsLocally, removeFromDataCallingLocally, isDataLoading, recordCallEnded, recordWhatsAppOpened
   } = useApp();
   const { toast, confirm } = useDialog();
+  // HR sees the admin's page but changes nothing (lib/viewOnlyAccess.ts).
+  const isAdmin = activeRole === "ADMIN" || isViewOnly(currentUser);
   // Bulk select (Set Property, Delete) is an admin-only workflow.
-  const isAdmin = activeRole === "ADMIN";
+  const canManageLeads = activeRole === "ADMIN";
   // Member-only column-default narrowing (Task A, 2026-10-10) — a sales
   // agent doesn't need Property/Sub-status cluttering the row by default;
   // Admin/Manager keep today's behavior untouched.
@@ -921,7 +924,7 @@ function DataCallingPageContent() {
   const [phoneLayout] = useState(isPhoneLayout);
   // Admin's checkbox / row-menu columns are laptop-only; the phone table
   // matches the 4-column design.
-  const showAdminCols = isAdmin && !phoneLayout;
+  const showAdminCols = canManageLeads && !phoneLayout;
   // Columns a role never gets — not offered in the Filter panel and never
   // shown. Managers keep Data Call Source, but only as the source icon
   // (see the header/cell below); agents don't get it at all.
@@ -1094,7 +1097,7 @@ function DataCallingPageContent() {
 
   // Set Property: tags the selected leads with one Data Calling property
   // (or clears it). Admins and the Super Admin only; the server enforces it too.
-  const canSetDataCallingProperty = isAdmin;
+  const canSetDataCallingProperty = canManageLeads;
   const [setPropertyOpen, setSetPropertyOpen] = useState(false);
   const [setPropertyId, setSetPropertyId] = useState("");
   const [setPropertySubmitting, setSetPropertySubmitting] = useState(false);
@@ -1189,7 +1192,7 @@ function DataCallingPageContent() {
         onWhatsApp={() => handleWhatsApp(l)}
         onCall={() => handleCall(l)}
         callAllowed={callAllowed}
-        onDelete={isAdmin ? () => { setDeleteError(""); setDeleteTarget({ ids: [l.id], name: l.name }); } : undefined}
+        onDelete={canManageLeads ? () => { setDeleteError(""); setDeleteTarget({ ids: [l.id], name: l.name }); } : undefined}
       />
     </td>
   );
@@ -1622,7 +1625,7 @@ function DataCallingPageContent() {
                   Set Property
                 </button>
               )}
-              {activeTab === "DataCalling" && isAdmin && selectedIds.size > 0 && (
+              {activeTab === "DataCalling" && canManageLeads && selectedIds.size > 0 && (
                 <button
                   type="button"
                   onClick={() => { setDeleteError(""); setDeleteTarget({ ids: Array.from(selectedIds) }); }}
@@ -1632,7 +1635,7 @@ function DataCallingPageContent() {
                   Delete ({selectedIds.size})
                 </button>
               )}
-              {activeTab === "DataCalling" && isAdmin && selectedIds.size > 0 && (
+              {activeTab === "DataCalling" && canManageLeads && selectedIds.size > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
@@ -1643,7 +1646,7 @@ function DataCallingPageContent() {
               )}
               {/* Only offered once the header checkbox has selected the whole page —
                   never shown up front, so it can't read as a pre-selected action. */}
-              {activeTab === "DataCalling" && isAdmin && allOnPageSelected && filteredLeads.length > 0 && (
+              {activeTab === "DataCalling" && canManageLeads && allOnPageSelected && filteredLeads.length > 0 && (
                 <button
                   type="button"
                   onClick={() => { setDeleteError(""); setDeleteTarget({ ids: filteredLeads.map(l => l.id), isAll: true }); }}
@@ -2514,7 +2517,7 @@ function DataCallingPageContent() {
           filled in, so the row Status dropdown opens this instead of
           setting the status directly for those two. */}
       {/* Delete confirmation — same modal as the Leads page's delete */}
-      {isAdmin && deleteTarget && createPortal(
+      {canManageLeads && deleteTarget && createPortal(
         <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-slate-900/40" onClick={closeDeleteDialog} />
           <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md">

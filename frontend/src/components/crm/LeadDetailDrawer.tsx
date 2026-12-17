@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Phone, Mail, ArrowRight, Copy, Check, ChevronDown } from "lucide-react";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { SearchableSelect } from "@/components/ui/SearchableDropdown";
 import { apiSetLeadProperty } from "@/lib/apiClient";
@@ -43,7 +44,10 @@ export default function LeadDetailDrawer({
 }: LeadDetailDrawerProps) {
   const { users, properties, currentUser, activeRole, reassignLead, updateLeadNote, recordCallEnded, recordWhatsAppOpened } = useApp();
   const { toast, confirm, prompt: promptDialog } = useDialog();
-  const callAllowed = canTriggerLeadCall(activeRole === "ADMIN", currentUser?.email);
+  // Marketing / HR see what an admin sees here; the edit controls stay off.
+  const viewOnly = isViewOnly(currentUser);
+  const asAdmin = activeRole === "ADMIN" || viewOnly;
+  const callAllowed = canTriggerLeadCall(asAdmin, currentUser?.email);
   const [localStatus, setLocalStatus] = useState<LeadStatus>("New Lead");
   // A Data Calling lead not yet qualified uses Data Calling's own property
   // list (never linked to agents); every other lead uses the main one.
@@ -122,7 +126,7 @@ export default function LeadDetailDrawer({
 
   const handleCall = () => {
     triggerLeadCall(lead, {
-      isAdmin: activeRole === "ADMIN",
+      isAdmin: asAdmin,
       userEmail: currentUser?.email,
       toast,
       onCallEnded: (leadId, startedAt, durationSeconds) => {
@@ -135,7 +139,7 @@ export default function LeadDetailDrawer({
 
   const handleWhatsApp = () => {
     triggerLeadWhatsApp(lead, {
-      isAdmin: activeRole === "ADMIN",
+      isAdmin: asAdmin,
       senderName: currentUser?.name,
       onReturn: (leadId) => {
         recordWhatsAppOpened(leadId).catch((err) => console.warn("Could not record WhatsApp feedback gate:", err));
@@ -354,7 +358,7 @@ export default function LeadDetailDrawer({
   ];
   // Ad-source attribution (ad-platform/marketing concern) — Admin-only, and
   // only the fields the lead actually carries. Shown under "Campaign ▾".
-  const adFields: { label: string; value: string }[] = activeRole === "ADMIN"
+  const adFields: { label: string; value: string }[] = activeRole === "ADMIN" || (viewOnly && currentUser?.canViewCampaigns)
     ? [
         ...(lead.metaPageName ? [{ label: "Meta Page", value: lead.metaPageName }] : []),
         ...(lead.metaFormId ? [{ label: "Lead Form ID", value: lead.metaFormId }] : []),
@@ -410,7 +414,7 @@ export default function LeadDetailDrawer({
               <Phone className="h-5 w-5 md:h-3.5 md:w-3.5" fill="currentColor" strokeWidth={0} />
             </button>
             <span className="text-[13px] text-black tabular-nums">{activeRole === "ADMIN" ? lead.phone : maskPhone(lead.phone)}</span>
-            {activeRole === "ADMIN" && (
+            {asAdmin && (
               <button onClick={() => copyToClipboard("phone", lead.phone)} className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 text-slate-400 hover:text-slate-700" title="Copy phone" aria-label="Copy phone">
                 {copiedField === "phone" ? <Check className="h-5 w-5 md:h-3 md:w-3 text-emerald-600" /> : <Copy className="h-5 w-5 md:h-3 md:w-3" />}
               </button>
@@ -447,7 +451,7 @@ export default function LeadDetailDrawer({
                 <a href={`mailto:${lead.email}`} className="text-[13px] text-black underline underline-offset-2 hover:text-[#0B0447] [overflow-wrap:anywhere]">
                   {activeRole === "ADMIN" ? lead.email : maskEmail(lead.email)}
                 </a>
-                {activeRole === "ADMIN" && (
+                {asAdmin && (
                   <button onClick={() => copyToClipboard("email", lead.email)} className="flex items-center justify-center h-10 w-10 -m-1.5 md:h-auto md:w-auto md:m-0 shrink-0 text-slate-400 hover:text-slate-700" title="Copy email" aria-label="Copy email">
                     {copiedField === "email" ? <Check className="h-5 w-5 md:h-3 md:w-3 text-emerald-600" /> : <Copy className="h-5 w-5 md:h-3 md:w-3" />}
                   </button>
@@ -508,8 +512,8 @@ export default function LeadDetailDrawer({
           </div>
           <div className="flex items-center justify-between text-[13px] text-black">
             <span>Last Updated : <span className="text-slate-500">{lastActivityTime(lead)}</span></span>
-            {/* Ad-source attribution — Admin-only. */}
-            {activeRole === "ADMIN" && (
+            {/* Ad-source attribution — Admin, Marketing and HR. */}
+            {asAdmin && (
               <span className="flex items-center gap-1.5">Source : <PlatformLabel text={lead.source || lead.campaign || "Direct / Manual Entry"} iconOnly /></span>
             )}
           </div>

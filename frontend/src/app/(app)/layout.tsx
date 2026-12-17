@@ -8,6 +8,7 @@ import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Device } from "@capacitor/device";
 import { useApp, SystemType, CRM_ONLY_MODE, mapApiNotificationToFrontend } from "@/context/AppContext";
+import { canViewOnlyOpen, isHr, isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { notificationHref } from "@/lib/reportDetail";
 import { hasSalesTrackerAccess } from "@/lib/salesTracker";
 import { hrmsSignOutUrl, hrmsUrlFor, openHrms } from "@/lib/hrms";
@@ -195,10 +196,10 @@ function HrmsLinkRow({ href, icon: Icon, collapsed = false }: { href: string; ic
 function checkUserAccess(user: { role: string; email?: string; department?: string; role_type?: string } | null, path: string): boolean {
   if (!user) return false;
 
-  // Finance is only the Sales Tracker, open to its named accounts alone
-  // (lib/salesTracker.ts) — not by role, and not hidden by CRM_ONLY_MODE.
+  // Finance is only the Sales Tracker, open to its named accounts and HR
+  // (lib/salesTracker.ts), and not hidden by CRM_ONLY_MODE.
   if (path.startsWith("/dashboard/finance")) {
-    return hasSalesTrackerAccess(user.email);
+    return hasSalesTrackerAccess(user);
   }
 
   // This test round is CRM-only — see CRM_ONLY_MODE in AppContext.tsx.
@@ -214,11 +215,18 @@ function checkUserAccess(user: { role: string; email?: string; department?: stri
 
   if (user.role === "ADMIN") return true; // GOD ADMIN has absolute monitoring access
 
+  if (isViewOnly(user)) return canViewOnlyOpen(user, path);
+
   // Campaigns: admin-only within CRM — campaign management isn't something
   // a Sales Member/Manager should reach, whether via the sidebar link
   // (filtered out below) or by navigating to the URL directly.
   if (path.startsWith("/dashboard/crm/campaigns")) {
     return user.role === "ADMIN";
+  }
+
+  // Calendar: admins and sales managers, not sales agents.
+  if (path.startsWith("/dashboard/crm/calendar")) {
+    return user.department === "SALES" && user.role_type === "Manager";
   }
 
   // CRM: accessible only to SALES department
@@ -551,12 +559,14 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // anything beyond that — plus the other groups/Organization/Help/Logout —
   // lives behind the "More" tab (the same drawer used on desktop-hidden screens).
   // CRM: Leads · Calling · Dashboard · Campaigns · Reports, same as the
-  // mobile app (Properties and Calendar stay in the ☰ menu). Campaigns is
-  // Admin-only, so everyone else gets Call Log in that slot.
+  // mobile app (Properties and Calendar stay in the ☰ menu). Campaigns is for
+  // Admin and Marketing, so everyone else gets Call Log in that slot.
+  // Marketing has no Data Calling, so Properties takes that one; HR has
+  // neither Campaigns nor Call Log, so Properties takes that one.
   const mobileNavLayout: Record<string, { left: string[]; right: string[] }> = {
     CRM: {
-      left: ["Leads", "Data Calling"],
-      right: currentUser?.role === "ADMIN" ? ["Campaigns", "Reports"] : ["Call Log", "Reports"]
+      left: ["Leads", isMarketing(currentUser) ? "Properties" : "Data Calling"],
+      right: currentUser?.role === "ADMIN" || isMarketing(currentUser) ? ["Campaigns", "Reports"] : [isHr(currentUser) ? "Properties" : "Call Log", "Reports"]
     },
     HRMS: { left: ["Teams", "Attendance"], right: ["Calendar", "Reports"] },
     FINANCE: { left: ["Sales PNL"], right: [] }

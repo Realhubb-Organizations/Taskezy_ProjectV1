@@ -494,6 +494,32 @@ export async function getStats(filter: LeadFilterConditions): Promise<StatusCode
   return rows;
 }
 
+export interface LeadBreakdownRow {
+  day: string;
+  property_id: string | null;
+  property_name: string | null;
+  status_code: string;
+  source_bucket: string;
+  count: string;
+}
+
+/** Lead counts per created day (business calendar), property, status and source group — the Marketing Dashboard. */
+export async function getLeadBreakdown(filter: LeadFilterConditions): Promise<LeadBreakdownRow[]> {
+  const { whereClause, params } = buildLeadWhereClause(filter);
+  params.push(BUSINESS_TIMEZONE);
+  const { rows } = await query<LeadBreakdownRow>(
+    `SELECT to_char(l.created_at AT TIME ZONE $${params.length}, 'YYYY-MM-DD') AS day,
+            l.property_id, p.name AS property_name, l.status_code, ${LEAD_SOURCE_BUCKET_SQL} AS source_bucket, count(*)
+     FROM leads l
+     LEFT JOIN properties p ON p.id = l.property_id
+     ${whereClause}
+     GROUP BY 1, 2, 3, 4, 5
+     ORDER BY 1`,
+    params
+  );
+  return rows;
+}
+
 /**
  * Distinct campaign names for a drill-down panel's Campaign filter dropdown
  * — same COALESCE(campaign, source) key buildLeadWhereClause's own campaign

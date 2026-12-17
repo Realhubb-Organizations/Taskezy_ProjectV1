@@ -7,6 +7,7 @@ import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { query } from "../../db/pool";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { isViewOnly } from "../../config/viewOnlyAccess";
 import { findDirectReportIds } from "../users/users.repository";
 import { requireCampaignAccessForCampaignFilter } from "./campaignAccess";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
@@ -65,7 +66,7 @@ const teamReportQuerySchema = z.object({
 type TeamReportQuery = z.infer<typeof teamReportQuerySchema>;
 
 async function scopeForCaller(caller: AccessTokenPayload): Promise<string[] | null> {
-  if (caller.role !== "AGENT") return null;
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return null;
   if (caller.roleType === "MANAGER") return [caller.sub, ...(await findDirectReportIds(caller.sub))];
   return [caller.sub];
 }

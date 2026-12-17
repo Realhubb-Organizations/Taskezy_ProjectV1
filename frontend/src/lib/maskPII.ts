@@ -1,3 +1,5 @@
+import { isViewOnly } from "./viewOnlyAccess";
+
 // Display-only masking of a lead's phone/email for Manager and sales-agent
 // sessions — Admin always sees the real value. This is deliberately
 // DISPLAY-ONLY: never apply these to a `tel:`/`wa.me/`/`mailto:` href, a
@@ -19,9 +21,12 @@ const PHONE_UNMASKED_EMAILS = ["santosh@realhubb.in"];
 // maskPhone() call site honours the exception without each one knowing who
 // is signed in.
 let phoneUnmasked = false;
+// Marketing and HR see both phone and email in full (lib/viewOnlyAccess.ts).
+let emailUnmasked = false;
 
-export function setPhoneMaskingUser(email: string | null | undefined): void {
-  phoneUnmasked = !!email && PHONE_UNMASKED_EMAILS.includes(email.trim().toLowerCase());
+export function setPhoneMaskingUser(user: { email: string; role: string; department?: string } | null): void {
+  emailUnmasked = isViewOnly(user);
+  phoneUnmasked = emailUnmasked || (!!user && PHONE_UNMASKED_EMAILS.includes(user.email.trim().toLowerCase()));
 }
 
 export function maskPhone(phone: string): string {
@@ -33,6 +38,7 @@ export function maskPhone(phone: string): string {
 }
 
 export function maskEmail(email: string): string {
+  if (emailUnmasked) return email;
   const at = email.indexOf("@");
   if (at <= 0) return "••••";
   const user = email.slice(0, at);

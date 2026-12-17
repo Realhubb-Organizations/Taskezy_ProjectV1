@@ -3,12 +3,14 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import AddLeadModal, { type BulkLeadUploadSubmitInput, type BulkLeadUploadSubmitResult } from "@/components/crm/AddLeadModal";
 import LeadDrillDownPanel, { useLeadStatusChange } from "@/components/crm/LeadDrillDownPanel";
 import LeadDetailDrawer from "@/components/crm/LeadDetailDrawer";
 import LeadScheduleModal from "@/components/crm/LeadScheduleModal";
 import { useLeadStatusScheduler } from "@/lib/leadScheduler";
+import MarketingLeadDashboard from "@/components/dashboard/MarketingLeadDashboard";
 import TeamTasksTable, { TeamTaskTab } from "@/components/dashboard/TeamTasksTable";
 import TaskInsightsCharts from "@/components/dashboard/TaskInsightsCharts";
 import SalesPendingTasksTable from "@/components/dashboard/SalesPendingTasksTable";
@@ -32,6 +34,12 @@ import { isInPreset, presetBounds, type DateBounds } from "@/lib/datePresets";
 // this rendered, even for users who weren't in CRM at all) into its own
 // real path, alongside /hrms/dashboard and /finance/dashboard.
 export default function CrmDashboardPage() {
+  const { currentUser } = useApp();
+  // Marketing: Meta / Google lead numbers and charts, no salesperson tasks.
+  return isMarketing(currentUser) ? <MarketingLeadDashboard /> : <TeamDashboard />;
+}
+
+function TeamDashboard() {
   const { leads, properties, users, currentUser, addLead, pendingTasks, isDataLoading, bulkImportLeads } = useApp();
   const { toast } = useDialog();
 
@@ -67,7 +75,7 @@ export default function CrmDashboardPage() {
   // Manager). A sales agent (Member) has no lead-analytics page at all, so
   // the link is hidden for them entirely rather than pointing somewhere
   // that isn't actually theirs.
-  const canViewLeadAnalytics = currentUser?.role === "ADMIN" || currentUser?.role_type === "Manager";
+  const canViewLeadAnalytics = currentUser?.role === "ADMIN" || currentUser?.role_type === "Manager" || isViewOnly(currentUser);
 
   const scopedLeads = leads.filter(l => {
     if (isSalesMember) {
