@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/ApiError";
 import { AccessTokenPayload, verifyAccessToken } from "../utils/tokens";
+import { isOutdatedAccess } from "../utils/currentAccess";
 import { isViewOnly, ViewOnlyDepartment } from "../config/viewOnlyAccess";
 
 declare global {
@@ -20,11 +21,14 @@ function readAccessToken(req: Request): AccessTokenPayload {
     throw ApiError.unauthorized();
   }
   const token = header.slice("Bearer ".length);
+  let payload: AccessTokenPayload;
   try {
-    return verifyAccessToken(token);
+    payload = verifyAccessToken(token);
   } catch {
     throw ApiError.unauthorized("Invalid or expired access token");
   }
+  if (isOutdatedAccess(payload)) throw ApiError.unauthorized("Your access has changed. Please log in again.");
+  return payload;
 }
 
 /**
