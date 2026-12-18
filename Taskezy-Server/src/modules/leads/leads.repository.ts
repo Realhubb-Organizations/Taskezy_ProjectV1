@@ -7,6 +7,7 @@ import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 import { normalizeForeignPhone } from "../../utils/validation";
 import { FOLLOWUP_EVER_MISSED_SQL, MISSED_BY_JOIN_SQL } from "../reports/siteVisitSql";
 import { slaStartSql } from "../../config/workingHours";
+import { AGENT_NAME_SQL, DC_CALL_RESULT_SQL, DC_PROPERTY_NAME_SQL, DC_RESULT_LABEL_SQL, DC_SUB_RESULT_SQL, ilikeContains } from "./dataCallingResult";
 
 /**
  * Lead `l` is waiting Unassigned on an admin because its campaign/sheet isn't
@@ -192,6 +193,17 @@ export interface LeadFilterConditions {
   overdueOnly?: boolean;
   /** Only these leads (a notification about several leads). */
   leadIds?: string[];
+  /** Data Calling page filters, read the way the page shows them (dataCallingResult.ts); "—" / "Not set" = none. */
+  dcCallResult?: string[];
+  dcQualification?: string[];
+  dcResultLabel?: string[];
+  dcProperty?: string[];
+  /** Salesperson's name, as the list shows it. */
+  agentName?: string[];
+  /** What `search` looks in: "name" only, or "nameAgent" (name, phone, salesperson). Left out = name or phone. */
+  searchIn?: "name" | "nameAgent";
+  /** Leads called with the Call button on calledFrom..calledTo, by anyone (or by calledBy when given). */
+  calledAny?: boolean;
 }
 
 export interface LeadListFilter extends LeadFilterConditions {
@@ -254,8 +266,17 @@ function buildLeadWhereClause(filter: LeadFilterConditions): { whereClause: stri
 
   if (filter.dataCallingOnly) {
     // Removed from Data Calling but kept in Leads (migration 065) — not listed here.
-    conditions.push(`l.sub_source IS NOT NULL AND l.removed_from_data_calling_at IS NULL`);
+    // An empty sub-source isn't a Data Calling lead either (the page's own rule).
+    conditions.push(`l.sub_source IS NOT NULL AND l.sub_source <> '' AND l.removed_from_data_calling_at IS NULL`);
   }
+  const dcIn = (column: string, values?: string[]) => {
+    if (values && values.length > 0) conditions.push(`${column} = ANY($${params.push(values)}::text[])`);
+  };
+  dcIn(DC_CALL_RESULT_SQL("l"), filter.dcCallResult);
+  dcIn(DC_SUB_RESULT_SQL("l"), filter.dcQualification);
+  dcIn(DC_RESULT_LABEL_SQL("l"), filter.dcResultLabel);
+  dcIn(DC_PROPERTY_NAME_SQL("l"), filter.dcProperty);
+  dcIn(AGENT_NAME_SQL("l"), filter.agentName);
   if (filter.assignedOnly) {
     conditions.push(`l.assigned_agent_id IS NOT NULL`);
   }
@@ -269,9 +290,9 @@ function buildLeadWhereClause(filter: LeadFilterConditions): { whereClause: stri
   }
   if (filter.qualifiedOnly) conditions.push(QUALIFIED_LEAD_SQL("l"));
   if (filter.unqualifiedOnly) conditions.push(UNQUALIFIED_LEAD_SQL("l"));
-  if (filter.calledBy && filter.calledBy.length > 0) {
-    params.push(filter.calledBy);
-    const callConds = [`ca.lead_id = l.id`, `ca.channel = 'CALL'`, `ca.caller_user_id = ANY($${params.length}::uuid[])`];
+  if ((filter.calledBy && filter.calledBy.length > 0) || filter.calledAny) {
+    const callConds = [`ca.lead_id = l.id`, `ca.channel = 'CALL'`];
+    if (filter.calledBy && filter.calledBy.length > 0) callConds.push(`ca.caller_user_id = ANY($${params.push(filter.calledBy)}::uuid[])`);
     let day = "";
     if (filter.calledFrom || filter.calledTo) {
       params.push(BUSINESS_TIMEZONE);
@@ -323,7 +344,10 @@ function buildLeadWhereClause(filter: LeadFilterConditions): { whereClause: stri
     conditions.push(`l.created_at < (($${params.length - 1}::date + 1)::timestamp AT TIME ZONE $${params.length})`);
   }
 
-  if (filter.search) {
+  if (filter.search && filter.searchIn) {
+    const q = `$${params.push(ilikeContains(filter.search))}`;
+    conditions.push(filter.searchIn === "name" ? `l.name ILIKE ${q}` : `(l.name ILIKE ${q} OR l.phone ILIKE ${q} OR ${AGENT_NAME_SQL("l")} ILIKE ${q})`);
+  } else if (filter.search) {
     params.push(`%${filter.search}%`);
     conditions.push(`(l.name ILIKE $${params.length} OR l.phone ILIKE $${params.length})`);
   }
@@ -415,11 +439,61 @@ export async function findMany(filter: LeadListFilter): Promise<{ rows: LeadList
   params.push(filter.pageSize, offset);
   const dataResult = await query<LeadListRow>(
     // l.id breaks ties so a lead never shows on two pages (bulk uploads share one assigned_at).
-    `${LIST_SELECT} ${whereClause} ORDER BY ${filter.sortDir ? `${filter.sortField === "assigned" ? "l.assigned_at" : "l.created_at"} ${filter.sortDir === "asc" ? "ASC" : "DESC"} NULLS LAST` : "l.assigned_at DESC NULLS LAST"}, l.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    // Same dates keep the normal order (most recently assigned first), as the website's own date sort does.
+    `${LIST_SELECT} ${whereClause} ORDER BY ${filter.sortDir ? `${filter.sortField === "assigned" ? "l.assigned_at" : "l.created_at"} ${filter.sortDir === "asc" ? "ASC" : "DESC"} NULLS LAST${filter.sortField === "assigned" ? "" : ", l.assigned_at DESC NULLS LAST"}` : "l.assigned_at DESC NULLS LAST"}, l.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
 
   return { rows: dataResult.rows, totalCount: Number(countResult.rows[0]?.count ?? 0) };
+}
+
+/** Ids of every lead matching `filter` (the Data Calling page's Delete All), up to `limit`, plus how many match. */
+export async function findIds(filter: LeadFilterConditions, limit: number): Promise<{ ids: string[]; totalCount: number }> {
+  const { whereClause, params } = buildLeadWhereClause(filter);
+  const countResult = await query<{ count: string }>(`SELECT count(*) FROM leads l ${whereClause}`, params);
+  const totalCount = Number(countResult.rows[0]?.count ?? 0);
+  if (totalCount > limit) return { ids: [], totalCount };
+  const { rows } = await query<{ id: string }>(`SELECT l.id FROM leads l ${whereClause}`, params);
+  return { ids: rows.map(r => r.id), totalCount };
+}
+
+export interface DataCallingFilterOptions {
+  callResults: string[];
+  qualifications: string[];
+  resultLabels: string[];
+  agents: string[];
+  properties: string[];
+  subSources: string[];
+}
+
+/** The different values the Data Calling page's filters can pick among the leads matching `filter`. */
+export async function findDataCallingFilterOptions(filter: LeadFilterConditions): Promise<DataCallingFilterOptions> {
+  const { whereClause, params } = buildLeadWhereClause(filter);
+  const values = (column: string) => `COALESCE(array_agg(DISTINCT ${column}) FILTER (WHERE ${column} IS NOT NULL AND ${column} <> ''), '{}')`;
+  // Each lead's values worked out once (joins, not a lookup per value), then the different ones.
+  const { rows } = await query<DataCallingFilterOptions>(
+    `SELECT ${values("result")} AS "callResults",
+            ${values("sub")} AS "qualifications",
+            ${values("label")} AS "resultLabels",
+            ${values("agent")} AS "agents",
+            ${values("property")} AS "properties",
+            ${values("source")} AS "subSources"
+       FROM (
+         SELECT ${DC_CALL_RESULT_SQL("l")} AS result,
+                ${DC_SUB_RESULT_SQL("l")} AS sub,
+                ${DC_RESULT_LABEL_SQL("l")} AS label,
+                o_agent.first_name || COALESCE(' ' || o_agent.last_name, '') AS agent,
+                COALESCE(NULLIF(o_dcp.name, ''), NULLIF(o_p.name, ''), 'Not set') AS property,
+                COALESCE(NULLIF(l.sub_source, ''), l.source) AS source
+           FROM leads l
+           LEFT JOIN users o_agent ON o_agent.id = l.assigned_agent_id
+           LEFT JOIN properties o_dcp ON o_dcp.id = l.data_calling_property_id
+           LEFT JOIN properties o_p ON o_p.id = l.property_id
+           ${whereClause}
+       ) v`,
+    params
+  );
+  return rows[0];
 }
 
 export interface LeadExportRow {

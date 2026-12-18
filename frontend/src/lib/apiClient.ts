@@ -495,6 +495,17 @@ export interface LeadListFilters {
   resultTo?: string;
   /** Data Calling "Not Qualified": called but not Connected + Qualified. */
   callNotQualified?: boolean;
+  /** Data Calling page filters, as the page shows each lead (Call Status, Qualification Status, Call Result, Property name); "—" / "Not set" = none. */
+  dcCallResult?: string[];
+  dcQualification?: string[];
+  dcResultLabel?: string[];
+  dcProperty?: string[];
+  /** Salesperson names. */
+  agentName?: string[];
+  /** What `search` looks in: "name" only, or "nameAgent" (name, phone, salesperson). Left out = name or phone. */
+  searchIn?: "name" | "nameAgent";
+  /** Leads called on calledFrom..calledTo by the people whose calls this person sees (Calls Made). */
+  calledAny?: boolean;
 }
 
 function buildLeadFilterParams(filters: LeadListFilters): URLSearchParams {
@@ -535,7 +546,38 @@ function buildLeadFilterParams(filters: LeadListFilters): URLSearchParams {
   if (filters.resultFrom) params.set("resultFrom", filters.resultFrom);
   if (filters.resultTo) params.set("resultTo", filters.resultTo);
   if (filters.callNotQualified) params.set("callNotQualified", "true");
+  filters.dcCallResult?.forEach(s => params.append("dcCallResult", s));
+  filters.dcQualification?.forEach(s => params.append("dcQualification", s));
+  filters.dcResultLabel?.forEach(s => params.append("dcResultLabel", s));
+  filters.dcProperty?.forEach(s => params.append("dcProperty", s));
+  filters.agentName?.forEach(s => params.append("agentName", s));
+  if (filters.search && filters.searchIn) params.set("searchIn", filters.searchIn);
+  if (filters.calledAny) params.set("calledAny", "true");
   return params;
+}
+
+/**
+ * Data Calling's Delete All: the id of every lead matching `filters`, asked
+ * fresh each time (never a saved copy). Over the server's limit, `ids` is
+ * empty and `totalCount` says how many matched.
+ */
+export function apiListLeadIds(filters: LeadListFilters): Promise<{ ids: string[]; totalCount: number }> {
+  return request<{ ids: string[]; totalCount: number }>(`/api/v1/leads/ids?${buildLeadFilterParams(filters).toString()}`);
+}
+
+export interface DataCallingFilterOptions {
+  callResults: string[];
+  qualifications: string[];
+  resultLabels: string[];
+  agents: string[];
+  properties: string[];
+  subSources: string[];
+}
+
+/** The Data Calling page's filter choices among the leads matching `filters` (unsorted). */
+export function apiGetDataCallingFilterOptions(filters: LeadListFilters): Promise<DataCallingFilterOptions> {
+  const path = `/api/v1/leads/data-calling/options?${buildLeadFilterParams(filters).toString()}`;
+  return cachedRead(path, LEAD_AREAS, () => request<DataCallingFilterOptions>(path));
 }
 
 export interface LeadsPageResult {

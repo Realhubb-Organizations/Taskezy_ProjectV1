@@ -23,6 +23,8 @@ import {
   leadStatsQuerySchema,
   leadBreakdownQuerySchema,
   listLeadsQuerySchema,
+  leadFiltersOnlyQuerySchema,
+  leadIdsQuerySchema,
   managerReportStatsQuerySchema,
   reassignLeadSchema,
   updateCallStatusSchema,
@@ -62,7 +64,9 @@ import {
   reassignUnassignedSheetLeadsHandler,
   searchLeadsByPhonesHandler,
   updateLeadStatusHandler,
-  verifyLeadKycHandler
+  verifyLeadKycHandler,
+  listLeadIdsHandler,
+  dataCallingFilterOptionsHandler
 } from "./leads.controller";
 
 export const leadsRouter = Router();
@@ -70,6 +74,10 @@ export const leadsRouter = Router();
 leadsRouter.use(requireAuth, blockViewOnlyWrites);
 
 leadsRouter.get("/", validate({ query: listLeadsQuerySchema }), asyncHandler(listLeadsHandler));
+// Data Calling page (both before "/:id"): Delete All's ids (admins only, the
+// only ones who can delete) and the filter choices, same scoping as the list.
+leadsRouter.get("/ids", requireRole("ADMIN"), validate({ query: leadIdsQuerySchema }), asyncHandler(listLeadIdsHandler));
+leadsRouter.get("/data-calling/options", validate({ query: leadFiltersOnlyQuerySchema }), asyncHandler(dataCallingFilterOptionsHandler));
 // Admin CRM Leads tab's 7 stat cards (Total/New/RNR/Call Backs/Follow Ups/
 // Site Visit Scheduled/Site Visit Done) as one lightweight grouped aggregate
 // — registered before "/:id" so "stats" is never swallowed as a lead id.

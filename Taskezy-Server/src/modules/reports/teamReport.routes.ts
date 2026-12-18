@@ -6,14 +6,12 @@ import { asyncHandler } from "../../utils/asyncHandler";
 import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { query } from "../../db/pool";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
-import { AccessTokenPayload } from "../../utils/tokens";
-import { isViewOnly } from "../../config/viewOnlyAccess";
-import { findDirectReportIds } from "../users/users.repository";
 import { requireCampaignAccessForCampaignFilter } from "./campaignAccess";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
 import { ON_LEADS_PAGE_SQL } from "../leads/qualifiedLeads";
 import { canSeeMissedTaskCount } from "../leads/leads.handover";
 import { scopeForCaller as leadScopeForCaller } from "../leads/leads.service";
+import { callerScopeForCalls } from "../leads/leadScope";
 import { MISSED_BY_JOIN_SQL } from "./siteVisitSql";
 import { CALL_NOT_QUALIFIED_SQL, QUALIFIED_LEAD_SQL } from "../leads/qualifiedLeads";
 import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL, SITE_VISIT_DONE_LOG } from "./siteVisitSql";
@@ -66,11 +64,7 @@ const teamReportQuerySchema = z.object({
 });
 type TeamReportQuery = z.infer<typeof teamReportQuerySchema>;
 
-async function scopeForCaller(caller: AccessTokenPayload): Promise<string[] | null> {
-  if (caller.role !== "AGENT" || isViewOnly(caller)) return null;
-  if (caller.roleType === "MANAGER") return [caller.sub, ...(await findDirectReportIds(caller.sub))];
-  return [caller.sub];
-}
+const scopeForCaller = callerScopeForCalls;
 
 /** `column`'s business-calendar day inside the report's date range ("TRUE" when there is no range). */
 function dayInRange(column: string, q: TeamReportQuery, params: unknown[]): string {

@@ -23,7 +23,10 @@ import LeadNoteCell from "@/components/crm/LeadNoteCell";
 import LeadRowActionsMenu from "@/components/crm/LeadRowActionsMenu";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
-import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiGetDataCallingSummary, type ApiDeletedDataCallingLead, type DataCallingAgentHistory, type DataCallingSummary } from "@/lib/apiClient";
+import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiGetDataCallingFilterOptions, apiGetDataCallingSummary, apiListLeadIds, type ApiDeletedDataCallingLead, type DataCallingAgentHistory, type DataCallingFilterOptions, type DataCallingSummary } from "@/lib/apiClient";
+import { useServerLeadList } from "@/lib/useServerLeadList";
+import { dataCallingCardFilters, dataCallingTableFilters, type DataCallingCard } from "@/lib/dataCallingFilters";
+import { markReadCacheOld } from "@/lib/readCache";
 import { dbCodeToFrontendStatus } from "@/lib/leadStatusMapping";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
@@ -31,7 +34,7 @@ import { ExcelIcon } from "@/components/icons/ContactIcons";
 import { canTriggerLeadCall, triggerLeadCall, triggerLeadWhatsApp } from "@/lib/callTrigger";
 import { CallSubStatus, NOT_REACHABLE_SUB_STATUS_OPTIONS, anySubStatusOf, isQualifiedCall, isUnqualifiedCall, ncLabel, normalizeCallResult, subStatusOptionsFor } from "@/lib/callSubStatus";
 import { AnalyticsPerformanceRow, callResultAt, computeAnalyticsPerformanceRows, isCallNotQualified, withCallsMade as setRowCallsMade } from "@/lib/dataCallingResults";
-import { DateSortButton, sortByDate, type SortDir } from "@/components/ui/DateSortButton";
+import { DateSortButton } from "@/components/ui/DateSortButton";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
 import { StatusHeaderFilter } from "@/components/finance/stShared";
@@ -832,84 +835,80 @@ function DataCallingPageContent() {
     ? chartData.reduce((sum, d) => sum + d.value, 0) / chartData.length
     : 0;
 
+  // Ask the table, the card list and the filter choices again after this
+  // person's own delete or Set Property.
+  const [tableRefresh, setTableRefresh] = useState(0);
+  const reloadTable = () => { markReadCacheOld(["leads"]); setTableRefresh(k => k + 1); };
+
   // Stat-card drill-down — clicking a card shows the real leads it counted,
-  // same scroll-spy + synced-pagination pattern as the Campaigns page's
-  // drill-down: rows render continuously in a capped-height scroll
-  // container, scrolling past a page boundary advances drillPage, and the
-  // pagination arrows scroll that page's first row back to the top.
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [drillSearchQuery, setDrillSearchQuery] = useState("");
+  // 10 at a time from the server, with the card's own rule and day
+  // (lib/dataCallingFilters.ts), its search and its Call Result filter.
+  const [selectedCategory, setSelectedCategory] = useState<DataCallingCard | null>(null);
   const [drillCallResults, setDrillCallResults] = useState<string[]>([]);
-  const [drillPage, setDrillPage] = useState(1);
-  const [drillRowsPerPage, setDrillRowsPerPage] = useState(10);
   const drillScrollRef = useRef<HTMLDivElement>(null);
-  const drillPageRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
-  const drillProgrammaticScroll = useRef(false);
-
-  // Scrolls with the shared page <main> now (one scroll plane per screen —
-  // see APP_UIUX_AUDIT.md), not this table's own boxed container. See
-  // PendingLeadsTable.tsx's identical conversion for the full rationale.
+  const drillBaseFilters = useMemo(
+    () => (selectedCategory ? dataCallingCardFilters(selectedCategory, summaryBounds) : {}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedCategory, summaryKey]
+  );
+  const drillList = useServerLeadList(
+    { ...drillBaseFilters, searchIn: "nameAgent", dcResultLabel: drillCallResults },
+    10,
+    activeTab === "DataCalling" && !!selectedCategory,
+    tableRefresh
+  );
+  // The Call Result filter's choices: the results among the card's leads.
+  const [drillResultLabels, setDrillResultLabels] = useState<string[] | null>(null);
+  const drillBaseKey = JSON.stringify(drillBaseFilters);
   useEffect(() => {
+    if (!selectedCategory || activeTab !== "DataCalling") return;
+    let cancelled = false;
+    apiGetDataCallingFilterOptions(drillBaseFilters)
+      .then(o => { if (!cancelled) setDrillResultLabels(o.resultLabels); })
+      .catch(() => { /* keep the last choices */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drillBaseKey, activeTab, callsLiveVersion]);
+  // A new page of the list starts at its top when the list's top is scrolled away.
+  const scrollDrillIntoView = () => {
     const main = drillScrollRef.current?.closest("main");
-    if (!main) return;
-    const handleScroll = () => {
-      if (drillProgrammaticScroll.current) return;
-      const mainTop = main.getBoundingClientRect().top;
-      let current = 1;
-      for (let i = 0; i < drillPageRowRefs.current.length; i++) {
-        const row = drillPageRowRefs.current[i];
-        if (row && row.getBoundingClientRect().top - mainTop <= 4) {
-          current = i + 1;
-        }
-      }
-      setDrillPage(prev => (prev !== current ? current : prev));
-    };
-    main.addEventListener("scroll", handleScroll, { passive: true });
-    return () => main.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  const goToDrillPage = (page: number, totalPages: number) => {
-    const clamped = Math.max(1, Math.min(totalPages, page));
-    setDrillPage(clamped);
-    const row = drillPageRowRefs.current[clamped - 1];
-    const main = drillScrollRef.current?.closest("main");
-    if (!row || !main) return;
-    drillProgrammaticScroll.current = true;
-    const top = clamped === 1 ? 0 : main.scrollTop + row.getBoundingClientRect().top - main.getBoundingClientRect().top;
-    main.scrollTo({ top });
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => { drillProgrammaticScroll.current = false; });
-    });
+    const el = drillScrollRef.current;
+    if (main && el && el.getBoundingClientRect().top < main.getBoundingClientRect().top) {
+      main.scrollTo({ top: main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top });
+    }
   };
 
-  const toggleCategory = (label: string) => {
+  const toggleCategory = (label: DataCallingCard) => {
     setSelectedCategory(prev => (prev === label ? null : label));
-    setDrillSearchQuery("");
+    drillList.setSearch("");
     setDrillCallResults([]);
-    setDrillPage(1);
+    setDrillResultLabels(null);
   };
 
   // Table filters
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
 
   // "Status" here means Call Status (migration 030) — Data Calling's own
   // independent field, "—" covers a lead that hasn't been called yet.
-  const CALL_STATUS_NONE = "—";
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
-  const statusOptions = useMemo(() => Array.from(new Set(leads.map(l => l.callStatus || CALL_STATUS_NONE))).sort(), [leads]);
+  // The column filters' choices: every value among this person's Data Calling
+  // leads (the server's, so they don't wait for the full list).
+  const [tableOptions, setTableOptions] = useState<DataCallingFilterOptions | null>(null);
+  useEffect(() => {
+    if (activeTab !== "DataCalling") return;
+    let cancelled = false;
+    apiGetDataCallingFilterOptions({ dataCallingOnly: true })
+      .then(o => { if (!cancelled) setTableOptions(o); })
+      .catch(() => { /* keep the last choices */ });
+    return () => { cancelled = true; };
+  }, [activeTab, callsLiveVersion, tableRefresh]);
+  const statusOptions = useMemo(() => [...(tableOptions?.callResults ?? [])].sort(), [tableOptions]);
 
   // Qualification Status filter — fully derived from Call Status (see
   // callStatusMapping.ts), not an independently stored field. "—" covers
   // every lead whose call status doesn't resolve to Qualified/Unqualified.
   const [subStatusFilters, setSubStatusFilters] = useState<string[]>([]);
-  const SUB_STATUS_NONE = "—";
-  const qualificationStatusOf = (l: Lead): string =>
-    anySubStatusOf(l) ?? SUB_STATUS_NONE;
-  const subStatusOptions = useMemo(
-    () => Array.from(new Set(leads.map(qualificationStatusOf))).sort(),
-    [leads]
-  );
+  const subStatusOptions = useMemo(() => [...(tableOptions?.qualifications ?? [])].sort(), [tableOptions]);
 
   const [assignedFilters, setAssignedFilters] = useState<string[]>([]);
   // Managers: only themselves and their direct reports in the Assigned To filter
@@ -920,8 +919,8 @@ function DataCallingPageContent() {
       const team = users.filter(u => u.managerId === currentUser.id && u.status !== "INACTIVE").map(u => u.name);
       return Array.from(new Set([currentUser.name, ...team])).sort();
     }
-    return Array.from(new Set(leads.map(l => l.assignedAgent).filter(Boolean))).sort();
-  }, [leads, isTeamManager, currentUser, users]);
+    return [...(tableOptions?.agents ?? [])].sort();
+  }, [tableOptions, isTeamManager, currentUser, users]);
 
   // Data Call Source filter — bulk upload's per-batch sub-source (e.g.
   // "Kashmiri Data") when set, else the ingestion source (Meta, Google Ads
@@ -933,13 +932,11 @@ function DataCallingPageContent() {
   // "Not set" picks leads with no property linked yet.
   const PROPERTY_NOT_SET = "Not set";
   const propertyFilterOptions = useMemo(() => {
-    const names = Array.from(new Set(leads.map(dcPropertyOf).filter(Boolean) as string[])).sort();
-    return leads.some(l => !dcPropertyOf(l)) ? [PROPERTY_NOT_SET, ...names] : names;
-  }, [leads]);
-  const dataCallSourceOptions = useMemo(
-    () => Array.from(new Set(leads.map(l => l.subSource || l.source).filter(Boolean) as string[])).sort(),
-    [leads]
-  );
+    const all = tableOptions?.properties ?? [];
+    const names = all.filter(p => p !== PROPERTY_NOT_SET).sort();
+    return all.includes(PROPERTY_NOT_SET) ? [PROPERTY_NOT_SET, ...names] : names;
+  }, [tableOptions]);
+  const dataCallSourceOptions = useMemo(() => [...(tableOptions?.subSources ?? [])].sort(), [tableOptions]);
 
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   // Manager/Member actually work this table by calling/WhatsApping leads
@@ -1062,8 +1059,17 @@ function DataCallingPageContent() {
     .filter(c => !hiddenColumnsForRole.includes(c.key) && visibleColumns[c.key] && (c.key !== "actions" || !phoneLayout))
     .sort((a, b) => columnOrder.indexOf(a.key) - columnOrder.indexOf(b.key));
 
-  const [rowsPerPage, setRowsPerPage] = useState(10);
-  const [currentPage, setCurrentPage] = useState(1);
+  // The table: 10 rows at a time from the server, with the page's own filters
+  // and the days in both the Date Range card and the calendar (lib/dataCallingFilters.ts).
+  const tableFilters = dataCallingTableFilters({
+    search: "", callResults: statusFilters, qualifications: subStatusFilters, agents: assignedFilters,
+    subSources: dataCallSourceFilters, properties: propertyFilters, cardRange: summaryBounds, calendar: appliedCustomRange
+  });
+  const table = useServerLeadList(tableFilters, 10, activeTab === "DataCalling", tableRefresh);
+  const {
+    search: searchQuery, setSearch: setSearchQuery, page: currentPage, setPage: setCurrentPage,
+    rowsPerPage, setRowsPerPage, sortDir: dateSortDir, setSortDir: setDateSortDir
+  } = table;
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const toggleSelectRow = (id: string) => setSelectedIds(prev => {
@@ -1077,6 +1083,24 @@ function DataCallingPageContent() {
   const [deleteTarget, setDeleteTarget] = useState<{ ids: string[]; name?: string; isAll?: boolean } | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  // Delete All: every lead in this filter, asked fresh from the server with
+  // the table's own filters and search (the table only holds one page).
+  const [deleteAllLoading, setDeleteAllLoading] = useState(false);
+  const openDeleteAll = async () => {
+    if (deleteAllLoading) return;
+    setDeleteAllLoading(true);
+    try {
+      const { ids, totalCount } = await apiListLeadIds({ ...tableFilters, search: table.debouncedSearch.trim() || undefined });
+      if (totalCount === 0) { toast("No leads in this filter.", "info"); return; }
+      if (ids.length < totalCount) { toast(`${totalCount.toLocaleString("en-IN")} leads are more than one Delete All can take. Narrow the filter first.`, "error"); return; }
+      setDeleteError("");
+      setDeleteTarget({ ids, isAll: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not load the leads to delete. Please try again.", "error");
+    } finally {
+      setDeleteAllLoading(false);
+    }
+  };
   const closeDeleteDialog = () => { if (!deleteSubmitting) { setDeleteTarget(null); setDeleteError(""); } };
   const confirmDelete = async () => {
     if (!deleteTarget || deleteSubmitting) return;
@@ -1109,6 +1133,7 @@ function DataCallingPageContent() {
       const kept = new Set(keptInLeads);
       removeLeadsLocally(removedIds.filter(id => !kept.has(id)));
       removeFromDataCallingLocally(keptInLeads);
+      reloadTable();
       setSelectedIds(prev => {
         const next = new Set(prev);
         removedIds.forEach(id => next.delete(id));
@@ -1145,6 +1170,7 @@ function DataCallingPageContent() {
       }
       setSelectedIds(new Set());
       setSetPropertyOpen(false);
+      reloadTable();
       const propertyName = dataCallingProperties.find(p => p.id === propertyId)?.name;
       toast(
         (propertyName ? `Property set to ${propertyName} on ` : "Property removed from ") +
@@ -1171,37 +1197,15 @@ function DataCallingPageContent() {
     if (text) navigator.clipboard?.writeText(text).catch(() => {});
   };
 
-  // Date column sort (DateSortButton); undefined = the normal order.
-  const [dateSortDir, setDateSortDir] = useState<SortDir | undefined>(undefined);
-  const filteredLeads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return sortByDate(leads.filter(l => {
-      const matchesSearch = !q || l.name.toLowerCase().includes(q);
-      const matchesStatus = statusFilters.length === 0 || statusFilters.includes(l.callStatus || CALL_STATUS_NONE);
-      const matchesAssigned = assignedFilters.length === 0 || assignedFilters.includes(l.assignedAgent);
-      const matchesDataCallSource = dataCallSourceFilters.length === 0 || dataCallSourceFilters.includes(l.subSource || l.source || "");
-      const matchesProperty = propertyFilters.length === 0 || propertyFilters.includes(dcPropertyOf(l) || PROPERTY_NOT_SET);
-      const matchesSubStatus = subStatusFilters.length === 0 || subStatusFilters.includes(qualificationStatusOf(l));
-      const matchesDate = appliedCustomRange
-        ? (() => {
-            if (!l.createdAtStr) return false;
-            const d = new Date(l.createdAtStr);
-            if (isNaN(d.getTime())) return false;
-            const start = new Date(appliedCustomRange.start);
-            const end = new Date(appliedCustomRange.end);
-            end.setHours(23, 59, 59, 999);
-            return d >= start && d <= end;
-          })()
-        : true;
-      // Also follows the Date Range card above (same range as the stat cards).
-      return matchesSearch && matchesStatus && matchesAssigned && matchesDataCallSource && matchesProperty && matchesSubStatus && matchesDate && leadInSelectedRange(l);
-    }), dateSortDir, l => l.createdAtStr);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leads, searchQuery, statusFilters, assignedFilters, dataCallSourceFilters, propertyFilters, subStatusFilters, appliedCustomRange, dateRange, summaryCustomRange, dateSortDir]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / rowsPerPage));
+  // A row shows the page's freshest copy of the lead once the full list has
+  // it, so the person's own changes show at once.
+  const paginatedLeads = useMemo(() => table.rows.map(r => leadById.get(r.id) ?? r), [table.rows, leadById]);
+  const totalPages = Math.max(1, Math.ceil(table.totalCount / rowsPerPage));
   const currentPageClamped = Math.min(currentPage, totalPages);
-  const paginatedLeads = filteredLeads.slice((currentPageClamped - 1) * rowsPerPage, currentPageClamped * rowsPerPage);
+  // Fewer leads than the page shown (after a delete or a change): go to the last page that has rows.
+  useEffect(() => {
+    if (activeTab === "DataCalling" && !table.loading && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [activeTab, table.loading, currentPage, totalPages, setCurrentPage]);
   // The table scrolls inside its own box; a new page (or page size) starts
   // at its first row instead of wherever the previous page was scrolled to.
   const tableScrollRef = useRef<HTMLDivElement>(null);
@@ -1444,7 +1448,7 @@ function DataCallingPageContent() {
               <button
                 key={s.label}
                 type="button"
-                onClick={() => toggleCategory(s.label)}
+                onClick={() => toggleCategory(s.label as DataCallingCard)}
                 className={`shadow-[0_2px_2px_rgba(0,0,0,0.25)] px-4 py-3.5 flex flex-col justify-between min-h-[108px] min-w-[110px] md:min-w-0 flex-1 text-left group transition-colors ${
                   isActive ? "bg-blue-50" : "bg-white hover:bg-slate-50"
                 }`}
@@ -1521,16 +1525,10 @@ function DataCallingPageContent() {
       {/* Stat-card drill-down — the real leads behind whichever card was
           last clicked, same pattern as the Campaigns page's drill-down. */}
       {activeTab === "DataCalling" && selectedCategory && (() => {
-        const q = drillSearchQuery.trim().toLowerCase();
-        const categoryList = categoryLeadsInRange[selectedCategory] || [];
-        const callResultOptions = callResultOptionsOf(categoryList);
-        const shownLeads = categoryList.filter(l =>
-          (!q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)) &&
-          (drillCallResults.length === 0 || drillCallResults.includes(callResultLabel(l)))
-        );
-        const shownCount = shownLeads.length;
-        const totalPages = Math.max(1, Math.ceil(shownCount / drillRowsPerPage));
-        const currentPage = Math.min(drillPage, totalPages);
+        const callResultOptions = CALL_RESULT_ORDER.filter(r => (drillResultLabels ?? []).includes(r));
+        const shownLeads = drillList.stale ? [] : drillList.rows.map(r => leadById.get(r.id) ?? r);
+        const shownCount = drillList.totalCount;
+        const drillWaiting = (drillList.loading || drillList.stale) && shownLeads.length === 0;
 
         return (
           <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-clip animate-fade-in">
@@ -1538,14 +1536,14 @@ function DataCallingPageContent() {
               <h3 className="ui-section-title whitespace-nowrap">
                 {selectedCategory}
                 {/* No "(0)" while the leads are still arriving. */}
-                {!(isDataLoading && shownCount === 0) && <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>}
+                {!drillWaiting && <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>}
               </h3>
               <div className="flex items-center gap-3 flex-1 justify-end">
                 <div className="relative w-full max-w-[220px]">
                   <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
-                    value={drillSearchQuery}
-                    onChange={(e) => { setDrillSearchQuery(e.target.value); setDrillPage(1); }}
+                    value={drillList.search}
+                    onChange={(e) => drillList.setSearch(e.target.value)}
                     placeholder="Search name, phone, agent..."
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-1.5 text-xs focus:outline-none focus:border-[#0B1E6E]"
                   />
@@ -1572,7 +1570,7 @@ function DataCallingPageContent() {
                         label="Call Result"
                         options={callResultOptions}
                         selected={drillCallResults}
-                        onChange={(v) => { setDrillCallResults(v); setDrillPage(1); }}
+                        onChange={(v) => setDrillCallResults(v)}
                         renderBadge={(v) => <span className="text-xs text-slate-700">{v}</span>}
                       />
                     </th>
@@ -1580,7 +1578,7 @@ function DataCallingPageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[12px] text-slate-700">
-                  {isDataLoading && shownLeads.length === 0 ? (
+                  {drillWaiting ? (
                     <TableRowsSkeleton rows={6} columns={4} />
                   ) : shownLeads.length === 0 ? (
                     <tr>
@@ -1589,10 +1587,9 @@ function DataCallingPageContent() {
                       </td>
                     </tr>
                   ) : (
-                    (drillPageRowRefs.current = [], shownLeads.map((l, idx) => (
+                    shownLeads.map(l => (
                       <tr
                         key={l.id}
-                        ref={idx % drillRowsPerPage === 0 ? (el) => { drillPageRowRefs.current[Math.floor(idx / drillRowsPerPage)] = el; } : undefined}
                         onClick={(e) => {
                           const target = e.target as HTMLElement;
                           if (!e.currentTarget.contains(target)) return;
@@ -1607,29 +1604,17 @@ function DataCallingPageContent() {
                         <td className="px-4 py-2.5">{callResultLabel(l)}</td>
                         <td className="px-4 py-2.5 [overflow-wrap:anywhere]">{l.assignedAgent || "—"}</td>
                       </tr>
-                    )))
+                    ))
                   )}
                 </tbody>
               </table>
             </div>
             <TablePagination
               totalRows={shownCount}
-              page={currentPage}
-              rowsPerPage={drillRowsPerPage}
-              onPageChange={(p) => goToDrillPage(p, totalPages)}
-              onRowsPerPageChange={(n) => {
-                drillProgrammaticScroll.current = true;
-                setDrillRowsPerPage(n);
-                setDrillPage(1);
-                const main = drillScrollRef.current?.closest("main");
-                const el = drillScrollRef.current;
-                if (main && el) {
-                  main.scrollTo({ top: main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top });
-                }
-                requestAnimationFrame(() => {
-                  requestAnimationFrame(() => { drillProgrammaticScroll.current = false; });
-                });
-              }}
+              page={drillList.page}
+              rowsPerPage={drillList.rowsPerPage}
+              onPageChange={(p) => { drillList.setPage(p); scrollDrillIntoView(); }}
+              onRowsPerPageChange={(n) => { drillList.setRowsPerPage(n); drillList.setPage(1); scrollDrillIntoView(); }}
               rowLabel="Lead"
             />
           </div>
@@ -1673,14 +1658,15 @@ function DataCallingPageContent() {
               )}
               {/* Only offered once the header checkbox has selected the whole page —
                   never shown up front, so it can't read as a pre-selected action. */}
-              {activeTab === "DataCalling" && canManageLeads && allOnPageSelected && filteredLeads.length > 0 && (
+              {activeTab === "DataCalling" && canManageLeads && allOnPageSelected && table.totalCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => { setDeleteError(""); setDeleteTarget({ ids: filteredLeads.map(l => l.id), isAll: true }); }}
+                  onClick={openDeleteAll}
+                  disabled={deleteAllLoading}
                   className="ui-btn ui-btn-secondary text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-4 w-4 text-red-600" />
-                  Delete All ({filteredLeads.length})
+                  Delete All ({table.totalCount})
                 </button>
               )}
               <DateRangePicker
@@ -2198,7 +2184,7 @@ function DataCallingPageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[12px] font-medium text-slate-700">
-                  {isDataLoading && paginatedLeads.length === 0 ? (
+                  {table.loading && paginatedLeads.length === 0 ? (
                     <TableRowsSkeleton rows={8} columns={visibleColCount} />
                   ) : paginatedLeads.length === 0 ? (
                     <tr>
@@ -2365,7 +2351,7 @@ function DataCallingPageContent() {
             </div>
 
             <TablePagination
-              totalRows={filteredLeads.length}
+              totalRows={table.totalCount}
               countSuffix={dateRangeLabel(dateRange, dateRange === "Custom" ? summaryCustomRange : null)}
               page={currentPageClamped}
               rowsPerPage={rowsPerPage}

@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { QUALIFIED_STATUS_CODES } from "./qualifiedLeads";
 import { query, withTransaction } from "../../db/pool";
 import { AccessTokenPayload } from "../../utils/tokens";
-import { seesAllLeads } from "./leadScope";
+import { callerScopeForCalls, seesAllLeads } from "./leadScope";
 import { ApiError } from "../../utils/ApiError";
 import * as repo from "./leads.repository";
 import { CreateLeadInput } from "./leads.repository";
@@ -39,9 +39,8 @@ export async function scopeForCaller(caller: AccessTokenPayload): Promise<string
   return [caller.sub, ...reportIds];
 }
 
-export async function listLeads(caller: AccessTokenPayload, filter: {
-  page: number;
-  pageSize: number;
+/** GET /leads filters (and the Data Calling page's ids / filter choices). */
+export interface LeadListInput {
   status?: string[];
   assignedAgentId?: string[];
   campaign?: string[];
@@ -75,11 +74,21 @@ export async function listLeads(caller: AccessTokenPayload, filter: {
   callNotQualified?: boolean;
   qualifiedOnly?: boolean;
   unqualifiedOnly?: boolean;
-}) {
+  dcCallResult?: string[];
+  dcQualification?: string[];
+  dcResultLabel?: string[];
+  dcProperty?: string[];
+  agentName?: string[];
+  searchIn?: "name" | "nameAgent";
+  calledAny?: boolean;
+}
+
+/** The repository filter for `filter`, limited to the leads `caller` may see. */
+async function toRepoFilter(caller: AccessTokenPayload, filter: LeadListInput): Promise<repo.LeadFilterConditions> {
   const scopedToAgentIds = await scopeForCaller(caller);
-  const { rows, totalCount } = await repo.findMany({
-    page: filter.page,
-    pageSize: filter.pageSize,
+  // Data Calling's Calls Made: calls by the people whose calls this person sees (same as its card).
+  const calledBy = filter.calledAny && !filter.calledBy?.length ? (await callerScopeForCalls(caller)) ?? undefined : filter.calledBy;
+  return {
     statusCodes: filter.status,
     assignedAgentId: filter.assignedAgentId,
     campaign: filter.campaign,
@@ -106,7 +115,7 @@ export async function listLeads(caller: AccessTokenPayload, filter: {
     subSource: filter.subSource,
     callStatus: filter.callStatus,
     callSubStatus: filter.callSubStatus,
-    calledBy: filter.calledBy,
+    calledBy,
     calledFrom: filter.calledFrom,
     calledTo: filter.calledTo,
     resultFrom: filter.resultFrom,
@@ -114,8 +123,19 @@ export async function listLeads(caller: AccessTokenPayload, filter: {
     callNotQualified: filter.callNotQualified,
     qualifiedOnly: filter.qualifiedOnly,
     unqualifiedOnly: filter.unqualifiedOnly,
+    dcCallResult: filter.dcCallResult,
+    dcQualification: filter.dcQualification,
+    dcResultLabel: filter.dcResultLabel,
+    dcProperty: filter.dcProperty,
+    agentName: filter.agentName,
+    searchIn: filter.searchIn,
+    calledAny: filter.calledAny,
     scopedToAgentIds
-  });
+  };
+}
+
+export async function listLeads(caller: AccessTokenPayload, filter: LeadListInput & { page: number; pageSize: number }) {
+  const { rows, totalCount } = await repo.findMany({ ...(await toRepoFilter(caller, filter)), page: filter.page, pageSize: filter.pageSize });
   return {
     rows,
     meta: {
@@ -125,6 +145,19 @@ export async function listLeads(caller: AccessTokenPayload, filter: {
       totalPages: Math.max(1, Math.ceil(totalCount / filter.pageSize))
     }
   };
+}
+
+/** The most leads one Delete All can take (bulkDeleteLeadsSchema). */
+export const DELETE_ALL_LIMIT = 50000;
+
+/** Every matching lead's id, for the Data Calling page's Delete All. Over DELETE_ALL_LIMIT only the count comes back. */
+export async function listLeadIds(caller: AccessTokenPayload, filter: LeadListInput) {
+  return repo.findIds(await toRepoFilter(caller, filter), DELETE_ALL_LIMIT);
+}
+
+/** The Data Calling page's filter choices among the matching leads. */
+export async function getDataCallingFilterOptions(caller: AccessTokenPayload, filter: LeadListInput) {
+  return repo.findDataCallingFilterOptions(await toRepoFilter(caller, filter));
 }
 
 export interface SearchLeadsByPhonesResult {

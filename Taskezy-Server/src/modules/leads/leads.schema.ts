@@ -108,8 +108,28 @@ export const listLeadsQuerySchema = z.object({
   // "latest": each lead carries only its latest history entry plus log_count
   // (the website's lists). Left out, the full history comes back as before
   // (the mobile app and older website versions).
-  history: z.enum(["latest"]).optional()
+  history: z.enum(["latest"]).optional(),
+  // The Data Calling page's own filters, read the way the page shows each
+  // lead (dataCallingResult.ts): Call Status, Qualification Status, Call
+  // Result, Property name ("Not set" = none) and salesperson names.
+  dcCallResult: stringToArray,
+  dcQualification: stringToArray,
+  dcResultLabel: stringToArray,
+  dcProperty: stringToArray,
+  agentName: stringToArray,
+  // What `search` looks in: "name" (Data Calling's table) or "nameAgent"
+  // (name, phone or salesperson — its card lists). Left out = name or phone.
+  searchIn: z.enum(["name", "nameAgent"]).optional(),
+  // Leads called with the Call button on calledFrom..calledTo by the people
+  // whose calls the caller sees (Data Calling's Calls Made list).
+  calledAny: z.enum(["true", "false"]).optional().transform(v => v === "true")
 });
+
+// The Data Calling page's Delete All (every matching id) and filter choices:
+// the list's filters, without paging, sorting or history.
+export const leadFiltersOnlyQuerySchema = listLeadsQuerySchema.omit({ page: true, pageSize: true, sortDir: true, sortField: true, history: true });
+// Delete All's ids: only ever for a Data Calling list, so a request that lost its filters can't list every lead.
+export const leadIdsQuerySchema = leadFiltersOnlyQuerySchema.refine(q => q.dataCallingOnly, { message: "Only Data Calling leads can be listed here.", path: ["dataCallingOnly"] });
 
 // Same filter shape as listLeadsQuerySchema (status/assignedAgentId/campaign/
 // dateFrom/dateTo/search) minus page/pageSize, which are meaningless for an

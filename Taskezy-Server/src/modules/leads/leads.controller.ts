@@ -9,20 +9,21 @@ import { exportLeads, type LeadExportFilters } from "./leadExport";
 import { withLatestHistoryOnly } from "./leadHistory";
 
 export async function listLeadsHandler(req: Request, res: Response): Promise<void> {
-  const { page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField, sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo, resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly, history } = req.query as unknown as {
-    page: number; pageSize: number; status?: string[]; assignedAgentId?: string[]; campaign?: string[]; propertyId?: string[]; noProperty?: boolean;
-    dateFrom?: string; dateTo?: string; search?: string; excludeBulkUpload?: boolean; campaignLeadsOnly?: boolean; missedOnly?: boolean; missedOn?: string; missedUntil?: string; missedFrom?: string; overdueOnly?: boolean; leadIds?: string[]; sortDir?: "asc" | "desc"; sortField?: "created" | "assigned";
-    sourceBucket?: string[]; campaignIgnoreCase?: boolean; dataCallingOnly?: boolean; assignedOnly?: boolean; subSource?: string[]; callStatus?: string[]; callSubStatus?: string[];
-    calledBy?: string[]; calledFrom?: string; calledTo?: string; resultFrom?: string; resultTo?: string; callNotQualified?: boolean;
-    qualifiedOnly?: boolean; unqualifiedOnly?: boolean; history?: "latest";
-  };
-  const { rows, meta } = await leadsService.listLeads(req.user!, {
-    page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField,
-    sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo,
-    resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly
-  });
+  // req.query is listLeadsQuerySchema's parsed result (validate middleware).
+  const { history, ...filter } = req.query as unknown as leadsService.LeadListInput & { page: number; pageSize: number; history?: "latest" };
+  const { rows, meta } = await leadsService.listLeads(req.user!, filter);
   const visible = rows.map(r => leadForCaller(req.user!, r));
   sendPaginated(res, history === "latest" ? visible.map(withLatestHistoryOnly) : visible, meta);
+}
+
+/** Data Calling's Delete All: every matching lead's id (none, with the count, over the limit). */
+export async function listLeadIdsHandler(req: Request, res: Response): Promise<void> {
+  sendOk(res, await leadsService.listLeadIds(req.user!, req.query as unknown as leadsService.LeadListInput));
+}
+
+/** Data Calling's filter choices among the matching leads. */
+export async function dataCallingFilterOptionsHandler(req: Request, res: Response): Promise<void> {
+  sendOk(res, await leadsService.getDataCallingFilterOptions(req.user!, req.query as unknown as leadsService.LeadListInput));
 }
 
 export async function searchLeadsByPhonesHandler(req: Request, res: Response): Promise<void> {
