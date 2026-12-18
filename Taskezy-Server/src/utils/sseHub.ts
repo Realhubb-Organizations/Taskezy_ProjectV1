@@ -53,6 +53,11 @@ export function publishToUser(userId: string, event: string, data: unknown): voi
   for (const res of set) res.write(payload);
 }
 
+/** Everyone with at least one open connection right now. */
+export function connectedUserIds(): string[] {
+  return [...clientsByUser.keys()];
+}
+
 /** Same as publishToUser but fans out to every connected client, regardless of user. */
 export function publishToAll(event: string, data: unknown): void {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;

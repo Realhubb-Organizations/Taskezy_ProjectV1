@@ -2,7 +2,7 @@ import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { createNotification } from "../modules/notifications/notifications.service";
 import { listActiveAdminIds } from "../modules/users/users.repository";
-import { broadcastDataChanged } from "../utils/dataChanged";
+import { broadcastLeadsChanged } from "../modules/leads/leads.realtime";
 import { missedRecordIdsLink } from "../modules/notifications/notificationLinks";
 import { INSERT_LEAD_MISS_RECORDS_SQL } from "../modules/missed-records/missedRecords.sql";
 import { slaStartSql } from "../config/workingHours";
@@ -67,7 +67,7 @@ async function notifyMissedLeads(): Promise<void> {
      SELECT c.*, rec.id AS record_id, now() AS missed_at FROM claimed c JOIN rec ON rec.lead_id = c.id`
   );
   if (rows.length === 0) return;
-  broadcastDataChanged("leads");
+  broadcastLeadsChanged(rows.map(r => r.id), { topics: ["leads"], patchLeads: false });
 
   // Escalation always reaches Admin, not just the agent's direct manager —
   // an agent with no manager_id set (manager_id IS NULL) would otherwise

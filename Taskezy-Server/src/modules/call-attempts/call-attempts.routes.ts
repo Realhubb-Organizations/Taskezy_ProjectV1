@@ -61,11 +61,14 @@ callAttemptsRouter.post(
   validate({ body: createCallAttemptSchema }),
   asyncHandler(async (req, res) => {
     await assertCanLogCallFor(req.user!, req.body.leadId);
+    // Starting, holding or resuming a call changes Calls Made and Pending
+    // Tasks, not the lead itself: screens refresh, nobody re-downloads the lead.
     // Feedback for an earlier call on this lead is still held (feedbackLock.ts):
     // bring that form back instead of starting another — one form covers both.
     const held = await findHeldAttempt(req.user!.sub, req.body.leadId);
     if (held) {
       await pool.query(`UPDATE call_attempts SET outcome = $2 WHERE id = $1`, [held.id, FEEDBACK_REOPENED_OUTCOME]);
+      broadcastLeadChanged(req.body.leadId, { alsoTell: [req.user!.sub], patchLeads: false });
       const { rows: resumed } = await query(`${SELECT} WHERE id = $1`, [held.id]);
       sendOk(res, resumed[0]);
       return;
@@ -85,6 +88,7 @@ callAttemptsRouter.post(
       }
       throw err;
     }
+    broadcastLeadChanged(req.body.leadId, { alsoTell: [req.user!.sub], patchLeads: false }); // Calls Made
     const { rows: created } = await query(`${SELECT} WHERE id = $1`, [insertedId]);
     sendOk(res, created[0], 201);
   })
@@ -257,7 +261,7 @@ callAttemptsRouter.patch(
     }
 
     // The lead's Next Call Date (task_due_at) may have changed — new call, or a WhatsApp closing a due one.
-    broadcastLeadChanged(found[0].lead_id);
+    broadcastLeadChanged(found[0].lead_id, { alsoTell: [found[0].caller_user_id] });
     const { rows: updated } = await query(`${SELECT} WHERE id = $1`, [req.params.id]);
     sendOk(res, updated[0]);
   })
@@ -342,6 +346,7 @@ callAttemptsRouter.post(
       // (an open or reopened form)
       await holdOnLead(req.params.id, found[0].lead_id, req.user!.sub, req.user!.name, "the feedback screen stopped responding");
     }
+    broadcastLeadChanged(found[0].lead_id, { alsoTell: [found[0].caller_user_id], patchLeads: false });
     const { rows } = await query(`${SELECT} WHERE id = $1`, [req.params.id]);
     sendOk(res, rows[0]);
   })
@@ -353,8 +358,8 @@ callAttemptsRouter.post(
   "/:id/resume",
   validate({ params: idParamSchema }),
   asyncHandler(async (req, res) => {
-    const { rows: found } = await pool.query<{ caller_user_id: string; status: string }>(
-      `SELECT caller_user_id, status FROM call_attempts WHERE id = $1`,
+    const { rows: found } = await pool.query<{ caller_user_id: string; lead_id: string; status: string }>(
+      `SELECT caller_user_id, lead_id, status FROM call_attempts WHERE id = $1`,
       [req.params.id]
     );
     if (found.length === 0) throw ApiError.notFound("Call attempt not found");
@@ -362,6 +367,7 @@ callAttemptsRouter.post(
     if (found[0].status === "PENDING_FEEDBACK") {
       await pool.query(`UPDATE call_attempts SET outcome = $3 WHERE id = $1 AND outcome = $2`, [req.params.id, FEEDBACK_PENDING_OUTCOME, FEEDBACK_REOPENED_OUTCOME]);
     }
+    broadcastLeadChanged(found[0].lead_id, { alsoTell: [found[0].caller_user_id], patchLeads: false });
     const { rows } = await query(`${SELECT} WHERE id = $1`, [req.params.id]);
     sendOk(res, rows[0]);
   })
@@ -398,6 +404,7 @@ callAttemptsRouter.post(
     await holdOnLead(req.params.id, found[0].lead_id, req.user!.sub, req.user!.name, `force-closed by ${req.user!.name}`);
     // Close the popup on the agent's open app right away (AppContext listens).
     publishToUser(found[0].caller_user_id, "call-attempt-resolved", { id: req.params.id });
+    broadcastLeadChanged(found[0].lead_id, { alsoTell: [found[0].caller_user_id], patchLeads: false });
 
     const { rows: updated } = await query(`${SELECT} WHERE id = $1`, [req.params.id]);
     sendOk(res, updated[0]);

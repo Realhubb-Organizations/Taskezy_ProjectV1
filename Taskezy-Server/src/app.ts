@@ -99,10 +99,11 @@ export function createApp(): Express {
   app.use("/api/v1/users", broadcastOnWrite("users"), usersRouter);
   app.use("/api/v1/properties", broadcastOnWrite("properties"), propertiesRouter);
   app.use("/api/v1/resale-units", resaleUnitsRouter);
-  app.use("/api/v1/followups", broadcastOnWrite("followups", "tasks"), followupsRouter);
+  // Follow-up and call writes tell only the people who see the lead (in their routes); Pending Tasks still refresh for everyone.
+  app.use("/api/v1/followups", broadcastOnWrite("tasks"), followupsRouter);
   app.use("/api/v1/tasks", tasksRouter);
   app.use("/api/v1/missed-records", missedRecordsRouter);
-  app.use("/api/v1/call-attempts", broadcastOnWrite("leads", "tasks"), callAttemptsRouter);
+  app.use("/api/v1/call-attempts", broadcastOnWrite("tasks"), callAttemptsRouter);
   app.use("/api/v1/call-log", broadcastOnWrite("calllog"), callLogRouter);
   app.use("/api/v1/attendance", attendanceRouter);
   app.use("/api/v1/timesheets", timesheetsRouter);

@@ -1,7 +1,6 @@
 import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { deleteLeadActivityNotifications, createNotification } from "../modules/notifications/notifications.service";
-import { broadcastDataChanged } from "../utils/dataChanged";
 import { broadcastLeadChanged } from "../modules/leads/leads.realtime";
 
 const AGENT_CONFLICT_WINDOW_MS = 5 * 60 * 1000;
@@ -53,7 +52,10 @@ export async function processScheduleFollowup(data: ScheduleFollowupJobData): Pr
     [assignedAgentId, leadId, dayStart.toISOString(), dayEnd.toISOString()]
   );
   const conflict = sameDayRows.find(r => Math.abs(new Date(r.scheduled_at).getTime() - newTime) < AGENT_CONFLICT_WINDOW_MS);
-  await pool.query(`UPDATE followup_calls SET status = 'COMPLETED' WHERE lead_id = $1 AND status <> 'COMPLETED'`, [leadId]);
+  const { rows: closed } = await pool.query<{ assigned_to_id: string | null }>(
+    `UPDATE followup_calls SET status = 'COMPLETED' WHERE lead_id = $1 AND status <> 'COMPLETED' RETURNING assigned_to_id`,
+    [leadId]
+  );
   await deleteLeadActivityNotifications(leadId, ["REMINDER"]);
   // reschedule_reason only when given, so nothing else depends on migration 051.
   const reason = data.rescheduleReason || null;
@@ -79,6 +81,5 @@ export async function processScheduleFollowup(data: ScheduleFollowupJobData): Pr
   // This runs outside any route, so broadcastOnWrite never sees it — tell
   // open screens directly. Until now the lead counted as "due now" in
   // Pending Tasks (it had no scheduled call yet), and Next Call Date was blank.
-  broadcastDataChanged("followups", "tasks");
-  broadcastLeadChanged(leadId); // its Next Call Date (task_due_at) changed
+  broadcastLeadChanged(leadId, { alsoTell: [assignedAgentId, ...closed.map(r => r.assigned_to_id)], topics: ["leads", "followups", "tasks"] }); // its Next Call Date (task_due_at) changed
 }

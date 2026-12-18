@@ -2,7 +2,16 @@ import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { createNotification } from "../modules/notifications/notifications.service";
 import { listActiveAdminIds } from "../modules/users/users.repository";
-import { broadcastDataChanged } from "../utils/dataChanged";
+import { broadcastDataChanged, type DataTopic } from "../utils/dataChanged";
+import { broadcastLeadsChanged } from "../modules/leads/leads.realtime";
+
+// Follow-ups on leads: only the people who see those leads are told; any
+// follow-up without a lead: everyone, as before.
+function announceFollowups(rows: { lead_id: string | null; assigned_to_id?: string | null }[], topics: DataTopic[]): void {
+  const leadIds = rows.map(r => r.lead_id).filter((id): id is string => !!id);
+  if (leadIds.length > 0) broadcastLeadsChanged(leadIds, { alsoTell: rows.map(r => r.assigned_to_id), topics, patchLeads: false });
+  if (leadIds.length < rows.length) broadcastDataChanged(...topics);
+}
 import { INSERT_CALL_MISS_RECORDS_SQL } from "../modules/missed-records/missedRecords.sql";
 import { missedRecordsLink } from "../modules/notifications/notificationLinks";
 
@@ -33,7 +42,7 @@ async function notifyDueFollowups(): Promise<void> {
      WHERE status = 'UPCOMING' AND scheduled_at <= now() AND due_notified_at IS NULL
      RETURNING id, lead_id, lead_name, call_type, assigned_to_id`
   );
-  if (rows.length > 0) broadcastDataChanged("followups", "tasks");
+  if (rows.length > 0) announceFollowups(rows, ["followups", "tasks"]);
 
   for (const row of rows) {
     await createNotification({
@@ -53,6 +62,7 @@ interface OverdueFollowup {
   lead_id: string | null;
   lead_name: string;
   agent_name: string;
+  assigned_to_id: string;
   /** Its frozen missed_lead_records row (migration 053), saved in the same statement. */
   record_id: string;
 }
@@ -90,10 +100,10 @@ async function notifySlaViolations(): Promise<void> {
      RETURNING fc.id, fc.lead_id, fc.lead_name, fc.phone, fc.scheduled_at, fc.call_type, fc.assigned_to_id,
                u.first_name || COALESCE(' ' || u.last_name, '') AS agent_name, u.manager_id
      ), rec AS (${INSERT_CALL_MISS_RECORDS_SQL})
-     SELECT c.id, c.lead_id, c.lead_name, c.agent_name, rec.id AS record_id FROM claimed c JOIN rec ON rec.followup_call_id = c.id`
+     SELECT c.id, c.lead_id, c.lead_name, c.agent_name, c.assigned_to_id, rec.id AS record_id FROM claimed c JOIN rec ON rec.followup_call_id = c.id`
   );
   if (rows.length === 0) return;
-  broadcastDataChanged("followups", "tasks", "leads");
+  announceFollowups(rows, ["followups", "tasks", "leads"]);
 
   // Permanent per-lead counter (migration 047) — survives this follow-up
   // row later being superseded/completed, unlike reading status='MISSED'

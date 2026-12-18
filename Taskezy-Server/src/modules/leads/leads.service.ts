@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { QUALIFIED_STATUS_CODES } from "./qualifiedLeads";
 import { query, withTransaction } from "../../db/pool";
 import { AccessTokenPayload } from "../../utils/tokens";
-import { isViewOnly } from "../../config/viewOnlyAccess";
+import { seesAllLeads } from "./leadScope";
 import { ApiError } from "../../utils/ApiError";
 import * as repo from "./leads.repository";
 import { CreateLeadInput } from "./leads.repository";
@@ -12,7 +12,7 @@ import { createNotification, deleteLeadActivityNotifications } from "../notifica
 import { leadIdsLink } from "../notifications/notificationLinks";
 import { findPropertyIdBySheetSource, findPropertyIdByGoogleCampaignName, findById as findPropertyById, getAssignmentPool } from "../properties/properties.repository";
 import { pickAgentForProperty, createPropertyAgentPicker } from "../properties/properties.assignment";
-import { broadcastLeadChanged, broadcastManyLeadsChanged } from "./leads.realtime";
+import { broadcastLeadChanged, broadcastLeadsChanged, broadcastManyLeadsChanged } from "./leads.realtime";
 import { publishToUser } from "../../utils/sseHub";
 import { canSeeMissedTaskCount, HANDOVER_NOTE_PREFIX } from "./leads.handover";
 import { normalizeTypedLeadPhone } from "../../utils/validation";
@@ -33,13 +33,10 @@ import { assertTransitionAllowed, LeadStatusCode, REVIVED_CODE } from "./leadSta
  * to, or undefined for "no restriction" (Finance/Admin).
  */
 export async function scopeForCaller(caller: AccessTokenPayload): Promise<string[] | undefined> {
-  if (caller.role !== "AGENT" || isViewOnly(caller)) return undefined;
+  if (seesAllLeads(caller)) return undefined;
   if (caller.roleType === "MEMBER") return [caller.sub];
-  if (caller.roleType === "MANAGER") {
-    const reportIds = await usersRepo.findDirectReportIds(caller.sub);
-    return [caller.sub, ...reportIds];
-  }
-  return undefined;
+  const reportIds = await usersRepo.findDirectReportIds(caller.sub); // MANAGER
+  return [caller.sub, ...reportIds];
 }
 
 export async function listLeads(caller: AccessTokenPayload, filter: {
@@ -1500,7 +1497,7 @@ export async function reassignLead(caller: AccessTokenPayload, leadId: string, n
       link: "/dashboard/crm"
     });
   }
-  broadcastLeadChanged(leadId);
+  broadcastLeadChanged(leadId, { alsoTell: [previousAgentId] }); // the agent it was taken from too
   return updated;
 }
 
@@ -1850,7 +1847,7 @@ export async function bulkDeleteLeads(
   if (fromDataCalling) {
     const inLeads = await repo.findDataCallingLeadsInLeads(ids);
     removedFromDataCalling = await repo.removeFromDataCalling(inLeads, actor);
-    removedFromDataCalling.forEach(id => broadcastLeadChanged(id));
+    broadcastLeadsChanged(removedFromDataCalling);
     const keep = new Set(inLeads);
     ids = ids.filter(id => !keep.has(id));
   }
@@ -1864,7 +1861,7 @@ export async function bulkDeleteLeads(
     deleted += result.deleted.length;
     notFound += result.notFound.length;
     blocked.push(...result.blocked);
-    result.deleted.forEach(id => broadcastLeadChanged(id));
+    broadcastLeadsChanged(result.deleted);
   }
 
   return { requested, deleted, notFound, blocked, removedFromDataCalling };

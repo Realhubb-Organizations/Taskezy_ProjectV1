@@ -14,6 +14,15 @@ import { AccessTokenPayload } from "../../utils/tokens";
 import { isViewOnly } from "../../config/viewOnlyAccess";
 import { assertNoScheduleConflict } from "./scheduleConflict";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
+import { broadcastDataChanged, type DataTopic } from "../../utils/dataChanged";
+
+// A follow-up on a lead: only the people who see that lead (and the person it's
+// for) are told. One with no lead: everyone, as before.
+const FOLLOWUP_TOPICS: DataTopic[] = ["leads", "followups", "tasks"];
+function announceFollowup(leadId: string | null | undefined, ...assignedToIds: (string | null | undefined)[]): void {
+  if (leadId) broadcastLeadChanged(leadId, { alsoTell: assignedToIds, topics: FOLLOWUP_TOPICS });
+  else broadcastDataChanged("followups", "tasks");
+}
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
 import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL, MISSED_BY_JOIN_SQL } from "../reports/siteVisitSql";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
@@ -274,6 +283,7 @@ followupsRouter.post(
     const at = new Date(req.body.scheduledAt);
     if (!isNaN(at.getTime())) await assertNoScheduleConflict(req.body.assignedToId, at, req.body.leadId ?? null);
     let insertedId: string;
+    let closedFor: (string | null)[] = []; // whose older reminders for this lead were closed
     try {
       // Rescheduling a lead (RNR -> Call Back -> Followup, etc.) creates a
       // new row here every time rather than editing the old one — without
@@ -284,10 +294,11 @@ followupsRouter.post(
       // the lead's older pending reminders done before inserting the new
       // one, so only the current schedule stays active for it.
       if (req.body.leadId) {
-        await pool.query(
-          `UPDATE followup_calls SET status = 'COMPLETED' WHERE lead_id = $1 AND status <> 'COMPLETED'`,
+        const { rows: closed } = await pool.query<{ assigned_to_id: string | null }>(
+          `UPDATE followup_calls SET status = 'COMPLETED' WHERE lead_id = $1 AND status <> 'COMPLETED' RETURNING assigned_to_id`,
           [req.body.leadId]
         );
+        closedFor = closed.map(r => r.assigned_to_id);
         await deleteLeadActivityNotifications(req.body.leadId, ["REMINDER"]);
       }
       // reschedule_reason only when given, so nothing else depends on migration 051.
@@ -315,7 +326,7 @@ followupsRouter.post(
     }
     const { rows: created } = await query(`${SELECT} WHERE fc.id = $1`, [insertedId]);
     // The lead's Next Call Date (task_due_at on GET /leads) changed too.
-    if (req.body.leadId) broadcastLeadChanged(req.body.leadId);
+    announceFollowup(req.body.leadId, req.body.assignedToId, ...closedFor);
     sendOk(res, created[0], 201);
   })
 );
@@ -344,8 +355,8 @@ followupsRouter.patch(
       found[0].assignee_manager_id === caller.sub;
     if (!allowed) throw ApiError.forbidden();
 
-    const { rows } = await pool.query<{ id: string; lead_id: string | null }>(
-      `UPDATE followup_calls SET status = $1 WHERE id = $2 RETURNING id, lead_id`,
+    const { rows } = await pool.query<{ id: string; lead_id: string | null; assigned_to_id: string | null }>(
+      `UPDATE followup_calls SET status = $1 WHERE id = $2 RETURNING id, lead_id, assigned_to_id`,
       [req.body.status, req.params.id]
     );
     if (rows.length === 0) throw ApiError.notFound("Follow-up not found");
@@ -354,7 +365,7 @@ followupsRouter.patch(
     if (req.body.status === "COMPLETED" && rows[0].lead_id) {
       await deleteLeadActivityNotifications(rows[0].lead_id, ["REMINDER"]);
     }
-    if (rows[0].lead_id) broadcastLeadChanged(rows[0].lead_id); // its Next Call Date may have changed
+    announceFollowup(rows[0].lead_id, rows[0].assigned_to_id); // its Next Call Date may have changed
     const { rows: updated } = await query(`${SELECT} WHERE fc.id = $1`, [req.params.id]);
     sendOk(res, updated[0]);
   })
