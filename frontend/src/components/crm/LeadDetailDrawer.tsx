@@ -19,6 +19,7 @@ import NextCallDropdown from "./NextCallDropdown";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { formatFollowupDate, formatFollowupTime, nextCallFor } from "@/lib/followups";
 import { useDataCallingProperties } from "@/lib/useDataCallingProperties";
+import { useFullLeadHistory } from "@/lib/useFullLeadHistory";
 
 interface LeadDetailDrawerProps {
   lead: Lead | null;
@@ -84,6 +85,7 @@ export default function LeadDetailDrawer({
   // "Campaign ▾" — opens the lead's ad details (Meta Page, Form ID, Campaign).
   const [campaignOpen, setCampaignOpen] = useState(false);
   useEffect(() => { setNotesOpen(false); setCampaignOpen(false); }, [lead?.id]);
+  const history = useFullLeadHistory(lead, isOpen); // null while loading
   // Any click outside the Campaign button/panel closes it.
   const campaignRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -600,12 +602,12 @@ export default function LeadDetailDrawer({
         <div className="px-6 pt-3 pb-5 flex-1 min-h-[28rem] flex flex-col">
           <span className="text-[14px] font-bold text-black block mb-4 shrink-0">Activity History :</span>
           <div className="bg-[#F7F8FE] border border-slate-700 rounded-[13px] shadow-[0_2px_2px_rgba(0,0,0,0.25)] flex-1 min-h-0 overflow-y-auto px-4 py-5">
-            {lead.logs.length === 0 ? (
+            {history === null ? null : history.length === 0 ? (
               <p className="text-[13px] text-slate-400 italic">No activity recorded yet.</p>
             ) : (
               <div className="relative pl-6">
                 <div className="absolute left-[6px] top-2 bottom-0 w-px bg-black" />
-                {deriveActivityTimeline(lead.logs).map((entry, idx) => (
+                {deriveActivityTimeline(history).map((entry, idx) => (
                   <div key={idx} className="relative pb-4 last:pb-0">
                     <span className="absolute -left-6 top-1 h-3.5 w-3.5 rounded-full bg-[#C9CDF6] border border-[#4B5578] z-10" />
                     <div className="inline-block bg-[#0B2A55] text-white text-[12.5px] px-4 py-1 rounded-[3px] mb-1.5">

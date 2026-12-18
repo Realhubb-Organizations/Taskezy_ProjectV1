@@ -104,14 +104,18 @@ export const listLeadsQuerySchema = z.object({
   // OVERDUE in the Next Call Date column — tasks/taskDue.ts).
   overdueOnly: z.enum(["true", "false"]).optional().transform(v => v === "true"),
   // Exactly these leads — a notification about several leads opens just them.
-  leadIds: uuidToArray
+  leadIds: uuidToArray,
+  // "latest": each lead carries only its latest history entry plus log_count
+  // (the website's lists). Left out, the full history comes back as before
+  // (the mobile app and older website versions).
+  history: z.enum(["latest"]).optional()
 });
 
 // Same filter shape as listLeadsQuerySchema (status/assignedAgentId/campaign/
 // dateFrom/dateTo/search) minus page/pageSize, which are meaningless for an
 // aggregate — a caller can pass the exact same filter query params to both
 // `GET /` and `GET /stats` and get consistent, filter-matching results.
-export const leadStatsQuerySchema = listLeadsQuerySchema.omit({ page: true, pageSize: true, sortDir: true, sortField: true });
+export const leadStatsQuerySchema = listLeadsQuerySchema.omit({ page: true, pageSize: true, sortDir: true, sortField: true, history: true });
 
 // Leads page → Download (Managers only, leadExport.ts): the Leads table's
 // own filters in the query string, the mandatory reason in the body.

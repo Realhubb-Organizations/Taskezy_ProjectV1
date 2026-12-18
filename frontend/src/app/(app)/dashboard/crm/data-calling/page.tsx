@@ -2323,7 +2323,7 @@ function DataCallingPageContent() {
                             )
                           },
                           visibleColumns.uploadedBy && { key: "uploadedBy" as const, node: <td className="px-4 py-3.5 [overflow-wrap:anywhere]">{l.uploadedByName || "—"}</td> },
-                          visibleColumns.usageCount && { key: "usageCount" as const, node: <td className="px-4 py-3.5">{l.logs ? l.logs.length : 0}</td> },
+                          visibleColumns.usageCount && { key: "usageCount" as const, node: <td className="px-4 py-3.5">{(l.logs ? l.logs.length : 0) + (l.historyNotLoaded ?? 0)}</td> },
                           visibleColumns.qualifiedLeads && { key: "qualifiedLeads" as const, node: <td className="px-4 py-3.5 text-slate-300" title="Not applicable — this is a per-lead row, not an aggregate">—</td> },
                           visibleColumns.unqualifiedLeads && { key: "unqualifiedLeads" as const, node: <td className="px-4 py-3.5 text-slate-300" title="Not applicable — this is a per-lead row, not an aggregate">—</td> },
                           visibleColumns.cpl && { key: "cpl" as const, node: <td className="px-4 py-3.5 text-slate-300" title="Not applicable — this is a per-lead row, not an aggregate">—</td> },

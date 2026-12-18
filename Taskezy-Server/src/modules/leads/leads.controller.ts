@@ -6,21 +6,23 @@ import { leadForCaller } from "./leads.handover";
 import { assertNoPendingFeedback } from "../call-attempts/feedbackLock";
 import * as leadsService from "./leads.service";
 import { exportLeads, type LeadExportFilters } from "./leadExport";
+import { withLatestHistoryOnly } from "./leadHistory";
 
 export async function listLeadsHandler(req: Request, res: Response): Promise<void> {
-  const { page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField, sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo, resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly } = req.query as unknown as {
+  const { page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField, sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo, resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly, history } = req.query as unknown as {
     page: number; pageSize: number; status?: string[]; assignedAgentId?: string[]; campaign?: string[]; propertyId?: string[]; noProperty?: boolean;
     dateFrom?: string; dateTo?: string; search?: string; excludeBulkUpload?: boolean; campaignLeadsOnly?: boolean; missedOnly?: boolean; missedOn?: string; missedUntil?: string; missedFrom?: string; overdueOnly?: boolean; leadIds?: string[]; sortDir?: "asc" | "desc"; sortField?: "created" | "assigned";
     sourceBucket?: string[]; campaignIgnoreCase?: boolean; dataCallingOnly?: boolean; assignedOnly?: boolean; subSource?: string[]; callStatus?: string[]; callSubStatus?: string[];
     calledBy?: string[]; calledFrom?: string; calledTo?: string; resultFrom?: string; resultTo?: string; callNotQualified?: boolean;
-    qualifiedOnly?: boolean; unqualifiedOnly?: boolean;
+    qualifiedOnly?: boolean; unqualifiedOnly?: boolean; history?: "latest";
   };
   const { rows, meta } = await leadsService.listLeads(req.user!, {
     page, pageSize, status, assignedAgentId, campaign, propertyId, noProperty, dateFrom, dateTo, search, excludeBulkUpload, campaignLeadsOnly, missedOnly, missedOn, missedUntil, missedFrom, overdueOnly, leadIds, sortDir, sortField,
     sourceBucket, campaignIgnoreCase, dataCallingOnly, assignedOnly, subSource, callStatus, callSubStatus, calledBy, calledFrom, calledTo,
     resultFrom, resultTo, callNotQualified, qualifiedOnly, unqualifiedOnly
   });
-  sendPaginated(res, rows.map(r => leadForCaller(req.user!, r)), meta);
+  const visible = rows.map(r => leadForCaller(req.user!, r));
+  sendPaginated(res, history === "latest" ? visible.map(withLatestHistoryOnly) : visible, meta);
 }
 
 export async function searchLeadsByPhonesHandler(req: Request, res: Response): Promise<void> {

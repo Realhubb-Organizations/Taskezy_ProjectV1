@@ -9,6 +9,7 @@ import { apiGetDistinctCampaigns, apiGetLead, LeadListFilters } from "@/lib/apiC
 import LeadDetailDrawer from "./LeadDetailDrawer";
 import { openOnRowClick, LEAD_ROW_CLASS } from "@/lib/rowClick";
 import { useServerLeadList } from "@/lib/useServerLeadList";
+import { useFullLeadHistory } from "@/lib/useFullLeadHistory";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { deriveActivityTimeline, PICKABLE_STATUS_OPTIONS, statusBadgeClasses, frontendStatusToDbCode, withDeadLeadGate, nextStatusOptions } from "@/lib/leadStatusMapping";
 import { WhatsAppIcon, CallIcon } from "@/components/icons/ContactIcons";
@@ -92,7 +93,8 @@ export function LeadQuickViewDrawer({ lead, onClose }: {
   // Activity History is paged (10 entries a page) — a long-lived lead can
   // carry an unbounded number of logs. The timeline is derived from the full
   // log list first, so from → to transitions stay correct across page breaks.
-  const timeline = useMemo(() => deriveActivityTimeline(lead.logs), [lead.logs]);
+  const history = useFullLeadHistory(lead); // null while loading
+  const timeline = useMemo(() => deriveActivityTimeline(history ?? []), [history]);
   const timelinePager = usePagination(timeline, 10, lead.id);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const goToTimelinePage = (p: number) => {
@@ -231,7 +233,7 @@ export function LeadQuickViewDrawer({ lead, onClose }: {
         <div className="px-5 py-3 flex-1 min-h-0 flex flex-col">
           <span className="text-[11px] font-bold text-slate-500 block mb-2 shrink-0">Activity History :</span>
           <div ref={timelineScrollRef} className="bg-[#F5F9FF] border border-slate-200 rounded-2xl shadow-sm flex-1 min-h-0 overflow-y-auto p-4">
-            {lead.logs.length === 0 ? (
+            {history === null ? null : history.length === 0 ? (
               <p className="text-[11px] text-slate-400 italic">No activity recorded yet.</p>
             ) : (
               <div className="relative pl-5">
