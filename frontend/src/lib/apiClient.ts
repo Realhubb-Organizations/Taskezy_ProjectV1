@@ -9,6 +9,17 @@ import type { LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { accessChangeBetween, saveAccessChange } from "./accessChange";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "./qualifiedLeads";
 import { waitOutRateLimit } from "./rateLimitWait";
+import { cachedRead, clearReadCache } from "./readCache";
+import type { DataTopic } from "./liveRefresh";
+
+// Areas whose changes make a saved lead answer old (lib/readCache.ts). The
+// server sends "leads" for every lead change and every call made; lead rows
+// also show agent and property names, and a team change alters what a
+// Manager sees ("users", "properties").
+const LEAD_AREAS: DataTopic[] = ["leads", "followups", "users", "properties"];
+// Writes that change nothing a saved copy shows; every other write throws the
+// copies away. The heartbeat runs every few seconds.
+const KEEPS_SAVED_COPIES = ["/api/v1/presence/heartbeat", "/api/v1/auth/refresh"];
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const ACCESS_TOKEN_STORAGE_KEY = "taskezy_access_token";
@@ -39,6 +50,7 @@ function stopIfSignedOutSince(startedIn: number): void {
 }
 
 function setAccessToken(token: string | null): void {
+  clearReadCache(); // sign-in, sign-out, renewal: never reuse another session's answers
   accessToken = token;
   if (typeof window === "undefined") return;
   if (token) window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
@@ -75,6 +87,9 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = R
     throw err;
   } finally {
     clearTimeout(timer);
+    // A save can change what any saved copy shows; drop them so the user sees it at once.
+    const method = options.method ?? "GET";
+    if (method !== "GET" && !KEEPS_SAVED_COPIES.some(path => url.endsWith(path))) clearReadCache();
   }
 }
 
@@ -532,12 +547,17 @@ export interface LeadsPageResult {
 export async function apiListLeadsPage(
   page: number,
   pageSize: number,
-  filters: LeadListFilters = {}
+  filters: LeadListFilters = {},
+  /** Screens only: reuse a fresh saved copy (lib/readCache.ts). Exports and checks before a change always ask the server. */
+  useSavedCopy = false
 ): Promise<LeadsPageResult> {
   const params = buildLeadFilterParams(filters);
   params.set("page", String(page));
   params.set("pageSize", String(pageSize));
-  const { data, meta } = await requestWithMeta<ApiLeadRow>(`/api/v1/leads?${params.toString()}`);
+  const path = `/api/v1/leads?${params.toString()}`;
+  const { data, meta } = useSavedCopy
+    ? await cachedRead(path, LEAD_AREAS, () => requestWithMeta<ApiLeadRow>(path))
+    : await requestWithMeta<ApiLeadRow>(path);
   return {
     rows: data,
     page: meta?.page ?? page,
@@ -643,7 +663,8 @@ export async function apiListMissedRecords(
 export function apiGetLeadStats(filters: LeadListFilters = {}): Promise<LeadSummaryStats> {
   const params = buildLeadFilterParams(filters);
   const qs = params.toString();
-  return request<LeadSummaryStats>(`/api/v1/leads/stats${qs ? `?${qs}` : ""}`);
+  const path = `/api/v1/leads/stats${qs ? `?${qs}` : ""}`;
+  return cachedRead(path, LEAD_AREAS, () => request<LeadSummaryStats>(path));
 }
 
 /** Lead counts per created day, property, status (DB code) and source — the Marketing Dashboard. */
@@ -665,7 +686,8 @@ export function apiGetLeadBreakdown(filters: Pick<LeadListFilters, "dateFrom" | 
 export function apiGetDistinctCampaigns(filters: LeadListFilters = {}): Promise<string[]> {
   const params = buildLeadFilterParams(filters);
   const qs = params.toString();
-  return request<string[]>(`/api/v1/leads/campaigns${qs ? `?${qs}` : ""}`);
+  const path = `/api/v1/leads/campaigns${qs ? `?${qs}` : ""}`;
+  return cachedRead(path, LEAD_AREAS, () => request<string[]>(path));
 }
 
 // Leads Analytics tab's own filter set (LeadDashboard.tsx) — Property
@@ -889,6 +911,8 @@ export async function pollJob<T>(getStatus: () => Promise<JobStatus<T>>): Promis
     await new Promise(resolve => setTimeout(resolve, 2000));
     status = await getStatus();
   }
+  // The job's changes landed after its start request cleared the saved copies.
+  clearReadCache();
   if (status.state !== "completed" || status.result === undefined) {
     throw new Error("The request failed — please try again.");
   }
@@ -2239,7 +2263,8 @@ export function apiGetCampaignLeadStats(dateFrom?: string, dateTo?: string): Pro
   if (dateFrom) params.set("dateFrom", dateFrom);
   if (dateTo) params.set("dateTo", dateTo);
   const qs = params.toString();
-  return request<CampaignLeadStats[]>(`/api/v1/ad-spend/campaign-lead-stats${qs ? `?${qs}` : ""}`);
+  const path = `/api/v1/ad-spend/campaign-lead-stats${qs ? `?${qs}` : ""}`;
+  return cachedRead(path, [...LEAD_AREAS, "adspend"], () => request<CampaignLeadStats[]>(path));
 }
 
 export interface CampaignDailyStat {
@@ -2885,7 +2910,8 @@ export function apiGetDataCallingDeletedLeads(): Promise<ApiDeletedDataCallingLe
 }
 
 export function apiGetDataCallingCallDays(): Promise<[string, string, string][]> {
-  return request<[string, string, string][]>("/api/v1/reports/data-calling/call-days");
+  const path = "/api/v1/reports/data-calling/call-days";
+  return cachedRead(path, LEAD_AREAS, () => request<[string, string, string][]>(path));
 }
 
 /**

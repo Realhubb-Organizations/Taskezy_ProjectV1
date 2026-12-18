@@ -625,7 +625,7 @@ export default function LeadDashboard() {
     // burst (which on phones could trip the rate limit / drop the connection).
     const timer = setTimeout(() => {
       Promise.all([
-        apiListLeadsPage(adminPage, adminRowsPerPage, { ...filters, sortDir: adminSortDir }),
+        apiListLeadsPage(adminPage, adminRowsPerPage, { ...filters, sortDir: adminSortDir }, true),
         apiGetLeadStats(filters)
       ])
         .then(([pageResult, stats]) => {

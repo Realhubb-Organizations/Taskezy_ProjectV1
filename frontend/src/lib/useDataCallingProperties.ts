@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiListPropertiesPage } from "./apiClient";
+import { cachedRead } from "./readCache";
 import { useLiveRefresh } from "./useLiveRefresh";
 
 export interface DataCallingPropertyOption {
@@ -20,7 +21,7 @@ export function useDataCallingProperties(enabled = true): DataCallingPropertyOpt
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    apiListPropertiesPage(1, 500, { kind: "DATA_CALLING", sortDir: "asc" })
+    cachedRead("data-calling-properties", ["properties"], () => apiListPropertiesPage(1, 500, { kind: "DATA_CALLING", sortDir: "asc" }))
       .then(r => {
         if (!cancelled) setList(r.rows.map(p => ({ id: p.id, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)));
       })
