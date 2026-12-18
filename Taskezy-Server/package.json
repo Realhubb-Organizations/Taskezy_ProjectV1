@@ -11,6 +11,7 @@
     "build": "npm run guard:logs && npm run guard:access && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"tests/*.test.ts\"",
     "pgboss:migrate": "pg-boss migrate --schema pgboss"
   },
   "dependencies": {

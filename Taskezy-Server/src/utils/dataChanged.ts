@@ -1,30 +1,54 @@
 import { RequestHandler } from "express";
-import { publishToAll } from "./sseHub";
+import { publishToAll, publishToUser } from "./sseHub";
 
-// "Something in this area changed" — every connected client gets one small
-// `data-changed` SSE event ({ topics }) and quietly refetches whatever it's
-// showing for those topics. No record data goes over the wire, so it's safe
-// to send to everyone; each client's refetch is still scoped by its own role.
+// "Something in this area changed" — a client gets one small `data-changed`
+// SSE event ({ topics }) and quietly refetches whatever it's showing for
+// those topics. No record data goes over the wire; each client's refetch is
+// still scoped by its own role. Lead changes go only to the people who can
+// see the lead (leads.realtime.ts); everything else goes to everyone.
 //
-// Changes landing within COALESCE_MS of each other go out as ONE event, so a
-// bulk import / bulk reassign of hundreds of leads is a single refresh on
-// every screen, not hundreds.
+// Changes landing within COALESCE_MS of each other go out as ONE event per
+// person, so a bulk import / bulk reassign of hundreds of leads is a single
+// refresh on every screen, not hundreds. The app adds its own short wait and
+// refreshes at most every few seconds (AppContext.tsx).
 export type DataTopic = "leads" | "followups" | "tasks" | "calllog" | "properties" | "users" | "calendar" | "adspend";
 
-const COALESCE_MS = 1000;
-const pending = new Set<DataTopic>();
+const COALESCE_MS = 300;
+const pendingForAll = new Set<DataTopic>();
+const pendingByUser = new Map<string, Set<DataTopic>>();
 let timer: NodeJS.Timeout | null = null;
 
-export function broadcastDataChanged(...topics: DataTopic[]): void {
-  for (const t of topics) pending.add(t);
+function sendSoon(): void {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    const batch = [...pending];
-    pending.clear();
-    if (batch.length > 0) publishToAll("data-changed", { topics: batch });
+    const forAll = new Set(pendingForAll);
+    const byUser = new Map(pendingByUser);
+    pendingForAll.clear();
+    pendingByUser.clear();
+    if (forAll.size > 0) publishToAll("data-changed", { topics: [...forAll] });
+    byUser.forEach((topics, userId) => {
+      const rest = [...topics].filter(t => !forAll.has(t)); // already told with everyone
+      if (rest.length > 0) publishToUser(userId, "data-changed", { topics: rest });
+    });
   }, COALESCE_MS);
   timer.unref?.();
+}
+
+/** Tell every connected client. */
+export function broadcastDataChanged(...topics: DataTopic[]): void {
+  for (const t of topics) pendingForAll.add(t);
+  sendSoon();
+}
+
+/** Tell only these users. */
+export function sendDataChangedTo(userIds: Iterable<string>, ...topics: DataTopic[]): void {
+  for (const userId of userIds) {
+    const set = pendingByUser.get(userId) ?? new Set<DataTopic>();
+    topics.forEach(t => set.add(t));
+    pendingByUser.set(userId, set);
+  }
+  sendSoon();
 }
 
 /**

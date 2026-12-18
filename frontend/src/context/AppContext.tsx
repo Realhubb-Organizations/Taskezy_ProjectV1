@@ -1623,21 +1623,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser, manualRefreshSignal]);
 
   // ── Live refresh ─────────────────────────────────────────────────────────
-  // The server's `data-changed` event names the areas that changed; changes
-  // arriving close together are grouped and applied as one version bump per
-  // area ~1.5s later (plus the server's own 1s grouping ≈ 3s end to end), so
-  // a burst of edits costs each screen one refetch, not one per edit.
-  const LIVE_REFRESH_DELAY_MS = 1500;
+  // The server's `data-changed` event names the areas that changed (only
+  // changes this user can see). They are applied as one version bump per area
+  // 0.5s later (plus the server's own 0.3s grouping ≈ 1s end to end), and
+  // while changes keep coming, at most every 3s — a burst of edits costs each
+  // screen one refetch every few seconds, not one per edit.
+  const LIVE_REFRESH_DELAY_MS = 500;
+  const LIVE_REFRESH_MIN_GAP_MS = 3000;
   const [dataVersion, setDataVersion] = useState<DataVersion>(EMPTY_DATA_VERSION);
   const pendingTopicsRef = useRef<Set<DataTopic>>(new Set());
   const topicsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLiveRefreshRef = useRef(0);
   const bumpTopics = (topics: DataTopic[]) => {
     // Saved copies go old now, before the pages refetch below (lib/readCache.ts).
     markReadCacheOld(topics);
     topics.forEach((t) => pendingTopicsRef.current.add(t));
     if (topicsTimerRef.current) return;
+    const wait = Math.max(LIVE_REFRESH_DELAY_MS, lastLiveRefreshRef.current + LIVE_REFRESH_MIN_GAP_MS - Date.now());
     topicsTimerRef.current = setTimeout(() => {
       topicsTimerRef.current = null;
+      lastLiveRefreshRef.current = Date.now();
       const batch = Array.from(pendingTopicsRef.current);
       pendingTopicsRef.current.clear();
       setDataVersion((prev) => {
@@ -1646,7 +1651,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
       if (batch.includes("leads")) setLeadsChangedSignal((s) => s + 1);
-    }, LIVE_REFRESH_DELAY_MS);
+    }, wait);
   };
   const bumpTopicsRef = useRef(bumpTopics);
   bumpTopicsRef.current = bumpTopics;
