@@ -338,7 +338,7 @@ function DataCallingPageContent() {
   const [analyticsDrillSearchQuery, setAnalyticsDrillSearchQuery] = useState("");
   const [analyticsDrillCallResults, setAnalyticsDrillCallResults] = useState<string[]>([]);
   const [analyticsDrillPage, setAnalyticsDrillPage] = useState(1);
-  const [analyticsDrillRowsPerPage, setAnalyticsDrillRowsPerPage] = useState(8);
+  const [analyticsDrillRowsPerPage, setAnalyticsDrillRowsPerPage] = useState(10);
   const analyticsDrillScrollRef = useRef<HTMLDivElement>(null);
   const analyticsDrillPageRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const analyticsDrillProgrammaticScroll = useRef(false);
@@ -440,27 +440,34 @@ function DataCallingPageContent() {
   // deleting never changes its numbers: qualified leads removed from Data
   // Calling (still in Leads) and deleted ones (as they were when deleted,
   // with their saved call days — migration 066).
-  const [deletedDcLeads, setDeletedDcLeads] = useState<Lead[]>([]);
+  // Both lists are large and only the Analytics tab uses them: asked for while
+  // it is open, kept when you leave it. Loading bars show until both answered.
+  const [deletedDcLeads, setDeletedDcLeads] = useState<Lead[] | null>(null);
   useEffect(() => {
+    if (activeTab !== "Analytics") return;
     let cancelled = false;
     apiGetDataCallingDeletedLeads()
       .then(rows => { if (!cancelled) setDeletedDcLeads(rows.map(deletedLeadForAnalytics)); })
-      .catch(() => { /* keep the last list */ });
+      .catch(() => { if (!cancelled) setDeletedDcLeads(prev => prev ?? []); /* keep the last list */ });
     return () => { cancelled = true; };
-  }, [callsLiveVersion]);
+  }, [activeTab, callsLiveVersion]);
   // Each salesperson's own history (server migration 070): which leads they
   // were given and their own results — kept when leads are reassigned or
   // deleted, so Salesperson Performance never loses a salesperson's past.
   const [agentHistory, setAgentHistory] = useState<DataCallingAgentHistory | null>(null);
+  const [agentHistoryAnswered, setAgentHistoryAnswered] = useState(false);
   useEffect(() => {
+    if (activeTab !== "Analytics") return;
     let cancelled = false;
     apiGetDataCallingAgentHistory()
       .then(h => { if (!cancelled) setAgentHistory(h); })
-      .catch(() => { /* keep the last history */ });
+      .catch(() => { /* keep the last history */ })
+      .finally(() => { if (!cancelled) setAgentHistoryAnswered(true); });
     return () => { cancelled = true; };
-  }, [callsLiveVersion]);
+  }, [activeTab, callsLiveVersion]);
+  const analyticsWaiting = isDataLoading || deletedDcLeads === null || !agentHistoryAnswered;
   const analyticsLeads = useMemo(
-    () => [...leads, ...mainLeads.filter(l => !!l.subSource && l.removedFromDataCalling), ...deletedDcLeads],
+    () => [...leads, ...mainLeads.filter(l => !!l.subSource && l.removedFromDataCalling), ...(deletedDcLeads ?? [])],
     [leads, mainLeads, deletedDcLeads]
   );
   const analyticsLeadById = useMemo(() => new Map(analyticsLeads.map(l => [l.id, l])), [analyticsLeads]);
@@ -813,7 +820,7 @@ function DataCallingPageContent() {
   const [drillSearchQuery, setDrillSearchQuery] = useState("");
   const [drillCallResults, setDrillCallResults] = useState<string[]>([]);
   const [drillPage, setDrillPage] = useState(1);
-  const [drillRowsPerPage, setDrillRowsPerPage] = useState(8);
+  const [drillRowsPerPage, setDrillRowsPerPage] = useState(10);
   const drillScrollRef = useRef<HTMLDivElement>(null);
   const drillPageRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const drillProgrammaticScroll = useRef(false);
@@ -1034,7 +1041,7 @@ function DataCallingPageContent() {
     .filter(c => !hiddenColumnsForRole.includes(c.key) && visibleColumns[c.key] && (c.key !== "actions" || !phoneLayout))
     .sort((a, b) => columnOrder.indexOf(a.key) - columnOrder.indexOf(b.key));
 
-  const [rowsPerPage, setRowsPerPage] = useState(100);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -1272,7 +1279,7 @@ function DataCallingPageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[12px] text-slate-700">
-                  {isDataLoading && shownLeads.length === 0 ? (
+                  {analyticsWaiting && shownLeads.length === 0 ? (
                     <TableRowsSkeleton rows={6} columns={4} />
                   ) : shownLeads.length === 0 ? (
                     <tr>
@@ -1326,7 +1333,6 @@ function DataCallingPageContent() {
                   requestAnimationFrame(() => { analyticsDrillProgrammaticScroll.current = false; });
                 });
               }}
-              rowsPerPageOptions={[8, 25, 50, 100]}
               rowLabel="Lead"
             />
           </div>
@@ -1477,7 +1483,7 @@ function DataCallingPageContent() {
               >
                 <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
                 <span className="flex items-center justify-between mt-1.5">
-                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{analyticsWaiting ? <LineSkeleton width={32} height={18} /> : s.value}</span>
                   <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
               </button>
@@ -1602,7 +1608,6 @@ function DataCallingPageContent() {
                   requestAnimationFrame(() => { drillProgrammaticScroll.current = false; });
                 });
               }}
-              rowsPerPageOptions={[8, 25, 50, 100]}
               rowLabel="Lead"
             />
           </div>
@@ -1724,7 +1729,7 @@ function DataCallingPageContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[13px] text-slate-700">
-                    {isDataLoading && filteredSalespersonRows.length === 0 ? (
+                    {analyticsWaiting ? (
                       <TableRowsSkeleton rows={6} columns={7 + (analyticsVisibleColumns.callsMade ? 1 : 0)} />
                     ) : filteredSalespersonRows.length === 0 ? (
                       <tr>
@@ -1764,7 +1769,9 @@ function DataCallingPageContent() {
                   align="right"
                 />
               </div>
-              {chartData.length === 0 ? (
+              {analyticsWaiting ? (
+                <div className="h-[260px] flex items-center"><LineSkeleton height={200} /></div>
+              ) : chartData.length === 0 ? (
                 <div className="h-[260px] flex items-center justify-center text-xs text-slate-400 italic">No data yet.</div>
               ) : (
                 <ResponsiveContainer width="100%" height={260}>
@@ -1868,7 +1875,7 @@ function DataCallingPageContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[13px] text-slate-700">
-                    {isDataLoading && filteredSourceRows.length === 0 ? (
+                    {analyticsWaiting ? (
                       <TableRowsSkeleton rows={6} columns={7 + ANALYTICS_COLUMNS.filter(c => c.key !== "qualifiedLeads" && analyticsVisibleColumns[c.key]).length} />
                     ) : filteredSourceRows.length === 0 ? (
                       <tr>
@@ -2529,7 +2536,7 @@ function DataCallingPageContent() {
                 {deleteTarget.ids.length === 1
                   ? `Permanently delete ${deleteTarget.name ? `"${deleteTarget.name}"` : "this lead"}? This cannot be undone.`
                   : deleteTarget.isAll
-                    ? `Permanently delete all ${deleteTarget.ids.length} leads currently shown? This cannot be undone.`
+                    ? `Permanently delete all ${deleteTarget.ids.length.toLocaleString("en-IN")} leads in this filter${deleteTarget.ids.length > paginatedLeads.length ? `, not just the ${paginatedLeads.length} on this page` : ""}? This cannot be undone.`
                     : `Permanently delete ${deleteTarget.ids.length} selected leads? This cannot be undone.`}
               </p>
               <p className="text-[11px] text-slate-400">Qualified leads that are already in Leads are only removed from Data Calling — they stay in Leads.</p>

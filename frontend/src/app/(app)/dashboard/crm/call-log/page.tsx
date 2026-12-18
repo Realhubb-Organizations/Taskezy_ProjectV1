@@ -15,7 +15,6 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import { isLeadAssignableUser } from "@/lib/leadAssignment";
 
-const ROWS_PER_PAGE = 25;
 
 // Neutral for a normal placed/received call; warn tone for one that never
 // connected — matches the colored-pill convention used elsewhere in the app
@@ -50,6 +49,7 @@ export default function CallLogPage() {
 
   const [rows, setRows] = useState<ApiCallLogRow[]>([]);
   const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   // Date column sort (DateSortButton); undefined = newest first.
   const [sortDir, setSortDir] = useState<SortDir | undefined>(undefined);
   const [totalCount, setTotalCount] = useState(0);
@@ -90,7 +90,7 @@ export default function CallLogPage() {
       if (!background) setLoading(true);
       setCallLogLoadError(false);
       try {
-        const res = await apiListCallLogPage(page, ROWS_PER_PAGE, {
+        const res = await apiListCallLogPage(page, rowsPerPage, {
           dateFrom: dateRange?.start,
           dateTo: dateRange?.end,
           sortDir,
@@ -113,7 +113,7 @@ export default function CallLogPage() {
     return () => { active = false; };
     // agentKey stands for agentFilter
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, dateRange, sortDir, agentKey, manualRefreshSignal, callLogRefreshNonce, callLogLive.liveVersion]);
+  }, [page, rowsPerPage, dateRange, sortDir, agentKey, manualRefreshSignal, callLogRefreshNonce, callLogLive.liveVersion]);
 
   const colCount = 5 + (showAgentColumn ? 1 : 0);
 
@@ -209,8 +209,9 @@ export default function CallLogPage() {
         <TablePagination
           totalRows={totalCount}
           page={page}
-          rowsPerPage={ROWS_PER_PAGE}
+          rowsPerPage={rowsPerPage}
           onPageChange={setPage}
+          onRowsPerPageChange={setRowsPerPage}
           rowLabel="Call"
         />
       </div>
