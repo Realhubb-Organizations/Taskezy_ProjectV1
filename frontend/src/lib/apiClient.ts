@@ -2913,6 +2913,28 @@ export function apiGetDataCallingDeletedLeads(): Promise<ApiDeletedDataCallingLe
   return request<ApiDeletedDataCallingLead[]>("/api/v1/reports/data-calling/deleted-leads");
 }
 
+/** The Data Calling page's 8 cards, counted on the server (reports/data-calling/summary). */
+export interface DataCallingSummary {
+  totalAssigned: number;
+  callsMade: number;
+  qualifiedLeads: number;
+  callBack: number;
+  rnr: number;
+  notReachable: number;
+  unqualified: number;
+  notQualified: number;
+}
+
+/** dateFrom/dateTo: the cards' Date Range (lib/datePresets.ts presetBounds); none = All Time. */
+export function apiGetDataCallingSummary(bounds: { dateFrom?: string; dateTo?: string }): Promise<DataCallingSummary> {
+  const params = new URLSearchParams();
+  if (bounds.dateFrom) params.set("dateFrom", bounds.dateFrom);
+  if (bounds.dateTo) params.set("dateTo", bounds.dateTo);
+  const search = params.toString();
+  const path = `/api/v1/reports/data-calling/summary${search ? `?${search}` : ""}`;
+  return cachedRead(path, LEAD_AREAS, () => request<DataCallingSummary>(path));
+}
+
 export function apiGetDataCallingCallDays(): Promise<[string, string, string][]> {
   const path = "/api/v1/reports/data-calling/call-days";
   return cachedRead(path, LEAD_AREAS, () => request<[string, string, string][]>(path));

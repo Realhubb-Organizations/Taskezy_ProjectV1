@@ -23,7 +23,7 @@ import LeadNoteCell from "@/components/crm/LeadNoteCell";
 import LeadRowActionsMenu from "@/components/crm/LeadRowActionsMenu";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
-import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, type ApiDeletedDataCallingLead, type DataCallingAgentHistory } from "@/lib/apiClient";
+import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiGetDataCallingSummary, type ApiDeletedDataCallingLead, type DataCallingAgentHistory, type DataCallingSummary } from "@/lib/apiClient";
 import { dbCodeToFrontendStatus } from "@/lib/leadStatusMapping";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
@@ -36,7 +36,7 @@ import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
 import { StatusHeaderFilter } from "@/components/finance/stShared";
 import SettingsButton from "@/components/ui/SettingsButton";
-import { isInPreset, presetFromLabel, type DatePreset } from "@/lib/datePresets";
+import { isInPreset, presetBounds, presetFromLabel, type DatePreset } from "@/lib/datePresets";
 
 
 function formatDateTime(iso?: string): string {
@@ -521,6 +521,27 @@ function DataCallingPageContent() {
     unqualified: categoryLeadsInRange["Unqualified"].length,
     notQualified: categoryLeadsInRange["Not Qualified"].length
   }), [categoryLeadsInRange]);
+
+  // While every lead is still downloading, the cards come from the server (same
+  // rules as summaryMetrics), so they show at once. Once the leads are here, the
+  // numbers worked out from them take over: they match the card lists below and
+  // follow the user's own changes at once, with no further calls.
+  // If the server call fails, the cards wait for the leads as before.
+  const summaryBounds = presetBounds(mapDateRangeToKey(dateRange), summaryCustomRange);
+  const summaryKey = `${summaryBounds.dateFrom ?? ""}|${summaryBounds.dateTo ?? ""}`;
+  const [serverSummary, setServerSummary] = useState<{ key: string; data: DataCallingSummary | null } | null>(null);
+  useEffect(() => {
+    if (!isDataLoading) return;
+    let cancelled = false;
+    const [dateFrom, dateTo] = summaryKey.split("|");
+    apiGetDataCallingSummary({ dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })
+      .then(data => { if (!cancelled) setServerSummary({ key: summaryKey, data }); })
+      .catch(() => { if (!cancelled) setServerSummary({ key: summaryKey, data: null }); });
+    return () => { cancelled = true; };
+  }, [summaryKey, callsLiveVersion, isDataLoading]);
+  const serverCards = serverSummary?.key === summaryKey ? serverSummary.data : null;
+  const cardMetrics = isDataLoading && serverCards ? serverCards : summaryMetrics;
+  const cardsLoading = isDataLoading && !serverCards;
 
   // Analytics tab derived data — scoped by the page's shared calendar range
   // (appliedCustomRange) and, for everything except Source Performance, by
@@ -1409,14 +1430,14 @@ function DataCallingPageContent() {
 
         <div className="flex md:grid md:grid-cols-8 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
-            { label: "Total Leads Assigned", value: summaryMetrics.totalAssigned, color: "text-slate-900" },
-            { label: "Calls Made", value: summaryMetrics.callsMade, color: "text-slate-900" },
-            { label: "Qualified Leads", value: summaryMetrics.qualifiedLeads, color: "text-rose-600" },
-            { label: "Call Back", value: summaryMetrics.callBack, color: "text-blue-600" },
-            { label: "RNR", value: summaryMetrics.rnr, color: "text-amber-500" },
-            { label: "Not Reachable", value: summaryMetrics.notReachable, color: "text-orange-600" },
-            { label: "Unqualified", value: summaryMetrics.unqualified, color: "text-red-500" },
-            { label: "Not Qualified", value: summaryMetrics.notQualified, color: "text-red-500" }
+            { label: "Total Leads Assigned", value: cardMetrics.totalAssigned, color: "text-slate-900" },
+            { label: "Calls Made", value: cardMetrics.callsMade, color: "text-slate-900" },
+            { label: "Qualified Leads", value: cardMetrics.qualifiedLeads, color: "text-rose-600" },
+            { label: "Call Back", value: cardMetrics.callBack, color: "text-blue-600" },
+            { label: "RNR", value: cardMetrics.rnr, color: "text-amber-500" },
+            { label: "Not Reachable", value: cardMetrics.notReachable, color: "text-orange-600" },
+            { label: "Unqualified", value: cardMetrics.unqualified, color: "text-red-500" },
+            { label: "Not Qualified", value: cardMetrics.notQualified, color: "text-red-500" }
           ] as const).map(s => {
             const isActive = selectedCategory === s.label;
             return (
@@ -1430,7 +1451,7 @@ function DataCallingPageContent() {
               >
                 <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
                 <span className="flex items-center justify-between mt-1.5">
-                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{cardsLoading ? <LineSkeleton width={32} height={18} /> : s.value}</span>
                   <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
               </button>
@@ -1516,7 +1537,8 @@ function DataCallingPageContent() {
             <div className="mobile-sticky-head flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 gap-3">
               <h3 className="ui-section-title whitespace-nowrap">
                 {selectedCategory}
-                <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>
+                {/* No "(0)" while the leads are still arriving. */}
+                {!(isDataLoading && shownCount === 0) && <span className="text-slate-400 font-medium ml-1.5">({shownCount})</span>}
               </h3>
               <div className="flex items-center gap-3 flex-1 justify-end">
                 <div className="relative w-full max-w-[220px]">

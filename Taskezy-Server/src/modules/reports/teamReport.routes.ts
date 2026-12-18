@@ -13,6 +13,7 @@ import { requireCampaignAccessForCampaignFilter } from "./campaignAccess";
 import { LEAD_SOURCE_BUCKET_SQL } from "../leads/leads.repository";
 import { ON_LEADS_PAGE_SQL } from "../leads/qualifiedLeads";
 import { canSeeMissedTaskCount } from "../leads/leads.handover";
+import { scopeForCaller as leadScopeForCaller } from "../leads/leads.service";
 import { MISSED_BY_JOIN_SQL } from "./siteVisitSql";
 import { CALL_NOT_QUALIFIED_SQL, QUALIFIED_LEAD_SQL } from "../leads/qualifiedLeads";
 import { FOLLOWUP_EVER_MISSED_SQL, IS_SITE_VISIT_FOLLOWUP_SQL, SITE_VISIT_DONE_LOG } from "./siteVisitSql";
@@ -463,6 +464,81 @@ teamReportRouter.get(
       params
     );
     sendOk(res, rows.map(r => [r.lead_id, r.caller_user_id, r.day]));
+  })
+);
+
+// Data Calling page's 8 cards, counted here instead of in the browser from
+// every lead. Same rules as the page (data-calling/page.tsx summaryMetrics):
+// - the page's leads: a sub-source, not removed from Data Calling, and
+//   the caller's own lead scope (the Leads list's scopeForCaller);
+// - Total Leads Assigned by upload day; the call results by the day the result
+//   was set (COALESCE(call_status_at, created_at), lib/dataCallingResults.ts);
+// - call results read like normalizeCallResult (lib/callSubStatus.ts): old
+//   "Called" = RNR, old "Wrong Number" = Not Reachable, anything else = not called;
+// - Calls Made: different leads called per day among those leads, by the
+//   callers call-days shows this person (scopeForCaller above), on the call's day.
+const DC_CALLED_STATUSES = ["Connected", "Call Back", "RNR", "Not Reachable", "Called", "Wrong Number"];
+const dataCallingSummaryQuerySchema = z.object({
+  dateFrom: teamReportQuerySchema.shape.dateFrom,
+  dateTo: teamReportQuerySchema.shape.dateTo
+});
+teamReportRouter.get(
+  "/data-calling/summary",
+  validate({ query: dataCallingSummaryQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const q = req.query as unknown as { dateFrom?: string; dateTo?: string };
+    const [leadScope, callerScope] = await Promise.all([leadScopeForCaller(req.user!), scopeForCaller(req.user!)]);
+    const params: unknown[] = [BUSINESS_TIMEZONE];
+    const p = (v: unknown) => `$${params.push(v)}`;
+    const inRange = (day: string) => {
+      const c: string[] = [];
+      if (q.dateFrom) c.push(`${day} >= ${p(q.dateFrom)}::date`);
+      if (q.dateTo) c.push(`${day} <= ${p(q.dateTo)}::date`);
+      return c.length ? c.join(" AND ") : "TRUE";
+    };
+    const leadScopeSql = leadScope ? `AND l.assigned_agent_id = ANY(${p(leadScope)}::uuid[])` : "";
+    const callerScopeSql = callerScope ? `AND ca.caller_user_id = ANY(${p(callerScope)}::uuid[])` : "";
+    const called = p(DC_CALLED_STATUSES);
+    const { rows } = await query<Record<string, string>>(
+      `WITH dc AS (
+         SELECT l.id, l.call_status AS s, l.call_sub_status AS sub,
+                (l.created_at AT TIME ZONE $1)::date AS upload_day,
+                (COALESCE(l.call_status_at, l.created_at) AT TIME ZONE $1)::date AS result_day,
+                -- the list's assigned_agent_name is not empty
+                (u.first_name || COALESCE(' ' || u.last_name, '')) <> '' AS has_agent
+         FROM leads l
+         JOIN users u ON u.id = l.assigned_agent_id
+         JOIN lead_statuses ls ON ls.code = l.status_code
+         WHERE l.sub_source IS NOT NULL AND l.sub_source <> '' AND l.removed_from_data_calling_at IS NULL ${leadScopeSql}
+       ),
+       calls AS (
+         SELECT DISTINCT ca.lead_id, ${CALL_DAY_SQL("$1")} AS day
+         FROM call_attempts ca JOIN dc ON dc.id = ca.lead_id
+         WHERE ca.channel = 'CALL' ${callerScopeSql}
+       )
+       SELECT
+         (SELECT count(*) FROM dc WHERE has_agent AND ${inRange("upload_day")}) AS total_assigned,
+         (SELECT count(*) FROM calls WHERE ${inRange("day")}) AS calls_made,
+         count(*) FILTER (WHERE s = 'Connected' AND sub = 'Qualified') AS qualified,
+         count(*) FILTER (WHERE s = 'Call Back') AS call_back,
+         count(*) FILTER (WHERE s IN ('RNR', 'Called')) AS rnr,
+         count(*) FILTER (WHERE s IN ('Not Reachable', 'Wrong Number')) AS not_reachable,
+         count(*) FILTER (WHERE s = 'Connected' AND sub = 'Unqualified') AS unqualified,
+         count(*) FILTER (WHERE s = ANY(${called}::text[]) AND NOT (s = 'Connected' AND sub IS NOT DISTINCT FROM 'Qualified')) AS not_qualified
+       FROM dc WHERE ${inRange("result_day")}`,
+      params
+    );
+    const r = rows[0];
+    sendOk(res, {
+      totalAssigned: Number(r.total_assigned),
+      callsMade: Number(r.calls_made),
+      qualifiedLeads: Number(r.qualified),
+      callBack: Number(r.call_back),
+      rnr: Number(r.rnr),
+      notReachable: Number(r.not_reachable),
+      unqualified: Number(r.unqualified),
+      notQualified: Number(r.not_qualified)
+    });
   })
 );
 
