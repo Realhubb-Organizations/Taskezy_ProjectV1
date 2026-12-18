@@ -465,7 +465,7 @@ export default function LeadDashboard() {
   const [adminPage, setAdminPage] = useState(1);
   // Date column sort (DateSortButton); undefined = the normal order.
   const [adminSortDir, setAdminSortDir] = useState<SortDir | undefined>(undefined);
-  const [adminRowsPerPage, setAdminRowsPerPage] = useState(100);
+  const [adminRowsPerPage, setAdminRowsPerPage] = useState(10);
   // Admin-only bulk phone-number search — a real filter on this same table
   // (see the fetch effect below), exclusive with the filters above while
   // active. Declared here (not alongside the rest of its own UI state
@@ -796,7 +796,7 @@ export default function LeadDashboard() {
     sortDir: drilldownSortDir,
     setSortDir: setDrilldownSortDir,
     paginationProps: analyticsDrilldownPaginationProps
-  } = useServerLeadList(analyticsDrilldownFilters, 8);
+  } = useServerLeadList(analyticsDrilldownFilters, 10, adminTab === "analytics" && !!analyticsDrilldown);
 
 
   const QUALIFIED_STATUS_OPTIONS = [QUALIFIED_STATUS_FILTER];
@@ -1371,8 +1371,12 @@ export default function LeadDashboard() {
   // see leads.service.ts's getLeadAnalyticsStats), not a scan over the bulk
   // leads array. Property/Campaign/Date filters are sent to the server;
   // Member stays a client-side pass over this small per-agent array.
+  // Asked for only while the Analytics tab is open; kept when you leave it.
+  // The Ready flags show loading bars instead of zeros until the first answer.
   const [analyticsStats, setAnalyticsStats] = useState<AgentAnalyticsStats[]>([]);
+  const [analyticsReady, setAnalyticsReady] = useState(false);
   useEffect(() => {
+    if (adminTab !== "analytics") return;
     let cancelled = false;
     const propertyIds = properties.filter(p => analyticsPropertyFilter.includes(p.name)).map(p => p.id);
     apiGetLeadAnalyticsStats({
@@ -1384,10 +1388,11 @@ export default function LeadDashboard() {
       excludeBulkUpload: true
     })
       .then(result => { if (!cancelled) setAnalyticsStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
+      .catch(() => { /* leave the previous numbers showing on a transient failure */ })
+      .finally(() => { if (!cancelled) setAnalyticsReady(true); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyticsPropertyFilter, analyticsCampaignFilter, analyticsDateRange, analyticsCustomRange, properties, leadsLive]);
+  }, [adminTab, analyticsPropertyFilter, analyticsCampaignFilter, analyticsDateRange, analyticsCustomRange, properties, leadsLive]);
 
   // Property card + RNR Analysis averages — same filters, plus the Member filter (server-side here).
   const [propertyStats, setPropertyStats] = useState<PropertyAnalyticsStats[]>([]);
@@ -1397,7 +1402,9 @@ export default function LeadDashboard() {
   const [propertyPage, setPropertyPage] = useState(1);
   const [propertyRowsPerPage, setPropertyRowsPerPage] = useState(100);
   const [rnrAverages, setRnrAverages] = useState<{ callsPerLeadPerDay: number | null; callsBeforeDead: number | null }>({ callsPerLeadPerDay: null, callsBeforeDead: null });
+  const [propertyReady, setPropertyReady] = useState(false);
   useEffect(() => {
+    if (adminTab !== "analytics") return;
     let cancelled = false;
     const propertyIds = properties.filter(p => analyticsPropertyFilter.includes(p.name)).map(p => p.id);
     const memberIds = users.filter(u => analyticsMemberFilter.includes(u.name)).map(u => u.id);
@@ -1411,13 +1418,14 @@ export default function LeadDashboard() {
     };
     apiGetLeadAnalyticsPropertyStats(filters)
       .then(result => { if (!cancelled) setPropertyStats(result); })
-      .catch(() => { /* keep the previous numbers on a transient failure */ });
+      .catch(() => { /* keep the previous numbers on a transient failure */ })
+      .finally(() => { if (!cancelled) setPropertyReady(true); });
     apiGetRnrCallAverages(filters)
       .then(result => { if (!cancelled) setRnrAverages(result); })
       .catch(() => { /* keep the previous numbers on a transient failure */ });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyticsPropertyFilter, analyticsCampaignFilter, analyticsMemberFilter, analyticsDateRange, analyticsCustomRange, properties, users, leadsLive]);
+  }, [adminTab, analyticsPropertyFilter, analyticsCampaignFilter, analyticsMemberFilter, analyticsDateRange, analyticsCustomRange, properties, users, leadsLive]);
 
   const statsByAgentId = new Map(analyticsStats.map(r => [r.assignedAgentId, r]));
   const userIdByName = new Map(users.map(u => [u.name, u.id]));
@@ -2494,7 +2502,6 @@ export default function LeadDashboard() {
 
                       <TablePagination
                         {...analyticsDrilldownPaginationProps}
-                        rowsPerPageOptions={[8, 25, 50, 100]}
                         rowLabel="Lead"
                       />
                     </>
@@ -2569,7 +2576,7 @@ export default function LeadDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {isDataLoading && analyticsPageRows.length === 0 ? (
+                        {!analyticsReady || (isDataLoading && analyticsPageRows.length === 0) ? (
                           <TableRowsSkeleton rows={8} columns={1 + ANALYTICS_COLUMNS.filter(c => analyticsVisibleColumns[c.key]).length} />
                         ) : analyticsPageRows.length === 0 ? (
                           <tr>
@@ -2752,7 +2759,7 @@ export default function LeadDashboard() {
                     const ownRow = adminAgentBreakdown[0];
                     // The manager (when holding leads) and each direct report.
                     const flatMembers = ownRow ? ownRow.directReports : [];
-                    if (isDataLoading && flatMembers.length === 0) {
+                    if (!analyticsReady || (isDataLoading && flatMembers.length === 0)) {
                       return <TableRowsSkeleton rows={6} columns={1 + ANALYTICS_COLUMNS.filter(c => c.key !== "teamTotal" && analyticsVisibleColumns[c.key]).length} />;
                     }
                     if (flatMembers.length === 0) {
@@ -2892,7 +2899,9 @@ export default function LeadDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {propertyPageRows.length === 0 ? (
+                    {!propertyReady ? (
+                      <TableRowsSkeleton rows={4} columns={1 + PROPERTY_COLUMN_KEYS.filter(k => analyticsVisibleColumns[k]).length} />
+                    ) : propertyPageRows.length === 0 ? (
                       <tr>
                         <td colSpan={1 + PROPERTY_COLUMN_KEYS.filter(k => analyticsVisibleColumns[k]).length} className="px-4 py-10 text-center">
                           <p className="text-sm font-semibold text-slate-600">No leads in this date range</p>
@@ -2998,8 +3007,8 @@ export default function LeadDashboard() {
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     <tr>
                       <td className="px-4 py-3 font-bold">{isDataLoading ? <LineSkeleton width={24} height={14} /> : rnrLeads.length}</td>
-                      <td className="px-4 py-3" title="Calls made with the Call button per RNR lead, per day it was called">{rnrAverages.callsPerLeadPerDay == null ? "—" : formatAverage(rnrAverages.callsPerLeadPerDay)}</td>
-                      <td className="px-4 py-3" title="Calls made with the Call button per Dead Lead, before it was marked dead">{rnrAverages.callsBeforeDead == null ? "—" : formatAverage(rnrAverages.callsBeforeDead)}</td>
+                      <td className="px-4 py-3" title="Calls made with the Call button per RNR lead, per day it was called">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsPerLeadPerDay == null ? "—" : formatAverage(rnrAverages.callsPerLeadPerDay)}</td>
+                      <td className="px-4 py-3" title="Calls made with the Call button per Dead Lead, before it was marked dead">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsBeforeDead == null ? "—" : formatAverage(rnrAverages.callsBeforeDead)}</td>
                       <td className="px-4 py-3">{rnrMostRecentActivity ? adminFormatDateTime(rnrMostRecentActivity) : "—"}</td>
                       <td className="px-4 py-3 text-slate-400 italic" title="Needs an AI-analysis pipeline — not built yet">—</td>
                     </tr>

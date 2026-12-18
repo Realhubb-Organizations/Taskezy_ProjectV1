@@ -276,7 +276,7 @@ export default function AdminCampaignsPage() {
   };
 
   // Pagination state
-  const [rowsPerPage, setRowsPerPage] = useState(100);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
 
   // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
@@ -538,7 +538,7 @@ export default function AdminCampaignsPage() {
   // count), stays simple client-side search/pagination, no server fetch.
   const [campaignsDrillSearch, setCampaignsDrillSearch] = useState("");
   const [campaignsDrillPage, setCampaignsDrillPage] = useState(1);
-  const [campaignsDrillRowsPerPage, setCampaignsDrillRowsPerPage] = useState(8);
+  const [campaignsDrillRowsPerPage, setCampaignsDrillRowsPerPage] = useState(10);
   const shownCampaigns = useMemo(() => {
     const q = campaignsDrillSearch.trim().toLowerCase();
     return q ? activeCampaignsDrill.filter(c => c.name.toLowerCase().includes(q)) : activeCampaignsDrill;
@@ -554,7 +554,7 @@ export default function AdminCampaignsPage() {
   const isLeadCategoryOpen = !!selectedCategory && selectedCategory !== "Active Campaigns";
   const categoryDrillList = useServerLeadList(
     isLeadCategoryOpen ? categoryBaseFilters[selectedCategory] : {},
-    8,
+    10,
     isLeadCategoryOpen
   );
 
@@ -907,8 +907,10 @@ export default function AdminCampaignsPage() {
   // all (Sheets-import pipeline, not a webhook), so a Google ad's id
   // correctly — not a bug — is never a key here, same honest gap already
   // documented on Lead.metaAdId.
+  // Only the Analytics tab's Deep Dive uses these: asked for while it is open.
   const [adLevelLeadStats, setAdLevelLeadStats] = useState<AdLevelLeadStat[]>([]);
   useEffect(() => {
+    if (activeTab !== "Analytics") return;
     let cancelled = false;
     statsStarted("adLeads");
     apiGetAdLevelLeadStats()
@@ -916,7 +918,7 @@ export default function AdminCampaignsPage() {
       .catch(() => { if (!cancelled) statsFailed("adLeads", "all"); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [retrySignal]);
+  }, [activeTab, retrySignal]);
   const adLevelLeadStatsMap = useMemo(() => new Map(adLevelLeadStats.map(s => [s.adId, s])), [adLevelLeadStats]);
   const qualifiedLeadsForAd = (adId: string): number => adLevelLeadStatsMap.get(adId)?.qualifiedLeads ?? 0;
   const cplForAd = (ad: DeepDiveAdRow): number => {
@@ -936,7 +938,7 @@ export default function AdminCampaignsPage() {
   const qualifiedLeadsBaseFilters: LeadListFilters = isQualifiedLeadsDrillOpen
     ? { campaign: [analyticsDrillView!.campaign.name], status: QUALIFIED_DB_CODES, campaignLeadsOnly: true }
     : {};
-  const qualifiedLeadsList = useServerLeadList(qualifiedLeadsBaseFilters, 25, isQualifiedLeadsDrillOpen);
+  const qualifiedLeadsList = useServerLeadList(qualifiedLeadsBaseFilters, 10, isQualifiedLeadsDrillOpen);
 
 
   // CSV export needs every matching row, not just the current page — loop-
@@ -1391,7 +1393,6 @@ export default function AdminCampaignsPage() {
                         onRowsPerPageChange: (n: number) => { setCampaignsDrillRowsPerPage(n); setCampaignsDrillPage(1); }
                       }
                     : categoryDrillList.paginationProps)}
-                  rowsPerPageOptions={[8, 25, 50, 100]}
                   rowLabel={isCampaignsTable ? "Campaign" : "Lead"}
                 />
               </div>
@@ -2142,9 +2143,9 @@ export default function AdminCampaignsPage() {
                                                 </span>
                                               </td>
                                               <td className="px-4 py-2.5"><span className="block truncate" title={ad.creativeName || ad.adType || ad.adName || undefined}>{ad.creativeName || ad.adType || ad.adName || "—"}</span></td>
-                                              <td className="px-4 py-2.5">{Math.max(ad.platformReportedLeads, syncedLeads)}</td>
-                                              <td className="px-4 py-2.5">{qualifiedLeadsForAd(ad.adId)}</td>
-                                              <td className="px-4 py-2.5">{cplForAd(ad) > 0 ? cplForAd(ad).toFixed(2) : <span className="text-slate-300">—</span>}</td>
+                                              <td className="px-4 py-2.5">{statsLoad.adLeads.ready ? Math.max(ad.platformReportedLeads, syncedLeads) : <span className="text-slate-300">—</span>}</td>
+                                              <td className="px-4 py-2.5">{statsLoad.adLeads.ready ? qualifiedLeadsForAd(ad.adId) : <span className="text-slate-300">—</span>}</td>
+                                              <td className="px-4 py-2.5">{statsLoad.adLeads.ready && cplForAd(ad) > 0 ? cplForAd(ad).toFixed(2) : <span className="text-slate-300">—</span>}</td>
                                               <td className="px-4 py-2.5 font-semibold text-slate-800">{formatCurrency(ad.spend)}</td>
                                             </tr>
                                           );

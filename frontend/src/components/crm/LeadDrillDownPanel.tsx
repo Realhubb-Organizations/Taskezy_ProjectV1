@@ -379,7 +379,7 @@ export default function LeadDrillDownPanel({ title, baseFilters, onClose, showCa
     sortDir: drillSortDir,
     setSortDir: setDrillSortDir,
     paginationProps
-  } = useServerLeadList(filters, 10);
+  } = useServerLeadList(filters, 10, !!title); // nothing to load while no card is open
 
   // Assigned-To dropdown options — the active sales roster, same as the
   // reassign-lead picker (can't derive from an in-memory full list anymore).

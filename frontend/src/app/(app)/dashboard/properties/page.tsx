@@ -45,7 +45,7 @@ import { downloadPropertyBrochure, possessionLabel, priceLabel, propertyBrochure
 import { WhatsAppIcon } from "@/components/icons/ContactIcons";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 
-const ROWS_PER_PAGE_OPTIONS = [25, 50, 100];
+const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 // Square icon button with a small label shown on hover / keyboard focus.
 function IconAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
@@ -85,7 +85,7 @@ export default function PropertiesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-  const [rowsPerPage, setRowsPerPage] = useState(100);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
 
   // Add / Duplicate modal
