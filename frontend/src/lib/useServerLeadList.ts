@@ -49,7 +49,7 @@ export function useServerLeadList(
     if (!enabled) { setRows([]); setTotalCount(0); setLoading(false); return; }
     let cancelled = false;
     if (!background) setLoading(true);
-    apiListLeadsPage(page, rowsPerPage, { ...filters, search: debouncedSearch || undefined, sortDir })
+    apiListLeadsPage(page, rowsPerPage, { ...filters, search: debouncedSearch || undefined, sortDir }, true)
       .then(result => {
         if (cancelled) return;
         setRows(result.rows.map(mapApiLeadToFrontendLead));

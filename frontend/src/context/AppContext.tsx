@@ -104,6 +104,7 @@ import {
 } from "@/lib/apiClient";
 import { NO_LOAD_YET, loadFailed, loadFinished, loadRetrying, type LoadState } from "@/lib/campaignTable";
 import { ALL_DATA_TOPICS, EMPTY_DATA_VERSION, useThrottledOnChange, type DataTopic, type DataVersion } from "@/lib/liveRefresh";
+import { clearReadCache, markReadCacheOld, setReadCacheLive } from "@/lib/readCache";
 import { usePresenceHeartbeat } from "@/lib/usePresenceHeartbeat";
 import { Capacitor } from "@capacitor/core";
 import { Device } from "@capacitor/device";
@@ -1599,6 +1600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // loadAllRealData covers.
   const [manualRefreshSignal, setManualRefreshSignal] = useState(0);
   const triggerManualRefresh = () => {
+    clearReadCache(); // a refresh the user asked for always goes to the server
     setLeadsChangedSignal((s) => s + 1);
     setManualRefreshSignal((s) => s + 1);
     loadAllRealData(currentUser);
@@ -1630,6 +1632,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingTopicsRef = useRef<Set<DataTopic>>(new Set());
   const topicsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bumpTopics = (topics: DataTopic[]) => {
+    // Saved copies go old now, before the pages refetch below (lib/readCache.ts).
+    markReadCacheOld(topics);
     topics.forEach((t) => pendingTopicsRef.current.add(t));
     if (topicsTimerRef.current) return;
     topicsTimerRef.current = setTimeout(() => {
@@ -1762,6 +1766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       source = new EventSource(buildNotificationStreamUrl(ticket, deviceLabel));
       // After a dropped connection, catch up on anything sent while it was down.
       source.onopen = () => {
+        setReadCacheLive(true); // other people's changes reach this tab from now on
         if (streamDropped) {
           streamDropped = false;
           bumpTopicsRef.current(ALL_DATA_TOPICS);
@@ -1849,6 +1854,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
       source.onerror = () => {
+        setReadCacheLive(false);
         streamDropped = true;
         source?.close();
         source = null;
@@ -1862,6 +1868,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       source?.close();
+      setReadCacheLive(false);
     };
   }, [currentUser?.id]);
 
