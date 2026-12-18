@@ -1,4 +1,17 @@
 import { isViewOnly } from "../../config/viewOnlyAccess";
+import { findDirectReportIds } from "../users/users.repository";
+import type { AccessTokenPayload } from "../../utils/tokens";
+
+/**
+ * Whose calls count for this person in Data Calling's call numbers (Calls
+ * Made, call days): everyone (null) for anyone but a sales agent or HR's
+ * view-only access, a manager's team, otherwise their own.
+ */
+export async function callerScopeForCalls(caller: AccessTokenPayload): Promise<string[] | null> {
+  if (caller.role !== "AGENT" || isViewOnly(caller)) return null;
+  if (caller.roleType === "MANAGER") return [caller.sub, ...(await findDirectReportIds(caller.sub))];
+  return [caller.sub];
+}
 
 /**
  * Sees every lead, with no team limit: Admin, Finance, Marketing and HR, and
