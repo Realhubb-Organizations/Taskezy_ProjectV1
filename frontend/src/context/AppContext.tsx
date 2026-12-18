@@ -244,6 +244,8 @@ export interface Lead {
   assignedAgent: string;
   assignedAgentId?: string;
   logs: LeadLog[];
+  /** History entries not downloaded with the list (it carries only the latest); useFullLeadHistory loads them. */
+  historyNotLoaded?: number;
   source?: string;
   /** Removed from the Data Calling list but kept in Leads (migration 065). */
   removedFromDataCalling?: boolean;
@@ -822,6 +824,7 @@ export function mapApiLeadToFrontendLead(row: ApiLeadRow): Lead {
     notesUpdatedAt: row.notes_updated_at || undefined,
     notesUpdatedBy: row.notes_updated_by_name || undefined,
     logs: row.logs.map(l => ({ message: l.message, timestamp: l.timestamp, user: l.user })),
+    historyNotLoaded: Math.max(0, (row.log_count ?? row.logs.length) - row.logs.length),
     source: row.source || undefined,
     subSource: row.sub_source || undefined,
     removedFromDataCalling: !!row.removed_from_data_calling_at,

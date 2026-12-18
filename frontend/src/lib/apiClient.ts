@@ -400,6 +400,8 @@ export interface ApiLeadRow {
   /** Reached Followup / Site Visit at some point — RNR, Dead Lead and Call Back are off. */
   reached_followup_or_site_visit?: boolean;
   logs: { message: string; timestamp: string; user: string }[];
+  /** Lists only (history=latest): how many history entries the lead has; logs then holds just the newest. */
+  log_count?: number;
 }
 
 // Pages through every lead and concatenates the results, as a bridge until the
@@ -424,7 +426,7 @@ export async function apiListAllLeads(): Promise<ApiLeadRow[]> {
   while (true) {
     const { data, meta } = await waitOutRateLimit(() => {
       stopIfSignedOutSince(startedIn); // the wait can outlast the session
-      return requestWithMeta<ApiLeadRow>(`/api/v1/leads?page=${page}&pageSize=${MAX_PAGE_SIZE}`);
+      return requestWithMeta<ApiLeadRow>(`/api/v1/leads?page=${page}&pageSize=${MAX_PAGE_SIZE}&history=latest`);
     });
     all.push(...data);
     if (!meta || page >= meta.totalPages) break;
@@ -554,6 +556,8 @@ export async function apiListLeadsPage(
   const params = buildLeadFilterParams(filters);
   params.set("page", String(page));
   params.set("pageSize", String(pageSize));
+  // Only the latest history entry: the Activity History loads the rest when a lead is opened (useFullLeadHistory).
+  params.set("history", "latest");
   const path = `/api/v1/leads?${params.toString()}`;
   const { data, meta } = useSavedCopy
     ? await cachedRead(path, LEAD_AREAS, () => requestWithMeta<ApiLeadRow>(path))
