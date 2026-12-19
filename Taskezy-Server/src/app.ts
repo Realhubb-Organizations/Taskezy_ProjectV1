@@ -36,6 +36,7 @@ import { tasksRouter } from "./modules/tasks/tasks.routes";
 import { missedRecordsRouter } from "./modules/missed-records/missedRecords.routes";
 import { teamReportRouter } from "./modules/reports/teamReport.routes";
 import { reportExportsRouter } from "./modules/reports/reportExports.routes";
+import { dataCallingAnalyticsRouter } from "./modules/reports/dataCallingAnalytics.routes";
 import { broadcastOnWrite } from "./utils/dataChanged";
 
 export function createApp(): Express {
@@ -117,6 +118,7 @@ export function createApp(): Express {
   app.use("/api/v1/ad-spend", adSpendRouter);
   app.use("/api/v1/reports", teamReportRouter);
   app.use("/api/v1/reports", reportExportsRouter);
+  app.use("/api/v1/reports", dataCallingAnalyticsRouter);
   app.use("/api/v1/meta", metaRouter);
   app.use("/api/v1/google-ads", googleAdsRouter);
   app.use("/api/v1/tenant-settings", tenantSettingsRouter);
