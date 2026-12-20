@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/ApiError";
 import { AccessTokenPayload, verifyAccessToken } from "../utils/tokens";
 import { isOutdatedAccess } from "../utils/currentAccess";
-import { isViewOnly, ViewOnlyDepartment } from "../config/viewOnlyAccess";
+import { canReassignAnyLead, isViewOnly, ViewOnlyDepartment } from "../config/viewOnlyAccess";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -64,7 +64,7 @@ export function requireRole(...allowedRoles: string[]) {
 
 /**
  * Admins and sales managers only — for actions agents can't take, e.g.
- * uploading or reassigning leads. `action` names it in the refusal message.
+ * uploading leads. `action` names it in the refusal message.
  */
 export function requireAdminOrManager(action: string) {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -74,6 +74,13 @@ export function requireAdminOrManager(action: string) {
     }
     next();
   };
+}
+
+/** Reassigning leads: Admins, Marketing and sales managers. Whose leads, and to whom, is checked in leads.service.ts. */
+export function requireReassignAccess(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) throw ApiError.unauthorized();
+  if (canReassignAnyLead(req.user)) return next();
+  blockViewOnlyWrites(req, res, () => requireAdminOrManager("reassign leads")(req, res, next));
 }
 
 /** Admins, plus users of the given view-only departments (config/viewOnlyAccess.ts) — for reads those departments' pages need. */
@@ -87,7 +94,8 @@ export function requireAdminOrDepartment(...departments: ViewOnlyDepartment[]) {
 }
 
 /**
- * Marketing and HR see every lead but change nothing. Goes right after
+ * Marketing and HR see every lead but change nothing (Marketing's one
+ * exception is requireReassignAccess above). Goes right after
  * requireAuth on each router whose reads they get, so a route added there
  * later is covered too. Must stay in place wherever isViewOnly widens a
  * scope: several lead writes only check "can you see this lead".

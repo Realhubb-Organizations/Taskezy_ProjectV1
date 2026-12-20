@@ -1,10 +1,10 @@
 import type { Lead, Property, User } from "@/context/AppContext";
-import { isViewOnly } from "./viewOnlyAccess";
+import { canReassignAnyLead, isViewOnly } from "./viewOnlyAccess";
 
 // Rules for the Leads page's bulk Assign / Reshuffle, kept in one place so
 // the picker never offers someone the backend would reject
 // (leads.service.ts → assertReassignAllowed / reassignLead):
-//   - ADMIN may assign to anyone; a Manager only to their own direct reports.
+//   - ADMIN and Marketing may assign to anyone; a Manager only to their own direct reports.
 //   - A lead can't be reassigned to the agent who already holds it.
 //   - Additionally (product rule): the person doing the reassigning is never
 //     offered as the assignee — they can't hand a lead to themselves.
@@ -73,7 +73,7 @@ export function eligibleAssignees<U extends AssignableUser>({
   users: U[];
   properties: Property[];
   selectedPropertyIds: Set<string>;
-  caller: { id: string; role: string; role_type?: string } | null;
+  caller: { id: string; role: string; role_type?: string; department?: string } | null;
   targetLeads: Lead[];
   /** Admin's Reshuffle: no property picked = every sales member is eligible. */
   allWhenNoProperty?: boolean;
@@ -92,7 +92,7 @@ export function eligibleAssignees<U extends AssignableUser>({
   });
   let pool = anyAllMembers ? users.filter(isLeadAssignableUser) : users.filter(u => teamIds.has(u.id));
 
-  if (caller.role !== "ADMIN") {
+  if (!canReassignAnyLead(caller)) {
     // Own direct reports (for these properties), plus every other manager
     // whatever properties they look after.
     const ownTeam = pool.filter(u => u.managerId === caller.id);
@@ -125,21 +125,18 @@ export function uploadAssignableUsers<U extends { id: string; role: string; stat
   return sales.filter(u => u.id === uploader.id || u.managerId === uploader.id);
 }
 
-/** Moving leads between people — admins and sales managers only, never agents. Same rule as the server. */
-export const canReassignLeads = canUploadLeads;
-
 /**
- * Can this user reassign THIS lead? Admins: any lead. Managers: only leads
+ * Can this user reassign THIS lead? Admins and Marketing: any lead. Managers: only leads
  * owned by themselves or one of their direct reports (not another
  * manager's team). Agents: never. Mirrors leads.service.ts's reassignLead.
  */
 export function canReassignThisLead(
   lead: { assignedAgent?: string } | null,
-  user: { id: string; name: string; role: string; role_type?: string } | null,
+  user: { id: string; name: string; role: string; role_type?: string; department?: string } | null,
   users: { id: string; name: string; managerId?: string }[]
 ): boolean {
   if (!lead || !user) return false;
-  if (user.role === "ADMIN") return true;
+  if (canReassignAnyLead(user)) return true;
   if (user.role_type !== "Manager") return false;
   if (lead.assignedAgent === user.name) return true;
   return users.find(u => u.name === lead.assignedAgent)?.managerId === user.id;

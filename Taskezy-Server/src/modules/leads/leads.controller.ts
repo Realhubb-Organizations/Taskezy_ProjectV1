@@ -221,8 +221,8 @@ export async function getBulkDeleteStatusHandler(req: Request, res: Response): P
 // individual apiReassignLead calls fired directly from the browser by
 // Data Calling's and the main CRM Leads page's bulk Assign/Reshuffle
 // actions (see leads.service.ts's bulkReassignLeads for the full reasoning).
-// Open to every role, same as single-lead reassign (leads.routes.ts's
-// PATCH /:id/reassign) — permission is enforced per-lead inside the worker.
+// Same access as single-lead reassign (leads.routes.ts's PATCH
+// /:id/reassign); whose leads is enforced per-lead inside the worker.
 // An Admin's Reshuffle sends no note (history then shows just "Reassigned
 // to <agent>" and the lead's own note is left alone); everyone else must.
 const assertNoteUnlessAdmin = (req: Request) => {

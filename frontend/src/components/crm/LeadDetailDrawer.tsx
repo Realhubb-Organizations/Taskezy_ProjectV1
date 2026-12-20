@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Phone, Mail, ArrowRight, Copy, Check, ChevronDown } from "lucide-react";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
-import { isViewOnly } from "@/lib/viewOnlyAccess";
+import { canReassignAnyLead, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { SearchableSelect } from "@/components/ui/SearchableDropdown";
 import { apiSetLeadProperty } from "@/lib/apiClient";
@@ -45,7 +45,8 @@ export default function LeadDetailDrawer({
 }: LeadDetailDrawerProps) {
   const { users, properties, currentUser, activeRole, reassignLead, updateLeadNote, recordCallEnded, recordWhatsAppOpened } = useApp();
   const { toast, confirm, prompt: promptDialog } = useDialog();
-  // Marketing / HR see what an admin sees here; the edit controls stay off.
+  // Marketing / HR see what an admin sees here; the edit controls stay off
+  // (Marketing can still reassign).
   const viewOnly = isViewOnly(currentUser);
   const asAdmin = activeRole === "ADMIN" || viewOnly;
   const callAllowed = canTriggerLeadCall(asAdmin, currentUser?.email);
@@ -97,14 +98,14 @@ export default function LeadDetailDrawer({
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [campaignOpen]);
 
-  // Who this lead can be handed to: an ADMIN — any active sales user; a
+  // Who this lead can be handed to: an ADMIN or Marketing — any active sales user; a
   // Manager — herself or her direct reports; agents can't reassign at all.
   // Mirrors leads.service.ts (which is what actually enforces it — this list
   // just keeps the picker from offering choices that would come back 403).
   const reassignTargets = useMemo(() => {
     if (!currentUser) return [];
     const others = users.filter(u => u.name !== lead?.assignedAgent && isLeadAssignableUser(u));
-    if (activeRole === "ADMIN") return others;
+    if (activeRole === "ADMIN" || canReassignAnyLead(currentUser)) return others;
     if (currentUser.role_type === "Manager") {
       // Herself, her direct reports and every other manager (same as the
       // server), minus the lead's current owner — so a one-person team still

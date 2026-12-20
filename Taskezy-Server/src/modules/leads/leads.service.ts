@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { QUALIFIED_STATUS_CODES } from "./qualifiedLeads";
 import { query, withTransaction } from "../../db/pool";
 import { AccessTokenPayload } from "../../utils/tokens";
+import { canReassignAnyLead } from "../../config/viewOnlyAccess";
 import { callerScopeForCalls, seesAllLeads } from "./leadScope";
 import { ApiError } from "../../utils/ApiError";
 import * as repo from "./leads.repository";
@@ -1254,11 +1255,9 @@ export async function editLead(caller: AccessTokenPayload, leadId: string, input
 }
 
 /**
- * ADMIN may reassign a lead to anyone. Everyone else is restricted to their
- * own reporting line: a Manager may only hand a lead to one of their own
- * direct reports (or take it themselves); a Member may only hand it to a
- * teammate who shares their manager (or to that manager). Checked here, not
- * just in the UI, since the route is open to every authenticated role.
+ * ADMIN and Marketing may reassign a lead to anyone. A Manager may hand one
+ * to their own direct reports, take it themselves, or pass it to another
+ * manager. Nobody else may (the route refuses them first).
  */
 /** Uploading (single or bulk): a manager may assign new leads to themselves or a direct report only. */
 /** New leads only ever go to active users — never an inactive (or deleted) one. */
@@ -1289,7 +1288,7 @@ async function assertUploadAssigneeAllowed(caller: AccessTokenPayload, agentId: 
 }
 
 async function assertReassignAllowed(caller: AccessTokenPayload, newAgentId: string): Promise<void> {
-  if (caller.role === "ADMIN") return;
+  if (canReassignAnyLead(caller)) return;
 
   if (caller.roleType === "MANAGER") {
     if (newAgentId === caller.sub) return;
@@ -1307,9 +1306,7 @@ async function assertReassignAllowed(caller: AccessTokenPayload, newAgentId: str
 }
 
 // Deletion is ADMIN-only — enforced by requireRole at the route level (see
-// leads.routes.ts). Reassignment is open to every role but scoped by
-// reporting line above, since a Member routing a missed lead to a teammate
-// is a normal CRM action, not an admin-only one.
+// leads.routes.ts).
 /** Sets the lead's current note (owner, their manager or an admin) and records it in Activity History. */
 export async function updateLeadNote(caller: AccessTokenPayload, leadId: string, note: string) {
   const scopedToAgentIds = await scopeForCaller(caller);
@@ -1470,9 +1467,9 @@ export async function reassignLead(caller: AccessTokenPayload, leadId: string, n
   if (previousAgentId === newAgentId) {
     throw ApiError.badRequest("Lead is already assigned to this agent.");
   }
-  // Only the lead owner's own manager (or an admin) may move it: a manager
-  // can't take leads from another manager's team, only hand out their own.
-  if (caller.role !== "ADMIN") {
+  // Only the lead owner's own manager (or an admin or Marketing) may move it: a
+  // manager can't take leads from another manager's team, only hand out their own.
+  if (!canReassignAnyLead(caller)) {
     const myTeam = await scopeForCaller(caller);
     if (!myTeam?.includes(previousAgentId)) throw ApiError.forbidden("You can only reassign your own team's leads.");
   }
