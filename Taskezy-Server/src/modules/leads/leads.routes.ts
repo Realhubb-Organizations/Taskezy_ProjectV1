@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth, requireRole, requireAdminOrManager, blockViewOnlyWrites } from "../../middleware/auth";
+import { requireAuth, requireRole, requireAdminOrManager, requireReassignAccess, blockViewOnlyWrites } from "../../middleware/auth";
 import { validate } from "../../middleware/validate";
 import { asyncHandler } from "../../utils/asyncHandler";
 import {
@@ -71,6 +71,27 @@ import {
 
 export const leadsRouter = Router();
 
+// Agents work the leads they're given; only admins, Marketing and managers move
+// leads between people (managers within their own team — see leads.service.ts).
+// Both come before the view-only block because Marketing may do these two and
+// nothing else. "bulk-reassign" backs the Assign/Reshuffle toolbar actions of
+// the Leads and Data Calling pages.
+leadsRouter.patch(
+  "/:id/reassign",
+  requireAuth,
+  requireReassignAccess,
+  validate({ params: leadIdParamSchema, body: reassignLeadSchema }),
+  asyncHandler(reassignLeadHandler)
+);
+leadsRouter.post(
+  "/bulk-reassign",
+  requireAuth,
+  requireReassignAccess,
+  validate({ body: bulkReassignLeadsSchema }),
+  asyncHandler(bulkReassignLeadsHandler)
+);
+
+// Marketing and HR change nothing from here on.
 leadsRouter.use(requireAuth, blockViewOnlyWrites);
 
 leadsRouter.get("/", validate({ query: listLeadsQuerySchema }), asyncHandler(listLeadsHandler));
@@ -165,15 +186,6 @@ leadsRouter.get(
   validate({ params: bulkDeleteJobIdParamSchema }),
   asyncHandler(getBulkDeleteStatusHandler)
 );
-// Bulk counterpart to PATCH /:id/reassign — backs Data Calling's and the
-// main CRM Leads page's Assign/Reshuffle toolbar actions. Open to every
-// role, same as the single-lead version below; who can reassign to whom is
-// enforced per-lead inside the worker (leads.service.ts's bulkReassignLeads).
-leadsRouter.post(
-  "/bulk-reassign",
-  validate({ body: bulkReassignLeadsSchema }),
-  asyncHandler(bulkReassignLeadsHandler)
-);
 leadsRouter.get(
   "/bulk-reassign/:jobId/status",
   validate({ params: bulkReassignJobIdParamSchema }),
@@ -214,10 +226,6 @@ leadsRouter.patch(
   validate({ params: leadIdParamSchema, body: editLeadSchema }),
   asyncHandler(editLeadHandler)
 );
-// Reassign is open to every authenticated role — leads.service.ts enforces
-// who can reassign to whom based on reporting line (ADMIN: anyone; Manager:
-// own reports; Member: teammates under the same manager). Delete stays
-// ADMIN-only — genuinely destructive, no equivalent scoped-down case for it.
 // Owner, their manager or an admin (enforced in leads.service.ts).
 leadsRouter.patch(
   "/:id/notes",
@@ -231,14 +239,6 @@ leadsRouter.patch(
   requireAdminOrManager("change a lead's property"),
   validate({ params: leadIdParamSchema, body: setLeadPropertySchema }),
   asyncHandler(setLeadPropertyHandler)
-);
-// Agents work the leads they're given; only admins and managers move leads
-// between people (managers within their own team — see leads.service.ts).
-leadsRouter.patch(
-  "/:id/reassign",
-  requireAdminOrManager("reassign leads"),
-  validate({ params: leadIdParamSchema, body: reassignLeadSchema }),
-  asyncHandler(reassignLeadHandler)
 );
 leadsRouter.delete(
   "/:id",

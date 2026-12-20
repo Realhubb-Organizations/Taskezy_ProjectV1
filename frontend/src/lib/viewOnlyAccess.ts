@@ -1,5 +1,5 @@
 // Marketing and HR see every lead, with full phone numbers and emails, but
-// change none. Mirrors Taskezy-Server/src/config/viewOnlyAccess.ts (the server
+// change none, except that Marketing may reassign leads. Mirrors Taskezy-Server/src/config/viewOnlyAccess.ts (the server
 // enforces it; here it only decides what each page shows).
 type AccessUser = { role: string; department?: string | null } | null | undefined;
 
@@ -9,6 +9,11 @@ export function isViewOnly(user: AccessUser): boolean {
 
 export function isMarketing(user: AccessUser): boolean {
   return isViewOnly(user) && user?.department === "MARKETING";
+}
+
+/** May move any lead to any sales person. Sales managers are separate: only their own team's leads (lib/leadAssignment.ts). */
+export function canReassignAnyLead(user: AccessUser): boolean {
+  return user?.role === "ADMIN" || isMarketing(user);
 }
 
 export function isHr(user: AccessUser): boolean {

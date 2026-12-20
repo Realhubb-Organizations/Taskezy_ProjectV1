@@ -28,6 +28,15 @@ for (const other of [user("AGENT", "HR"), user("AGENT", "SALES"), user("ADMIN", 
 for (const name of ["leads", "followups", "call-attempts", "call-log", "calendar-events"]) {
   const source = readFileSync(join(__dirname, `../src/modules/${name}/${name}.routes.ts`), "utf8");
   assert.match(source, /Router\.use\(requireAuth, blockViewOnlyWrites\);/, `${name}.routes.ts lost blockViewOnlyWrites`);
+
+  // Only the two reassign actions (Marketing may do those) sit ahead of the block, each with its own check.
+  const aheadOfBlock = source.split("Router.use(requireAuth, blockViewOnlyWrites);")[0];
+  assert.deepEqual(
+    [...aheadOfBlock.matchAll(/Router\.\w+\(\s*"([^"]+)",\s*([\w, \n]*?),\s*validate/g)].map(m => `${m[1]} ${m[2].replace(/\s+/g, " ")}`),
+    name === "leads" ? ["/:id/reassign requireAuth, requireReassignAccess", "/bulk-reassign requireAuth, requireReassignAccess"] : [],
+    `${name}.routes.ts: a route was added ahead of blockViewOnlyWrites`
+  );
+  assert.equal([...aheadOfBlock.matchAll(/Router\.\w+\(/g)].length, name === "leads" ? 2 : 0, `${name}.routes.ts: a route was added ahead of blockViewOnlyWrites`);
 }
 
 // Sales PNL: the named accounts and HR, nobody else.

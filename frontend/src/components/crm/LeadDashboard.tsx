@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
-import { isViewOnly } from "@/lib/viewOnlyAccess";
+import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { isSuperAdminUser } from "@/lib/superAdmin";
 import { Sliders, Sparkles, Plus, Check, ChevronDown, ChevronRight, Search, X, Minus, Download, RotateCcw, Users, Trash2, AlertTriangle, Building2, ClipboardList, Upload, GripVertical, CirclePlus, CircleMinus, ArrowLeft } from "lucide-react";
@@ -190,7 +190,7 @@ export default function LeadDashboard() {
   // quick-filter stays admin-exclusive; a Sales Member gets the same Leads
   // table and stat bar without it.
   // Marketing / HR get the admin's page too, minus everything that changes a
-  // lead (upload, assign, delete, status, notes, property).
+  // lead (upload, delete, status, notes, property; HR can't assign either).
   const viewOnly = isViewOnly(currentUser);
   const isAdmin = currentUser?.role === "ADMIN" || viewOnly;
   // Campaign names (Campaigns filters, Campaign column) are shown only to
@@ -232,15 +232,15 @@ export default function LeadDashboard() {
   // can't expose any lead a Manager couldn't already see on the plain
   // Leads tab. See project_crm_role_based_lead_scoping memory.
   const canViewLeadsAnalytics = isAdmin || currentUser?.role_type === "Manager";
-  // Bulk select + Assign/Reshuffle (same workflow as Data Calling) — Admin
-  // and Manager only; who they can pick is scoped in lib/leadAssignment.ts.
-  const canBulkAssign = (isAdmin && !viewOnly) || currentUser?.role_type === "Manager";
+  // Bulk select + Assign/Reshuffle (same workflow as Data Calling) — Admin,
+  // Marketing and Manager only; who they can pick is scoped in lib/leadAssignment.ts.
+  const canBulkAssign = (isAdmin && !viewOnly) || isMarketing(currentUser) || currentUser?.role_type === "Manager";
   // Bulk "Change Property" — Super Admin always (every other admin is
   // blocked); a Manager needs the Access Control toggle (Settings > Manage
   // Users, Super Admin only), off by default. The server re-checks this
   // independently (leads.service.ts's assertBulkPropertyChangeAllowed),
   // this just hides the button.
-  const canBulkChangeProperty = isSuperAdmin || !!currentUser?.canBulkChangeLeadProperty;
+  const canBulkChangeProperty = isSuperAdmin || (!viewOnly && !!currentUser?.canBulkChangeLeadProperty);
 
   // Data scoping based on role. The backend's own GET /api/v1/leads already
   // restricts what a sales Member/Manager's session ever receives (see
@@ -1025,7 +1025,7 @@ export default function LeadDashboard() {
   const adminCurrentPage = Math.min(adminPage, adminTotalPages);
 
 
-  // ---- Bulk Assign / Reshuffle (Admin + Manager) ----
+  // ---- Bulk Assign / Reshuffle (Admin + Marketing + Manager) ----
   // "Assign" appears once the selection holds an unassigned lead, "Reshuffle"
   // once it holds an already-assigned one — same split as Data Calling.
   // Keyed by id, holding the selected table rows themselves, so Assign/
@@ -1063,7 +1063,8 @@ export default function LeadDashboard() {
   // alone, or both; no note. A picked Property is applied to the leads only
   // when the admin may change properties (Super Admin); otherwise it just
   // narrows the assignee list as before.
-  const adminReshuffle = isAdmin && assignFlowMode === "reshuffle";
+  // Marketing fills in Property, Assignee and a note, like a manager.
+  const adminReshuffle = isAdmin && !viewOnly && assignFlowMode === "reshuffle";
   const reshuffleSetsProperty = adminReshuffle && canBulkChangeProperty;
   const assigneeOptions = eligibleAssignees({
     users,
@@ -1846,7 +1847,7 @@ export default function LeadDashboard() {
                     Reshuffle ({selectedAssignedLeads.length})
                   </button>
                 )}
-                {isAdmin && selectedLeads.size > 0 && (
+                {isAdmin && !viewOnly && selectedLeads.size > 0 && (
                   <button
                     type="button"
                     onClick={openBulkDelete}
