@@ -2934,27 +2934,6 @@ function teamReportParams(filters: TeamReportFilters): URLSearchParams {
   return params;
 }
 
-/** Data Calling page's Calls Made: [leadId, agentId who called, "YYYY-MM-DD"] per lead called per day (Call button). */
-/** A deleted Data Calling lead as it was when deleted — the Data Calling analytics keep counting it. */
-export interface ApiDeletedDataCallingLead {
-  id: string;
-  name: string | null;
-  source: string | null;
-  sub_source: string | null;
-  status_code: string | null;
-  call_status: string | null;
-  call_sub_status: string | null;
-  call_status_at: string | null;
-  created_at: string | null;
-  assigned_agent_id: string | null;
-  assigned_agent_name: string | null;
-  deleted_at: string;
-}
-
-export function apiGetDataCallingDeletedLeads(): Promise<ApiDeletedDataCallingLead[]> {
-  return request<ApiDeletedDataCallingLead[]>("/api/v1/reports/data-calling/deleted-leads");
-}
-
 /** The Data Calling page's 8 cards, counted on the server (reports/data-calling/summary). */
 export interface DataCallingSummary {
   totalAssigned: number;
@@ -2977,24 +2956,111 @@ export function apiGetDataCallingSummary(bounds: { dateFrom?: string; dateTo?: s
   return cachedRead(path, LEAD_AREAS, () => request<DataCallingSummary>(path));
 }
 
+/** Data Calling page's Calls Made: [leadId, agentId who called, "YYYY-MM-DD"] per lead called per day (Call button). */
 export function apiGetDataCallingCallDays(): Promise<[string, string, string][]> {
   const path = "/api/v1/reports/data-calling/call-days";
   return cachedRead(path, LEAD_AREAS, () => request<[string, string, string][]>(path));
 }
 
-/**
- * Each salesperson's own Data Calling history (server migration 070) — kept
- * when leads are reassigned or deleted. assignments: [leadId, agentId,
- * assignedAt]; results: that salesperson's own last result on the lead,
- * [leadId, agentId, callStatus, callSubStatus, callStatusAt, statusCode].
- */
-export interface DataCallingAgentHistory {
-  assignments: [string, string, string][];
-  results: [string, string, string, string | null, string | null, string | null][];
+/** Data Calling Analytics' scope: the calendar range and the Sub-Source pick ([] = all). */
+export interface DataCallingAnalyticsScope {
+  dateFrom?: string;
+  dateTo?: string;
+  subSources: string[];
 }
 
-export function apiGetDataCallingAgentHistory(): Promise<DataCallingAgentHistory> {
-  return request<DataCallingAgentHistory>("/api/v1/reports/data-calling/agent-history");
+/** One Salesperson / Source Performance row. */
+export interface DataCallingPerformanceRow {
+  name: string;
+  totalLeads: number;
+  callsMade: number;
+  uniqueCallsMade: number;
+  connected: number;
+  qualifiedLeads: number;
+  unqualifiedLeads: number;
+  rnr: number;
+  siteVisits: number;
+  qualificationRate: string;
+}
+
+export type DataCallingChartMetric = "Qualified" | "RNR" | "Calls Made" | "Total Leads" | "Not Qualified";
+
+/** Everything the Data Calling Analytics tab shows, counted on the server (reports/data-calling/analytics). */
+export interface DataCallingAnalytics {
+  summary: DataCallingSummary;
+  salespersonRows: DataCallingPerformanceRow[];
+  sourceRows: DataCallingPerformanceRow[];
+  /** Each sub-source's rows by salesperson (Source Performance's + rows). */
+  subSourceRows: Record<string, DataCallingPerformanceRow[]>;
+  chart: { day: string; values: Record<DataCallingChartMetric, number> }[];
+  /** Every sub-source, for the Sub-Source filter. */
+  sources: string[];
+}
+
+const analyticsScopeParams = (scope: DataCallingAnalyticsScope): URLSearchParams => {
+  const params = new URLSearchParams();
+  if (scope.dateFrom) params.set("dateFrom", scope.dateFrom);
+  if (scope.dateTo) params.set("dateTo", scope.dateTo);
+  scope.subSources.forEach(s => params.append("subSource", s));
+  return params;
+};
+
+/** `chartFrom`..`chartTo`: the chart's days (at most 31). */
+export function apiGetDataCallingAnalytics(scope: DataCallingAnalyticsScope, chartFrom: string, chartTo: string): Promise<DataCallingAnalytics> {
+  const params = analyticsScopeParams(scope);
+  params.set("chartFrom", chartFrom);
+  params.set("chartTo", chartTo);
+  const path = `/api/v1/reports/data-calling/analytics?${params.toString()}`;
+  return cachedRead(path, LEAD_AREAS, () => request<DataCallingAnalytics>(path));
+}
+
+/** Which Analytics number's leads: a card, or a Performance-table number (`agent`: a sub-source row's salesperson). */
+export type DataCallingAnalyticsPick =
+  | { card: string }
+  | { by: "salesperson" | "source"; name: string; metric: string; agent?: string };
+
+/** A lead behind an Analytics number, as that salesperson had it (their own result after a reassignment). */
+export interface DataCallingAnalyticsLeadRow {
+  id: string;
+  name: string;
+  phone: string;
+  callStatus: string | null;
+  callSubStatus: string | null;
+  callStatusAt: string | null;
+  callResult: string;
+  statusCode: string;
+  assignedAgent: string | null;
+  assignedAgentId: string | null;
+  deleted: boolean;
+}
+
+export interface DataCallingAnalyticsLeadPage {
+  rows: DataCallingAnalyticsLeadRow[];
+  totalCount: number;
+  page: number;
+  /** The Call Results in the whole list (the Call Result filter's choices). */
+  callResultOptions: string[];
+}
+
+export function apiListDataCallingAnalyticsLeads(
+  scope: DataCallingAnalyticsScope,
+  pick: DataCallingAnalyticsPick,
+  list: { search: string; callResults: string[]; page: number; pageSize: number }
+): Promise<DataCallingAnalyticsLeadPage> {
+  const params = analyticsScopeParams(scope);
+  if ("card" in pick) params.set("card", pick.card);
+  else {
+    params.set("by", pick.by);
+    params.set("name", pick.name);
+    params.set("metric", pick.metric);
+    if (pick.agent !== undefined) params.set("agent", pick.agent);
+  }
+  if (list.search) params.set("search", list.search);
+  list.callResults.forEach(r => params.append("callResult", r));
+  params.set("page", String(list.page));
+  params.set("pageSize", String(list.pageSize));
+  const path = `/api/v1/reports/data-calling/analytics/leads?${params.toString()}`;
+  return cachedRead(path, LEAD_AREAS, () => request<DataCallingAnalyticsLeadPage>(path));
 }
 
 export function apiGetTeamReport(filters: TeamReportFilters): Promise<TeamReport> {
