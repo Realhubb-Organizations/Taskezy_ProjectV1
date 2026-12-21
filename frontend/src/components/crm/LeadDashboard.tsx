@@ -39,6 +39,8 @@ import LeadRowActionsMenu from "./LeadRowActionsMenu";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
 import { DateSortButton, type SortDir } from "@/components/ui/DateSortButton";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
+import { useDebounced } from "@/components/finance/stShared";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
@@ -139,7 +141,6 @@ const PROPERTY_COLUMN_KEYS = ["total", "qualified", "unqualified", "siteVisits",
 
 export default function LeadDashboard() {
   const {
-    leads,
     addLead,
     updateLeadStatus,
     editLead,
@@ -183,8 +184,6 @@ export default function LeadDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  // Scoping check: is the current user a Sales Member?
-  const isSalesMember = currentUser?.role_type === "Member" && currentUser?.role !== "ADMIN";
   const isManager = currentUser?.role_type === "Manager" && currentUser?.role !== "ADMIN";
   // Admin-only UI within the (now shared) Leads console — the top Campaigns
   // quick-filter stays admin-exclusive; a Sales Member gets the same Leads
@@ -227,8 +226,8 @@ export default function LeadDashboard() {
   };
   // The Leads Analytics tab (and its "View Detailed Analytics" links) is
   // the one piece of this admin-only UI a Manager also gets — now safe to
-  // show, since (2026-10-09) a Manager's `scopedLeads` below is restricted
-  // to their own team, same as everywhere else on this page: the breakdown
+  // show, since (2026-10-09) a Manager's leads are restricted to their own
+  // team by the server (scopeForCaller), same as everywhere else on this page: the breakdown
   // can't expose any lead a Manager couldn't already see on the plain
   // Leads tab. See project_crm_role_based_lead_scoping memory.
   const canViewLeadsAnalytics = isAdmin || currentUser?.role_type === "Manager";
@@ -242,23 +241,11 @@ export default function LeadDashboard() {
   // this just hides the button.
   const canBulkChangeProperty = isSuperAdmin || (!viewOnly && !!currentUser?.canBulkChangeLeadProperty);
 
-  // Data scoping based on role. The backend's own GET /api/v1/leads already
-  // restricts what a sales Member/Manager's session ever receives (see
-  // leads.service.ts's scopeForCaller) — this client-side pass is a second,
-  // defense-in-depth layer (and covers any locally-seeded/demo leads that
-  // never went through that endpoint), not the real security boundary.
+  // A Manager's team (themselves + direct reports) for the pickers below.
+  // Which leads anyone sees is the server's job (leads.service.ts's scopeForCaller).
   const myTeamNames = isManager && currentUser
     ? new Set([currentUser.name, ...users.filter(u => u.managerId === currentUser.id).map(u => u.name)])
     : null;
-  const scopedLeads = leads.filter(l => {
-    if (isSalesMember) {
-      return l.assignedAgent.toLowerCase() === currentUser?.name.toLowerCase();
-    }
-    if (myTeamNames) {
-      return myTeamNames.has(l.assignedAgent);
-    }
-    return true;
-  });
 
   const today = new Date();
   const todayStr = today.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -404,8 +391,8 @@ export default function LeadDashboard() {
   };
 
   // ===========================================================================
-  // The Leads console below is shared by every role — scopedLeads already
-  // restricts a Sales Member to their own leads (see isSalesMember above),
+  // The Leads console below is shared by every role — the server already
+  // restricts a Sales Member to their own leads (scopeForCaller),
   // so the same JSX/table is safe to render for anyone; there's no per-row
   // destructive/admin-only action in here to gate. The Leads Analytics tab,
   // the top Campaigns quick-filter stays admin-only (isAdmin, below);
@@ -519,8 +506,7 @@ export default function LeadDashboard() {
     low_budget: "Low Budget", other_requirement: "Other requirement"
   };
 
-  // Real distinct campaign names (server-scoped the same way scopedLeads
-  // was client-side) — shared by this tab's own Campaigns dropdown and the
+  // Real distinct campaign names (server-scoped, scopeForCaller) — shared by this tab's own Campaigns dropdown and the
   // Analytics tab's identical one below, fetched once instead of scanning
   // the bulk leads array twice.
   const [distinctCampaigns, setDistinctCampaigns] = useState<string[]>([]);
@@ -945,7 +931,6 @@ export default function LeadDashboard() {
     { value: "all", label: "All Time" }
   ];
 
-  const adminSortedLogs = (l: Lead) => [...(l.logs || [])].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   const adminFormatDateTime = (iso: string | undefined): string => {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -1565,13 +1550,11 @@ export default function LeadDashboard() {
   // (followupCalls only tracks scheduled callbacks, not attempts made) and
   // no AI-analysis pipeline, so those three cells stay honest "—" rather
   // than invented numbers/text.
-  const rnrLeads = scopedLeads.filter(l =>
-    l.status === "RNR" && (!rnrSearch || l.name.toLowerCase().includes(rnrSearch.toLowerCase()))
-  );
-  const rnrMostRecentActivity = rnrLeads
-    .map(l => adminSortedLogs(l)[0]?.timestamp || l.createdAtStr)
-    .filter((d): d is string => !!d)
-    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
+  // Counted on the server (leadPageCounts.ts) over this person's own leads,
+  // the name search applied once typing stops.
+  const rnrSearchApplied = useDebounced(rnrSearch);
+  const rnrCounts = useLeadPageCounts("rnr", { search: rnrSearchApplied, enabled: adminTab === "analytics" });
+  const rnrMostRecentActivity = rnrCounts.data?.latestAt ?? undefined;
 
   // RNR Analysis averages: whole numbers stay whole, otherwise one decimal.
   const formatAverage = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -2957,7 +2940,7 @@ export default function LeadDashboard() {
 
             {/* RNR Analysis — Total Leads and Date are real; the two call-attempt
                 averages and AI Notes have no data source anywhere in this app
-                yet (see comment on rnrLeads above), so they honestly show "—". */}
+                yet (see comment on rnrCounts above), so they honestly show "—". */}
             <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-clip p-6">
               <div className="mobile-sticky-head -mx-6 px-6 -mt-6 pt-6 pb-3 mb-1 rounded-t-2xl flex flex-wrap items-center justify-between gap-3">
                 <h3 className="ui-section-title">RNR Analysis</h3>
@@ -3006,7 +2989,7 @@ export default function LeadDashboard() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     <tr>
-                      <td className="px-4 py-3 font-bold">{isDataLoading ? <LineSkeleton width={24} height={14} /> : rnrLeads.length}</td>
+                      <td className="px-4 py-3 font-bold">{rnrCounts.loading ? <LineSkeleton width={24} height={14} /> : rnrCounts.data ? rnrCounts.data.total : "—"}</td>
                       <td className="px-4 py-3" title="Calls made with the Call button per RNR lead, per day it was called">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsPerLeadPerDay == null ? "—" : formatAverage(rnrAverages.callsPerLeadPerDay)}</td>
                       <td className="px-4 py-3" title="Calls made with the Call button per Dead Lead, before it was marked dead">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsBeforeDead == null ? "—" : formatAverage(rnrAverages.callsBeforeDead)}</td>
                       <td className="px-4 py-3">{rnrMostRecentActivity ? adminFormatDateTime(rnrMostRecentActivity) : "—"}</td>

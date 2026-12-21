@@ -19,6 +19,8 @@ import {
 import { useMetaPageStatuses, describeSyncResult, ConnectionLostPill, NotConnectedPages } from "@/components/dashboard/MetaPageSync";
 import { ChevronRight, CheckCircle, AlertTriangle, Info, Search, ArrowRight, Users, TrendingUp, LayoutGrid, Calendar, RefreshCw, Clock, Zap, Mail, Hash, IndianRupee, ShieldCheck, Edit, Unplug } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
+import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
+import { metaLeadSummary } from "@/lib/leadPageCounts";
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
 import { useDialog } from "@/components/ui/DialogProvider";
 
@@ -184,7 +186,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   const key: IntegrationKey = keyParam === "google" ? "google" : "meta";
   const info = INTEGRATION_INFO[key];
 
-  const { activeRole, currentUser, users, leads, isDataLoading } = useApp();
+  const { activeRole, currentUser, users, isDataLoading } = useApp();
   // Marketing may look at the connections; only an Admin changes them.
   const isAdmin = activeRole === "ADMIN";
   const canView = isAdmin || isMarketing(currentUser);
@@ -282,24 +284,16 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   useEffect(() => { setPageTablePage(1); }, [pageSearch]);
   const connectionSettingsPagination = usePagination(activeMetaConnections, 10);
 
-  // Real lead count per connected Page — matched by the same metaPageName
-  // every ingested lead is stamped with (see meta.lead-ingest.ts), never
-  // invented. "Last 30 Days" is a genuine rolling window over each lead's
-  // real createdAtStr.
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-  const leadsForPageLast30Days = (pageName: string) => leads.filter(l =>
-    l.metaPageName === pageName && l.createdAtStr && Date.now() - new Date(l.createdAtStr).getTime() <= THIRTY_DAYS_MS
-  ).length;
-  // When a Page's most recent lead arrived ("Last Lead" column); undefined if
-  // it hasn't produced one yet. The real sync time is shown in the header.
-  const lastLeadForPage = (c: ApiMetaConnection): string | undefined =>
-    leads
-      .filter(l => l.metaPageName === c.page_name && l.createdAtStr)
-      .map(l => l.createdAtStr!)
-      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
-
-  const metaLeadsAll = useMemo(() => leads.filter(l => !!l.metaPageName || l.source === "Meta Ads"), [leads]);
-  const totalLeadsViaMeta = metaLeadsAll.length;
+  // Meta lead numbers, counted on the server (leadPageCounts.ts) over the
+  // leads stamped with each Page's name (meta.lead-ingest.ts): per Page, its
+  // last 30 days (rolling) and its latest lead; in all, this vs last month,
+  // the last 14 days and the total.
+  const metaCounts = useLeadPageCounts("meta", { enabled: key === "meta" && canView });
+  const metaPageCounts = new Map((metaCounts.data?.pages ?? []).map(p => [p.page, p]));
+  const metaNumbers = useMemo(() => (metaCounts.data ? metaLeadSummary(metaCounts.data.days) : null), [metaCounts.data]);
+  const totalLeadsViaMeta = metaNumbers?.total ?? 0;
+  const monthChangePct = metaNumbers?.monthChangePct ?? null;
+  const dailyLeadTrend = metaNumbers?.trend ?? Array<number>(14).fill(0);
 
   const now = new Date();
   const isSameMonth = (iso: string | undefined, ref: Date) => {
@@ -307,28 +301,11 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
     const d = new Date(iso);
     return !isNaN(d.getTime()) && d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
   };
-  const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const leadsThisMonth = metaLeadsAll.filter(l => isSameMonth(l.createdAtStr, now)).length;
-  const leadsLastMonth = metaLeadsAll.filter(l => isSameMonth(l.createdAtStr, lastMonthRef)).length;
-  const monthChangePct = leadsLastMonth > 0 ? Math.round(((leadsThisMonth - leadsLastMonth) / leadsLastMonth) * 100) : null;
   const avgLeadsPerPage = activeMetaConnections.length > 0 ? Math.round(totalLeadsViaMeta / activeMetaConnections.length) : 0;
   const newPagesThisMonth = activeMetaConnections.filter(c => isSameMonth(c.created_at, now)).length;
-  // Real daily lead counts for the trailing 14 days — an actual trend line,
-  // not a decorative filler curve.
-  const dailyLeadTrend = useMemo(() => {
-    const days: number[] = [];
-    for (let i = 13; i >= 0; i--) {
-      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const count = metaLeadsAll.filter(l => {
-        if (!l.createdAtStr) return false;
-        const d = new Date(l.createdAtStr);
-        return !isNaN(d.getTime()) && d.toDateString() === day.toDateString();
-      }).length;
-      days.push(count);
-    }
-    return days;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metaLeadsAll]);
+  // Shown for a Meta lead number: loading, then the number, or "—" if it couldn't be loaded.
+  const metaValue = (value: number, skeletonWidth: number, height = 20) =>
+    metaCounts.loading ? <LineSkeleton width={skeletonWidth} height={height} /> : metaNumbers ? String(value) : "—";
 
   const mostRecentMetaConnection = [...activeMetaConnections].sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -480,9 +457,12 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                         : statusPill(true)}
                     </td>
                     <td className="px-5 py-3 text-slate-700">
-                      {isDataLoading ? <LineSkeleton width={24} height={12} /> : leadsForPageLast30Days(c.page_name)}
+                      {metaValue(metaPageCounts.get(c.page_name)?.last30 ?? 0, 24, 12)}
                     </td>
-                    <td className="px-5 py-3 text-slate-500">{lastLeadForPage(c) ? formatDateTime(lastLeadForPage(c)) : "No leads yet"}</td>
+                    <td className="px-5 py-3 text-slate-500">
+                      {metaCounts.loading ? <LineSkeleton width={90} height={12} /> : !metaCounts.data ? "—"
+                        : metaPageCounts.get(c.page_name) ? formatDateTime(metaPageCounts.get(c.page_name)!.lastLeadAt) : "No leads yet"}
+                    </td>
                     {isAdmin && <td className="px-5 py-3 text-right">
                       <RowActionsMenu
                         label="Page actions"
@@ -538,11 +518,11 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
       <StatCard
         icon={<Users className="h-4.5 w-4.5" />}
         label="Leads This Month"
-        value={isDataLoading ? <LineSkeleton width={28} height={20} /> : String(leadsThisMonth)}
+        value={metaValue(metaNumbers?.thisMonth ?? 0, 28)}
         changeLabel={monthChangePct === null ? undefined : `${monthChangePct >= 0 ? "↑" : "↓"} ${Math.abs(monthChangePct)}% vs last month`}
         trend={dailyLeadTrend}
       />
-      <StatCard icon={<TrendingUp className="h-4.5 w-4.5" />} label="Avg Leads / Page" value={isDataLoading ? <LineSkeleton width={28} height={20} /> : String(avgLeadsPerPage)} />
+      <StatCard icon={<TrendingUp className="h-4.5 w-4.5" />} label="Avg Leads / Page" value={metaValue(avgLeadsPerPage, 28)} />
       <StatCard icon={<LayoutGrid className="h-4.5 w-4.5" />} label="New Pages This Month" value={String(newPagesThisMonth)} />
     </div>
   );
@@ -628,9 +608,9 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
               </div>
               <div className="text-center px-1 border-l border-slate-200/80 pl-5">
                 <p className="text-xl font-black text-slate-900">
-                  {isDataLoading ? (
+                  {key === "meta" ? metaValue(totalLeadsViaMeta, 40) : isDataLoading ? (
                     <LineSkeleton width={40} height={20} />
-                  ) : key === "meta" ? totalLeadsViaMeta : `₹${totalGoogleSpend.toLocaleString("en-IN")}`}
+                  ) : `₹${totalGoogleSpend.toLocaleString("en-IN")}`}
                 </p>
                 <p className="text-[10px] text-slate-500 font-bold whitespace-nowrap">{key === "meta" ? "Total Leads" : "Total Spend Synced"}</p>
               </div>

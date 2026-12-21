@@ -212,7 +212,7 @@ export interface LeadListFilter extends LeadFilterConditions {
 }
 
 /** Builds the `WHERE ...` clause (or "" if no filters apply) plus its positional params, shared by findMany and getStats so "pass the same filters to both endpoints" actually means the same SQL predicate both times. */
-function buildLeadWhereClause(filter: LeadFilterConditions): { whereClause: string; params: unknown[] } {
+export function buildLeadWhereClause(filter: LeadFilterConditions): { whereClause: string; params: unknown[] } {
   const conditions: string[] = [];
   const params: unknown[] = [];
 

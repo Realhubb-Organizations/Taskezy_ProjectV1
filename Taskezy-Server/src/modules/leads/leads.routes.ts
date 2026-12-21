@@ -22,6 +22,7 @@ import {
   leadIdParamSchema,
   leadStatsQuerySchema,
   leadBreakdownQuerySchema,
+  leadPageCountsQuerySchema,
   listLeadsQuerySchema,
   leadFiltersOnlyQuerySchema,
   leadIdsQuerySchema,
@@ -55,6 +56,7 @@ import {
   getLeadHandler,
   getLeadStatsHandler,
   getLeadBreakdownHandler,
+  getLeadPageCountsHandler,
   getManagerReportStatsHandler,
   listLeadsHandler,
   reassignLeadHandler,
@@ -108,6 +110,9 @@ leadsRouter.get("/data-calling/options", validate({ query: leadFiltersOnlyQueryS
 leadsRouter.get("/stats", validate({ query: leadStatsQuerySchema }), asyncHandler(getLeadStatsHandler));
 // Marketing Dashboard's cards, line graph and pie chart. Same scoping as /stats.
 leadsRouter.get("/breakdown", validate({ query: leadBreakdownQuerySchema }), asyncHandler(getLeadBreakdownHandler));
+// Settings, Connected Apps, Properties, RNR Analysis and the CRM Dashboard chart names:
+// counted over the caller's own Leads-page leads, same scoping as the list (leadPageCounts.ts).
+leadsRouter.get("/page-counts", validate({ query: leadPageCountsQuerySchema }), asyncHandler(getLeadPageCountsHandler));
 // Leads Analytics tab's per-agent breakdown (LeadDashboard.tsx) — same
 // no-extra-role-gate reasoning as /stats above; a Member calling this
 // directly just gets their own single-row self-scoped result.

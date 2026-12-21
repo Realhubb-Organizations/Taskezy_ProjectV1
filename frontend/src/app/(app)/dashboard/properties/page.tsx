@@ -44,6 +44,7 @@ import { DateTimeLines, dateTimeParts } from "@/components/ui/DateTimeLines";
 import { downloadPropertyBrochure, possessionLabel, priceLabel, propertyBrochureFile, propertyShareText } from "@/lib/propertyBrochurePdf";
 import { WhatsAppIcon } from "@/components/icons/ContactIcons";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
 
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
@@ -71,7 +72,7 @@ function IconAction({ label, onClick, children }: { label: string; onClick: () =
 
 export default function PropertiesPage() {
   const { toast, confirm: confirmDialog } = useDialog();
-  const { properties, users, leads, deleteProperty, editProperty, activeRole, currentUser, addLead, manualRefreshSignal } = useApp();
+  const { properties, users, deleteProperty, editProperty, activeRole, currentUser, addLead, manualRefreshSignal } = useApp();
   const isAdmin = activeRole === "ADMIN";
   // Marketing / HR see the whole team like an admin, but change nothing.
   const viewOnly = isViewOnly(currentUser);
@@ -208,13 +209,14 @@ export default function PropertiesPage() {
   // the same field every lead-to-property association in this app already
   // uses), not from the separate Meta/Google campaign-linker config, which
   // only tracks ad spend attribution and isn't necessarily where every lead
-  // came from.
+  // came from. The server lists each property's lead sources (leadPageCounts.ts).
+  const { data: propertySources } = useLeadPageCounts("properties");
   const propertySourcePlatforms = (propertyName: string): ("Meta" | "Google")[] => {
     const platforms = new Set<"Meta" | "Google">();
-    leads
-      .filter(l => l.property === propertyName)
-      .forEach(l => {
-        const platform = platformFromText(l.source || l.campaign);
+    (propertySources ?? [])
+      .filter(row => row.property === propertyName)
+      .forEach(row => {
+        const platform = platformFromText(row.label);
         // Deliberately ad-platform-only here — Data Calling's Excel-sourced
         // leads aren't a campaign, so they don't belong in this badge set.
         if (platform === "Meta" || platform === "Google") platforms.add(platform);

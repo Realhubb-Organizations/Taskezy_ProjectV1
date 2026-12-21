@@ -192,6 +192,14 @@ export const leadBreakdownQuerySchema = listLeadsQuerySchema.pick({
   dateFrom: true, dateTo: true, sourceBucket: true, excludeBulkUpload: true
 });
 
+// Numbers the website used to count from its full lead list (leadPageCounts.ts).
+export const LEAD_PAGE_COUNT_PARTS = ["sources", "meta", "properties", "rnr", "agents"] as const;
+export const leadPageCountsQuerySchema = z.object({
+  part: z.enum(LEAD_PAGE_COUNT_PARTS),
+  // RNR Analysis name search, as typed (not trimmed — the page never did).
+  search: z.string().max(200).optional()
+});
+
 export const leadIdParamSchema = z.object({
   id: z.string().uuid()
 });

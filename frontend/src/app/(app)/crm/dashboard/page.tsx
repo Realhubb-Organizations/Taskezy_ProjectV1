@@ -25,7 +25,8 @@ import { dateRangeLabel } from "@/lib/dateRangeLabel";
 import TaskSourceTabs, { TaskSource } from "@/components/dashboard/TaskSourceTabs";
 import { DateRangeValue, toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
-import { isInPreset, presetBounds, type DateBounds } from "@/lib/datePresets";
+import { presetBounds, type DateBounds } from "@/lib/datePresets";
+import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
 
 // CRM's own overview — moved out of the old bare /dashboard route (which
 // branched its content by department/activeSystem, so the same URL showed a
@@ -40,7 +41,7 @@ export default function CrmDashboardPage() {
 }
 
 function TeamDashboard() {
-  const { leads, properties, users, currentUser, addLead, pendingTasks, isDataLoading, bulkImportLeads } = useApp();
+  const { properties, users, currentUser, addLead, pendingTasks, isDataLoading, bulkImportLeads } = useApp();
   const { toast } = useDialog();
 
   // Opens on All Time (every role) so the cards' Total/New Leads match the
@@ -64,10 +65,6 @@ function TeamDashboard() {
     { value: "all", label: "All Time" }
   ];
 
-  // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
-  const dateInRange = (dateStr: string | undefined, range: typeof dateRange, refNow: Date): boolean =>
-    isInPreset(dateStr, range, customRange, refNow);
-
   const isSalesMember = currentUser?.role_type === "Member" && currentUser?.role !== "ADMIN";
 
   // "View Detailed Analytics" — links to the real Leads Analytics tab on the
@@ -77,13 +74,6 @@ function TeamDashboard() {
   // that isn't actually theirs.
   const canViewLeadAnalytics = currentUser?.role === "ADMIN" || currentUser?.role_type === "Manager" || isViewOnly(currentUser);
 
-  const scopedLeads = leads.filter(l => {
-    if (isSalesMember) {
-      return l.assignedAgent.toLowerCase() === currentUser?.name.toLowerCase();
-    }
-    return true;
-  });
-
   const now = new Date();
   // Every card below respects Date Range — including RNR/Call Backs/Follow
   // Ups/Site Visit Scheduled/Site Visit Done, which used to deliberately
@@ -92,7 +82,6 @@ function TeamDashboard() {
   // also created within the selected range). The user explicitly chose full
   // Date Range reactivity across every admin CRM page over that older
   // behavior.
-  const rangeLeads = scopedLeads.filter(l => dateInRange(l.createdAtStr, dateRange, now));
 
   // Plain YYYY-MM-DD bounds for whichever date-range preset is active —
   // same conversion LeadDashboard.tsx's adminServerDateBounds already does
@@ -103,7 +92,7 @@ function TeamDashboard() {
   // Stat-card numbers now come from the server (GET /leads/stats — the same
   // endpoint/shape LeadDashboard.tsx's admin Leads tab already uses) instead
   // of computeLeadSummaryStats over the bulk leads array. This is the real
-  // fix for Manager scoping: the client-side isSalesMember filter above only
+  // fix for Manager scoping: the old client-side isSalesMember filter only
   // ever handled the Member case, relying on the bulk `leads` array having
   // already been Manager-scoped upstream by GET /leads's own scopeForCaller —
   // this endpoint applies that same scoping itself, directly, regardless of
@@ -191,8 +180,10 @@ function TeamDashboard() {
   const propertiesList = properties.map(p => p.name);
   const agentsList = users.filter(u => u.department === "SALES" && u.status !== "INACTIVE").map(u => u.name);
   // Chart agent filters — the active roster plus anyone still holding leads
-  // (e.g. a deactivated agent whose leads haven't been reassigned yet).
-  const chartAgents = Array.from(new Set([...agentsList, ...scopedLeads.map(l => l.assignedAgent).filter(Boolean)])).sort();
+  // (e.g. a deactivated agent whose leads haven't been reassigned yet), from
+  // the server over this person's own leads (leadPageCounts.ts).
+  const { data: leadHolders } = useLeadPageCounts("agents", { enabled: !isSalesMember }); // a Member sees no chart
+  const chartAgents = Array.from(new Set([...agentsList, ...(leadHolders ?? [])])).sort();
 
   const handleUploadManualLead = async (data: { name: string; phone: string; email: string; agent: string; source: string; property: string; note: string; status?: LeadStatus }) => {
     const res = await addLead({
