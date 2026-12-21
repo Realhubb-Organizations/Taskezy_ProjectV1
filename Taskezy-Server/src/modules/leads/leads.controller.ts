@@ -7,6 +7,7 @@ import { assertNoPendingFeedback } from "../call-attempts/feedbackLock";
 import * as leadsService from "./leads.service";
 import { exportLeads, type LeadExportFilters } from "./leadExport";
 import { withLatestHistoryOnly } from "./leadHistory";
+import { getLeadPageCounts, type LeadPageCountsPart } from "./leadPageCounts";
 
 export async function listLeadsHandler(req: Request, res: Response): Promise<void> {
   // req.query is listLeadsQuerySchema's parsed result (validate middleware).
@@ -49,6 +50,11 @@ export async function getLeadBreakdownHandler(req: Request, res: Response): Prom
     dateFrom?: string; dateTo?: string; sourceBucket?: string[]; excludeBulkUpload?: boolean;
   };
   sendOk(res, await leadsService.getLeadBreakdown(req.user!, { dateFrom, dateTo, sourceBucket, excludeBulkUpload }));
+}
+
+export async function getLeadPageCountsHandler(req: Request, res: Response): Promise<void> {
+  const { part, search } = req.query as unknown as { part: LeadPageCountsPart; search?: string };
+  sendOk(res, await getLeadPageCounts(req.user!, part, search));
 }
 
 export async function getDistinctCampaignsHandler(req: Request, res: Response): Promise<void> {

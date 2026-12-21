@@ -11,6 +11,7 @@ import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "./qualifiedL
 import { waitOutRateLimit } from "./rateLimitWait";
 import { cachedRead, clearReadCache } from "./readCache";
 import type { DataTopic } from "./liveRefresh";
+import type { LeadPageCounts, LeadPageCountsPart } from "./leadPageCounts";
 
 // Areas whose changes make a saved lead answer old (lib/readCache.ts). The
 // server sends "leads" for every lead change and every call made; lead rows
@@ -734,6 +735,15 @@ export function apiGetDistinctCampaigns(filters: LeadListFilters = {}): Promise<
   const qs = params.toString();
   const path = `/api/v1/leads/campaigns${qs ? `?${qs}` : ""}`;
   return cachedRead(path, LEAD_AREAS, () => request<string[]>(path));
+}
+
+// Numbers a few pages used to count from the full lead list (leadPageCounts.ts),
+// over the caller's own Leads-page leads. `search`: RNR Analysis' name search.
+export function apiGetLeadPageCounts<P extends LeadPageCountsPart>(part: P, search?: string): Promise<LeadPageCounts[P]> {
+  const params = new URLSearchParams({ part });
+  if (search) params.set("search", search);
+  const path = `/api/v1/leads/page-counts?${params.toString()}`;
+  return cachedRead(path, LEAD_AREAS, () => request<LeadPageCounts[P]>(path));
 }
 
 // Leads Analytics tab's own filter set (LeadDashboard.tsx) — Property

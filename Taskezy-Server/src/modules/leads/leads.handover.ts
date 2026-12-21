@@ -55,6 +55,10 @@ const REDACTED = "[hidden]";
 const seesHandoverNotes = (caller: AccessTokenPayload) =>
   caller.role === "ADMIN" || (caller.roleType === "MANAGER" && !isViewOnly(caller));
 
+/** The history entries leadForCaller hides from this person: the handover note, unless they see it. */
+export const hiddenHistoryPrefix = (caller: AccessTokenPayload): string | null =>
+  seesHandoverNotes(caller) ? null : HANDOVER_NOTE_PREFIX;
+
 /** Who may see missed_task_count (migration 047) in lists and reports — Admins, Managers and the view-only departments, never the agent. */
 export const canSeeMissedTaskCount = (caller: AccessTokenPayload) => seesHandoverNotes(caller) || isViewOnly(caller);
 

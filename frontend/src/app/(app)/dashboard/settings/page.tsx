@@ -63,6 +63,8 @@ import {
 import { LineSkeleton, CardListSkeleton } from "@/components/ui/Skeletons";
 import { SearchableMultiSelect, SearchableSelect } from "@/components/ui/SearchableDropdown";
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
+import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
+import { leadSourceRows as leadSourceRowsOf } from "@/lib/leadPageCounts";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { useMakeUserInactive } from "@/components/dashboard/useMakeUserInactive";
 import FieldError, { fieldErrorClass } from "@/components/ui/FieldError";
@@ -135,7 +137,7 @@ function initialsFor(name: string): string {
 export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { users, leads, activeRole, activeSystem, logout, updateUserFields, addTeamMember, resetRosterPassword, refreshMetaConnectionStatus, tenantSettings, updateTenantSettings, isDataLoading, manualRefreshSignal, currentUser } = useApp();
+  const { users, activeRole, activeSystem, logout, updateUserFields, addTeamMember, resetRosterPassword, refreshMetaConnectionStatus, tenantSettings, updateTenantSettings, isDataLoading, manualRefreshSignal, currentUser } = useApp();
   // The one informal "Super Admin" account — only this admin may delete
   // another admin (mirrors the same check enforced server-side).
   const isSuperAdmin = isSuperAdminUser(currentUser?.email);
@@ -383,18 +385,10 @@ export default function SettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [integrationSearch, integrationStatuses, integrationSort, integrations, activeMetaConnections.length, activeGoogleAccounts.length]);
 
-  // --- Leads source breakdown ---
-  const leadSourceRows = useMemo(() => {
-    const counts: Record<string, number> = {};
-    leads.forEach(l => {
-      const key = l.source || l.campaign || "Direct / Manual Entry";
-      counts[key] = (counts[key] || 0) + 1;
-    });
-    const total = leads.length || 1;
-    return Object.entries(counts)
-      .map(([name, count]) => ({ name, count, percent: (count / total) * 100 }))
-      .sort((a, b) => b.count - a.count);
-  }, [leads]);
+  // --- Leads source breakdown (counted on the server while the tab is open) ---
+  const leadSourceCounts = useLeadPageCounts("sources", { enabled: activeTab === "Leads" });
+  const leadSourceRows = useMemo(() => leadSourceRowsOf(leadSourceCounts.data ?? []), [leadSourceCounts.data]);
+  const leadSourceTotal = leadSourceRows.reduce((sum, row) => sum + row.count, 0);
   const leadSourcePagination = usePagination(leadSourceRows, 10);
 
   // --- HRMS Settings: geofence + half-day threshold, admin-editable, tenant-wide ---
@@ -1393,12 +1387,14 @@ export default function SettingsPage() {
               Lead Source Breakdown
             </h3>
             <span className="text-[10px] text-slate-450 font-bold">
-              {isDataLoading ? <LineSkeleton width={70} height={11} /> : `${leads.length} total leads`}
+              {leadSourceCounts.loading ? <LineSkeleton width={70} height={11} /> : leadSourceCounts.data ? `${leadSourceTotal} total leads` : "—"}
             </span>
           </div>
 
-          {isDataLoading && leadSourceRows.length === 0 ? (
+          {leadSourceCounts.loading ? (
             <CardListSkeleton count={4} />
+          ) : !leadSourceCounts.data ? (
+            <p className="text-[11px] text-slate-400 italic py-6 text-center">Could not load the lead sources. Please refresh.</p>
           ) : leadSourceRows.length === 0 ? (
             <p className="text-[11px] text-slate-400 italic py-6 text-center">No leads ingested yet.</p>
           ) : (
