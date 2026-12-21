@@ -62,7 +62,7 @@ const lastActivityTime = (l: Lead): string => formatDateTime(lastActivityIso(l))
 export function useLeadStatusChange() {
   const { updateLeadStatus } = useApp();
   return async (leadId: string, status: LeadStatus) => {
-    updateLeadStatus(leadId, status);
+    await updateLeadStatus(leadId, status);
   };
 }
 

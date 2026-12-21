@@ -56,7 +56,7 @@ function AgentTasksView() {
 
   // Booked only starts the Sales PNL approval — no deal value is asked.
   const handleStatusChange = async (leadId: string, status: LeadStatus) => {
-    updateLeadStatus(leadId, status);
+    await updateLeadStatus(leadId, status);
   };
   // RNR/Call Back/Followup/Site Visit Scheduled are gated behind a
   // blocking popup before handleStatusChange actually runs. Called

@@ -35,7 +35,6 @@ export function anySubStatusOf(lead: Pick<Lead, "callStatus" | "callSubStatus">)
 }
 
 export const isQualifiedCall = (lead: Pick<Lead, "callStatus" | "callSubStatus">) => callSubStatusOf(lead) === "Qualified";
-export const isUnqualifiedCall = (lead: Pick<Lead, "callStatus" | "callSubStatus">) => callSubStatusOf(lead) === "Unqualified";
 
 /** "NC3" for an RNR lead the current agent has called 3 times; "" otherwise. */
 export function ncLabel(lead: Pick<Lead, "callStatus" | "rnrCallCount">): string {

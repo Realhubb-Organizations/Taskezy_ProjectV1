@@ -25,7 +25,7 @@ interface LeadDetailDrawerProps {
   lead: Lead | null;
   isOpen: boolean;
   onClose: () => void;
-  onUpdateStatus: (leadId: string, status: LeadStatus, kycDocName?: string) => void;
+  onUpdateStatus: (leadId: string, status: LeadStatus, kycDocName?: string) => void | Promise<void>;
   /** Called after a reassignment has been saved, so the caller can refresh its list. */
   onReassigned?: (leadId: string) => void;
   /** Called after the lead's note is saved, so the caller can update its list. */
@@ -71,9 +71,13 @@ export default function LeadDetailDrawer({
   // reflects reality once the change is real (not optimistically before a
   // popup the agent might still cancel). Called unconditionally (before the
   // `if (!isOpen || !lead) return null` guard below) since it's a hook.
-  const scheduler = useLeadStatusScheduler((id, status) => {
-    onUpdateStatus(id, status);
-    setLocalStatus(status);
+  // Another lead may be open by the time the server answers: only the lead
+  // still shown takes the new status.
+  const shownLeadId = useRef(lead?.id);
+  shownLeadId.current = lead?.id;
+  const scheduler = useLeadStatusScheduler(async (id, status) => {
+    await onUpdateStatus(id, status);
+    if (shownLeadId.current === id) setLocalStatus(status);
   });
   const [reassigning, setReassigning] = useState(false);
   // The lead's current note: what's saved, and the text being edited.

@@ -102,6 +102,7 @@ export default function PropertiesPage() {
   const [interestPhone, setInterestPhone] = useState("");
   const [interestEmail, setInterestEmail] = useState("");
   const [interestSuccess, setInterestSuccess] = useState("");
+  const [interestSaving, setInterestSaving] = useState(false);
   const [interestErrors, setInterestErrors] = useState<Partial<Record<"name" | "phone" | "email", string>>>({});
 
   // Edit form state
@@ -439,8 +440,9 @@ export default function PropertiesPage() {
   // serverProperties already *is* the current page — no slicing needed.
   const pageRows = serverProperties;
 
-  const handleRegisterInterest = (e: React.FormEvent) => {
+  const handleRegisterInterest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (interestSaving) return;
     const errors = collectErrors({
       name: validatePersonName(interestName, { label: "Client name" }),
       phone: validateLeadPhone(interestPhone, { required: true }),
@@ -454,16 +456,22 @@ export default function PropertiesPage() {
     // to create a real lead. assignedAgent is the person registering the
     // interest (whoever's at this property with the client right now),
     // same as how Manual Ingestion Entry assigns a freshly-captured lead.
-    const res = addLead({
-      name: interestName.trim(),
-      phone: normalizeLeadPhone(interestPhone)!,
-      email: interestEmail.trim(),
-      assignedAgent: currentUser?.name || "",
-      source: "Property Interest",
-      property: selectedProperty?.name,
-      leadScore: 85,
-      createdAtStr: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
-    });
+    setInterestSaving(true);
+    let res: Awaited<ReturnType<typeof addLead>>;
+    try {
+      res = await addLead({
+        name: interestName.trim(),
+        phone: normalizeLeadPhone(interestPhone)!,
+        email: interestEmail.trim(),
+        assignedAgent: currentUser?.name || "",
+        source: "Property Interest",
+        property: selectedProperty?.name,
+        leadScore: 85,
+        createdAtStr: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+      });
+    } finally {
+      setInterestSaving(false);
+    }
     if (!res.success) {
       setInterestErrors({ phone: res.error });
       return;
@@ -1114,8 +1122,8 @@ export default function PropertiesPage() {
                             {savingLinkers ? "Saving..." : "Save"}
                           </button>
                         )}
-                        <button type="submit" className="ui-btn ui-btn-primary">
-                          Register interest
+                        <button type="submit" disabled={interestSaving} className="ui-btn ui-btn-primary disabled:opacity-60">
+                          {interestSaving ? "Saving..." : "Register interest"}
                         </button>
                       </div>
                     </form>

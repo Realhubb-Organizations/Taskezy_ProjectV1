@@ -2956,12 +2956,6 @@ export function apiGetDataCallingSummary(bounds: { dateFrom?: string; dateTo?: s
   return cachedRead(path, LEAD_AREAS, () => request<DataCallingSummary>(path));
 }
 
-/** Data Calling page's Calls Made: [leadId, agentId who called, "YYYY-MM-DD"] per lead called per day (Call button). */
-export function apiGetDataCallingCallDays(): Promise<[string, string, string][]> {
-  const path = "/api/v1/reports/data-calling/call-days";
-  return cachedRead(path, LEAD_AREAS, () => request<[string, string, string][]>(path));
-}
-
 /** Data Calling Analytics' scope: the calendar range and the Sub-Source pick ([] = all). */
 export interface DataCallingAnalyticsScope {
   dateFrom?: string;
