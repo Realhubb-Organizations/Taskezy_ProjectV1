@@ -127,7 +127,8 @@ interface AddLeadModalProps {
     note: string;
     /** Admin's starting status; omitted = New Lead. */
     status?: LeadStatus;
-  }) => void;
+    /** false = the server refused it: the form keeps what was typed. */
+  }) => void | boolean | Promise<boolean>;
   onSubmitBulk: (input: BulkLeadUploadSubmitInput) => Promise<BulkLeadUploadSubmitResult>;
   agentsList: string[];
   propertiesList: string[];
@@ -163,6 +164,7 @@ export default function AddLeadModal({
 
   // Tab 1 Form State
   const [name, setName] = useState("");
+  const [manualSubmitting, setManualSubmitting] = useState(false);
   // Per-field messages shown under the manual-entry inputs.
   const [manualErrors, setManualErrors] = useState<Partial<Record<"name" | "phone" | "email", string>>>({});
   const clearError = (field: "name" | "phone" | "email") =>
@@ -271,8 +273,9 @@ export default function AddLeadModal({
 
   if (!isOpen) return null;
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (manualSubmitting) return;
     const errors = collectErrors({
       name: validatePersonName(name, { label: "Buyer name" }),
       phone: validateLeadPhone(phone, { required: true }),
@@ -281,7 +284,15 @@ export default function AddLeadModal({
     setManualErrors(errors);
     if (Object.keys(errors).length > 0) return;
     // "+91 98450 12345" → "9845012345" and "+971 55 422 3805" → "+971554223805", the formats the server stores.
-    onSubmitManual({ name: name.trim(), phone: normalizeLeadPhone(phone)!, email: email.trim(), agent, source, property, note, status: canSetStatus && status ? status : undefined });
+    // Saved on the server first: the form keeps what was typed if it's refused.
+    setManualSubmitting(true);
+    let saved: boolean | void;
+    try {
+      saved = await onSubmitManual({ name: name.trim(), phone: normalizeLeadPhone(phone)!, email: email.trim(), agent, source, property, note, status: canSetStatus && status ? status : undefined });
+    } finally {
+      setManualSubmitting(false);
+    }
+    if (saved === false) return;
     // Reset manual form fields
     setName("");
     setPhone("");
@@ -610,9 +621,10 @@ export default function AddLeadModal({
                 </button>
                 <button
                   type="submit"
-                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:min-w-[110px]"
+                  disabled={manualSubmitting}
+                  className="ui-btn ui-btn-primary flex-1 sm:flex-none sm:min-w-[110px] disabled:opacity-60"
                 >
-                  Upload
+                  {manualSubmitting ? "Saving..." : "Upload"}
                 </button>
               </div>
             </form>

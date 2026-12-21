@@ -116,6 +116,7 @@ import { consumePendingCallDial } from "@/lib/callTrigger";
 import { setPhoneMaskingUser } from "@/lib/maskPII";
 import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { onAccessChange } from "@/lib/accessChange";
+import { duplicateLeadMessage, leadSaveError } from "@/lib/leadSave";
 
 // --- Types ---
 export type Role = "ADMIN" | "FINANCE" | "AGENT";
@@ -703,12 +704,14 @@ interface AppActions {
   setActiveSystem: (system: SystemType) => void;
 
   // CRM actions
-  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }) => { success: boolean; error?: string };
+  /** Saved on the server first; resolves with the server's refusal as `error`. */
+  addLead: (lead: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }) => Promise<{ success: boolean; error?: string }>;
+  /** Saved on the server first; rejects with the server's refusal. */
   updateLeadStatus: (
     leadId: string,
     status: LeadStatus,
     kycDocName?: string
-  ) => { success: boolean; error?: string };
+  ) => Promise<void>;
   /** Data Calling's own, independent field (migration 030) — see updateLeadStatus for the main Lead Status. */
   updateCallStatus: (
     leadId: string,
@@ -2226,16 +2229,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // CRM State Rules
-  const addLead = ({ initialStatus, initialNote, ...leadData }: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }) => {
+  // Saved on the server first: the lead shows up only once it is really saved,
+  // and a refusal (a duplicate phone, a team rule) comes back as the error. The
+  // server checks duplicates against every lead, not just the ones loaded here.
+  const addLead = async ({ initialStatus, initialNote, ...leadData }: Omit<Lead, "id" | "status" | "kycVerified" | "logs"> & { initialStatus?: LeadStatus; initialNote?: string }): Promise<{ success: boolean; error?: string }> => {
     const note = initialNote?.trim() || "";
     const phoneRegex = /^([6-9]\d{9}|\+[1-9]\d{7,14})$/;
     if (!phoneRegex.test(leadData.phone)) {
       return { success: false, error: "Validation Error: Lead must contain a valid 10-digit Indian mobile number or a +country-code foreign number." };
     }
+    const notifyNewLead = (lead: Lead) => addNotification({
+      system: "CRM",
+      category: "NEW_LEAD",
+      title: "New Lead Captured",
+      message: `${lead.name} • ${lead.property || "Unassigned Project"} • via ${lead.source || lead.campaign || "Manual Entry"}`,
+      leadId: lead.id
+    });
 
+    if (isApiSessionActive()) {
+      const realAgent = users.find(u => u.name === leadData.assignedAgent);
+      if (!realAgent) return { success: false, error: leadData.assignedAgent ? `No team member named "${leadData.assignedAgent}".` : "Please choose a member in Assigned To." };
+      const realProperty = leadData.property ? properties.find(p => p.name === leadData.property) : undefined;
+      let created: Lead;
+      try {
+        created = mapApiLeadToFrontendLead(await apiCreateLead({
+          name: leadData.name,
+          phone: leadData.phone,
+          email: leadData.email || undefined,
+          source: leadData.source,
+          campaign: leadData.campaign,
+          propertyId: realProperty?.id,
+          assignedAgentId: realAgent.id,
+          // Admin's Status pick on Upload New Lead; blank = New Lead.
+          statusCode: initialStatus && initialStatus !== "New Lead" ? frontendStatusToDbCode(initialStatus) : undefined
+        }));
+      } catch (err) {
+        return { success: false, error: leadSaveError(err, leadData.phone) };
+      }
+      // The Notes box on Upload New Lead — saved like any other lead note
+      // (lead's note + Activity History) once the lead exists.
+      if (note) {
+        try {
+          created = { ...created, ...mapApiLeadToFrontendLead(await apiUpdateLeadNote(created.id, note)) };
+        } catch (err) {
+          console.warn("Lead created, but its note could not be saved:", err);
+        }
+      }
+      const saved = created;
+      setAllLeads(prev => [saved, ...prev.filter(l => l.id !== saved.id)]);
+      notifyNewLead(saved);
+      return { success: true };
+    }
+
+    // No server (local demo data): checked against the leads held here.
     const isDuplicate = allLeads.some(l => l.phone === leadData.phone);
     if (isDuplicate) {
-      return { success: false, error: `Compliance Violation: Lead with phone number ${leadData.phone.startsWith("+") ? leadData.phone : `+91-${leadData.phone}`} already exists in database partition.` };
+      return { success: false, error: duplicateLeadMessage(leadData.phone) };
     }
 
     const newLead: Lead = {
@@ -2249,79 +2298,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setAllLeads(prev => [newLead, ...prev]);
-    addNotification({
-      system: "CRM",
-      category: "NEW_LEAD",
-      title: "New Lead Captured",
-      message: `${newLead.name} • ${newLead.property || "Unassigned Project"} • via ${newLead.source || newLead.campaign || "Manual Entry"}`,
-      leadId: newLead.id
-    });
-
-    // Best-effort background persist to the real database. UI already
-    // updated optimistically above — this doesn't block or re-render on
-    // success, it only matters if it fails (logged, not surfaced) or if the
-    // real API isn't running (silently skipped, stays mock-only).
-    if (isApiSessionActive()) {
-      const realAgent = users.find(u => u.name === newLead.assignedAgent);
-      if (realAgent) {
-        const realProperty = newLead.property ? properties.find(p => p.name === newLead.property) : undefined;
-        apiCreateLead({
-          name: newLead.name,
-          phone: newLead.phone,
-          email: newLead.email || undefined,
-          source: newLead.source,
-          campaign: newLead.campaign,
-          propertyId: realProperty?.id,
-          assignedAgentId: realAgent.id,
-          // Admin's Status pick on Upload New Lead; blank = New Lead.
-          statusCode: initialStatus && initialStatus !== "New Lead" ? frontendStatusToDbCode(initialStatus) : undefined
-        })
-          .then(async (created) => {
-            // Reconcile the optimistic mock id with the real database id so
-            // later actions (status updates) on this lead can sync too.
-            setAllLeads(prev => prev.map(l => (l.id === newLead.id ? mapApiLeadToFrontendLead(created) : l)));
-            // The Notes box on Upload New Lead — saved like any other lead note
-            // (lead's note + Activity History) once the lead exists.
-            if (note) {
-              try {
-                const withNote = mapApiLeadToFrontendLead(await apiUpdateLeadNote(created.id, note));
-                setAllLeads(prev => prev.map(l => (l.id === created.id ? { ...l, ...withNote } : l)));
-              } catch (err) {
-                console.warn("Lead created, but its note could not be saved:", err);
-              }
-            }
-          })
-          .catch((err) => console.warn("Could not persist new lead to the database:", err));
-      } else {
-        console.warn(`Could not resolve a real user account for agent "${newLead.assignedAgent}" — lead saved locally only.`);
-      }
-    }
+    notifyNewLead(newLead);
 
     return { success: true };
   };
 
   // CRM Directed Acyclic Graph Status Transition Checks
-  const updateLeadStatus = (
+  // Saved on the server first; the page changes only once it is saved, and a
+  // refusal is thrown for the caller to show. The lead needn't be in any list
+  // loaded here — it used to be looked up there first, so a lead not loaded
+  // yet said "Status updated" without saving anything.
+  const updateLeadStatus = async (
     leadId: string,
     targetStatus: LeadStatus,
     kycDocName?: string
-  ) => {
-    const lead = allLeads.find(l => l.id === leadId);
-    if (!lead) return { success: false, error: "Lead not found." };
-
-    if (!lead.firstResponseAt) {
-      lead.firstResponseAt = new Date().toISOString();
+  ): Promise<void> => {
+    const now = new Date().toISOString();
+    let lead: Lead | undefined;
+    if (isApiSessionActive() && isRealLeadId(leadId)) {
+      const dbCode = frontendStatusToDbCode(targetStatus);
+      if (!dbCode) throw new Error(`"${targetStatus}" can't be saved.`);
+      const saved = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode));
+      lead = saved;
+      setAllLeads(prev => prev.map(l => (l.id === leadId ? { ...l, ...saved, ...(targetStatus === "Booked" ? { kycDocName } : {}) } : l)));
+      refreshOwnTasksSoon();
+      // The server deletes this lead's activity alerts on a status update; drop live copies too.
+      setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
+    } else {
+      // Local demo lead (no server): same change, made here.
+      lead = allLeads.find(l => l.id === leadId);
+      if (!lead) throw new Error("Lead not found.");
+      const by = currentUser?.name || "System";
+      setAllLeads(prev => prev.map(l => (l.id === leadId
+        ? {
+            ...l,
+            status: targetStatus,
+            firstResponseAt: l.firstResponseAt ?? now,
+            logs: [...l.logs, { timestamp: now, message: `Status changed to "${targetStatus}"`, user: by }],
+            ...(targetStatus === "Booked" ? { kycDocName } : {})
+          }
+        : l)));
     }
-    lead.logs.push({
-      timestamp: new Date().toISOString(),
-      message: `Status changed to "${targetStatus}"`,
-      user: currentUser?.name || "System"
-    });
 
-    lead.status = targetStatus;
     if (targetStatus === "Booked") {
-      lead.kycDocName = kycDocName;
-
       // No invoice is created here any more: Booked only starts the Sales
       // PNL approval, and invoices/payments live in Sales PNL.
       addCalendarEvent({
@@ -2342,30 +2361,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         leadId: lead.id
       });
     }
-    setAllLeads([...allLeads]);
     // pendingTasks is only ever fetched at login + pull-to-refresh (see that
     // effect's own comment — refetching it on every lead change anywhere in
     // the company was too expensive), so without this a task the agent just
     // acted on keeps sitting in Missed/Pending until their next refresh.
-    // Dropping it here instead of waiting for a server round-trip; if the
-    // lead is still genuinely actionable (e.g. still RNR), the next real
-    // fetch naturally re-adds it with an up-to-date due time.
+    // If the lead is still genuinely actionable (e.g. still RNR), the next
+    // real fetch naturally re-adds it with an up-to-date due time.
     setPendingTasks(prev => prev.filter(t => t.leadId !== leadId));
-
-    // Best-effort background persist — only for leads that actually exist in
-    // the real database (real UUID ids); locally-only mock leads are skipped.
-    if (isApiSessionActive() && isRealLeadId(leadId)) {
-      const dbCode = frontendStatusToDbCode(targetStatus);
-      if (dbCode) {
-        apiUpdateLeadStatus(leadId, dbCode).then(() => refreshOwnTasksSoon()).catch((err) =>
-          console.warn("Could not persist status update to the database:", err)
-        );
-        // The server deletes this lead's activity alerts on a status update; drop live copies too.
-        setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
-      }
-    }
-
-    return { success: true };
   };
 
   // Data Calling's own, independent field (migration 030) — no transition

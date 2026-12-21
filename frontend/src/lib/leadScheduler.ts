@@ -51,15 +51,17 @@ interface SchedulableLead {
  */
 export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStatus) => void | Promise<void>) {
   const { addNotification, addCalendarEvent, addFollowupCall, users } = useApp();
-  const { confirm } = useDialog();
+  const { confirm, toast } = useDialog();
   const [pendingSchedule, setPendingSchedule] = useState<PendingLeadSchedule | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   // Every status changes straight away, no popup — the next call is booked
   // from the lead details panel's Schedule Call ▾ instead.
+  // A refusal (not allowed, connection lost) shows as a message; nothing changes.
   const requestChange = (lead: SchedulableLead, status: LeadStatus) => {
-    commit(lead.id, status);
+    Promise.resolve(commit(lead.id, status)).catch((err: unknown) =>
+      toast(err instanceof Error && err.message ? err.message : "Could not change the status. Please try again.", "error"));
   };
 
   const cancelSchedule = () => {

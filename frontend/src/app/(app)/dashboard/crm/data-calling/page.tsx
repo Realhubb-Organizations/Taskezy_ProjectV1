@@ -23,7 +23,7 @@ import LeadNoteCell from "@/components/crm/LeadNoteCell";
 import LeadRowActionsMenu from "@/components/crm/LeadRowActionsMenu";
 import { isPhoneLayout } from "@/lib/viewport";
 import { dateRangeLabel } from "@/lib/dateRangeLabel";
-import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAnalytics, apiGetDataCallingCallDays, apiGetDataCallingFilterOptions, apiGetDataCallingSummary, apiGetLead, apiListLeadIds, type DataCallingAnalytics, type DataCallingAnalyticsLeadRow, type DataCallingAnalyticsPick, type DataCallingFilterOptions, type DataCallingPerformanceRow, type DataCallingSummary } from "@/lib/apiClient";
+import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead, apiGetDataCallingAnalytics, apiGetDataCallingFilterOptions, apiGetDataCallingSummary, apiGetLead, apiListLeadIds, type DataCallingAnalytics, type DataCallingAnalyticsLeadRow, type DataCallingAnalyticsPick, type DataCallingFilterOptions, type DataCallingPerformanceRow, type DataCallingSummary } from "@/lib/apiClient";
 import { useAnalyticsLeadList } from "@/lib/useAnalyticsLeadList";
 import { useServerLeadList } from "@/lib/useServerLeadList";
 import { dataCallingCardFilters, dataCallingTableFilters, type DataCallingCard } from "@/lib/dataCallingFilters";
@@ -33,14 +33,13 @@ import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
 import { ExcelIcon } from "@/components/icons/ContactIcons";
 import { canTriggerLeadCall, triggerLeadCall, triggerLeadWhatsApp } from "@/lib/callTrigger";
-import { CallSubStatus, NOT_REACHABLE_SUB_STATUS_OPTIONS, anySubStatusOf, isQualifiedCall, isUnqualifiedCall, ncLabel, normalizeCallResult, subStatusOptionsFor } from "@/lib/callSubStatus";
-import { callResultAt, isCallNotQualified } from "@/lib/dataCallingResults";
+import { CallSubStatus, NOT_REACHABLE_SUB_STATUS_OPTIONS, anySubStatusOf, ncLabel, normalizeCallResult, subStatusOptionsFor } from "@/lib/callSubStatus";
 import { DateSortButton } from "@/components/ui/DateSortButton";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { ROW_CALL_STATUS_OPTIONS, useCallStatusUpdate } from "@/components/crm/useCallStatusUpdate";
 import { StatusHeaderFilter } from "@/components/finance/stShared";
 import SettingsButton from "@/components/ui/SettingsButton";
-import { isInPreset, presetBounds, presetFromLabel, type DatePreset } from "@/lib/datePresets";
+import { presetBounds, presetFromLabel, type DatePreset } from "@/lib/datePresets";
 
 
 function formatDateTime(iso?: string): string {
@@ -191,7 +190,7 @@ function DataCallingPageContent() {
   // needs no other changes.
   const {
     dataCallingLeads: leads, leads: mainLeads, properties, users, currentUser, activeRole, updateLeadStatus,
-    bulkImportLeads, removeLeadsLocally, removeFromDataCallingLocally, isDataLoading, recordCallEnded, recordWhatsAppOpened
+    bulkImportLeads, removeLeadsLocally, removeFromDataCallingLocally, recordCallEnded, recordWhatsAppOpened
   } = useApp();
   const { toast, confirm } = useDialog();
   // HR sees the admin's page but changes nothing (lib/viewOnlyAccess.ts).
@@ -255,16 +254,8 @@ function DataCallingPageContent() {
   const [dateRange, setDateRange] = useState<"Today" | "Yesterday" | "This Week" | "This Month" | "All Time" | "Custom">("All Time");
   const [summaryCustomRange, setSummaryCustomRange] = useState<DateRangeValue | null>(null);
 
-  const today = new Date();
-
   // Shared Date Range rules (lib/datePresets.ts) — same days as the server.
   const mapDateRangeToKey = (dr: typeof dateRange): DatePreset => presetFromLabel(dr);
-  const dateInRange = (dateStr: string | undefined, range: DatePreset, refNow: Date, customRange: DateRangeValue | null = null): boolean =>
-    isInPreset(dateStr, range, customRange, refNow);
-  const leadInSelectedRange = (l: Lead) => dateInRange(l.createdAtStr, mapDateRangeToKey(dateRange), today, summaryCustomRange);
-  // Call results (Qualified / Not Qualified / RNR) count on the day the call
-  // status was set, not the upload day (lib/dataCallingResults.ts).
-  const resultInSelectedRange = (l: Lead) => dateInRange(callResultAt(l), mapDateRangeToKey(dateRange), today, summaryCustomRange);
 
   // Custom date-range calendar pill (toolbar) — the shared CRM
   // DateRangePicker. Independent of the summary-card preset above; null =
@@ -337,91 +328,28 @@ function DataCallingPageContent() {
     wasPerfOpen.current = perfOpen;
   }, [perfOpen]);
 
-  // Each summary card's real underlying lead list — same predicates the
-  // numbers below use — so clicking a card can drill into exactly what it
-  // counted, same "open the respective card" pattern as the CRM Dashboard
-  // and Campaigns page. Every card here now respects Date Range (not just
-  // Total, like this page used to do) — same page-wide decision already
-  // applied to the Dashboard/Campaigns pages, so a lead outside the
-  // selected range no longer silently inflates RNR/Not Qualified/etc.
-  // Calls Made — only calls made with the Call button (call_attempts), never
-  // a reshuffle, reassignment or status change. Counted as different leads
-  // called per day, for the agent who called, on the call's own day.
   const { liveVersion: callsLiveVersion } = useLiveRefresh("leads");
-  const [callDays, setCallDays] = useState<[string, string, string][]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    apiGetDataCallingCallDays().then(rows => { if (!cancelled) setCallDays(rows); }).catch(() => { /* keep the last numbers */ });
-    return () => { cancelled = true; };
-  }, [callsLiveVersion]);
   const leadById = useMemo(() => new Map(leads.map(l => [l.id, l])), [leads]);
-  /** Different leads called per day among `rows` — a lead called twice on one day counts once. */
-  const countLeadDays = (rows: [string, string, string][]) => new Set(rows.map(([leadId, , day]) => `${leadId}|${day}`)).size;
-  // Calls on leads this page shows, on a day that passes `dayOk`.
-  const callsWhere = (dayOk: (day: string) => boolean) =>
-    callDays.filter(([leadId, , day]) => leadById.has(leadId) && dayOk(day));
-  const calledLeads = (rows: [string, string, string][]) => {
-    const ids = new Set(rows.map(([leadId]) => leadId));
-    return leads.filter(l => ids.has(l.id));
-  };
-  const summaryCallDayOk = (day: string) => dateInRange(`${day}T12:00:00`, mapDateRangeToKey(dateRange), today, summaryCustomRange);
-  const summaryCalls = useMemo(() => callsWhere(summaryCallDayOk), [callDays, leadById, dateRange, summaryCustomRange]);
 
-  const categoryLeads: Record<string, Lead[]> = useMemo(() => ({
-    "Total Leads Assigned": leads.filter(l => !!l.assignedAgent),
-    // Qualified/Not Qualified is Data Calling's own Connected sub-status
-    // (lib/callSubStatus.ts), not a CRM-wide status list — a
-    // Connected+Unqualified lead must not also count as "qualified".
-    "Qualified Leads": leads.filter(isQualifiedCall),
-    "Call Back": leads.filter(l => l.callStatus === "Call Back"),
-    "RNR": leads.filter(l => l.callStatus === "RNR"),
-    "Not Reachable": leads.filter(l => l.callStatus === "Not Reachable"),
-    "Unqualified": leads.filter(isUnqualifiedCall),
-    "Not Qualified": leads.filter(isCallNotQualified)
-  }), [leads]);
-
-  const categoryLeadsInRange = useMemo(() => {
-    const out: Record<string, Lead[]> = {};
-    Object.entries(categoryLeads).forEach(([key, list]) => {
-      out[key] = list.filter(key === "Total Leads Assigned" ? leadInSelectedRange : resultInSelectedRange);
-    });
-    // Leads called in the range (the call's day, not the lead's upload day).
-    out["Calls Made"] = calledLeads(summaryCalls);
-    return out;
-  }, [categoryLeads, dateRange, summaryCustomRange, summaryCalls]);
-
-  // Summary metrics — real, no hardcoded fallbacks.
-  const summaryMetrics = useMemo(() => ({
-    totalAssigned: categoryLeadsInRange["Total Leads Assigned"].length,
-    callsMade: countLeadDays(summaryCalls),
-    qualifiedLeads: categoryLeadsInRange["Qualified Leads"].length,
-    callBack: categoryLeadsInRange["Call Back"].length,
-    rnr: categoryLeadsInRange["RNR"].length,
-    notReachable: categoryLeadsInRange["Not Reachable"].length,
-    unqualified: categoryLeadsInRange["Unqualified"].length,
-    notQualified: categoryLeadsInRange["Not Qualified"].length
-  }), [categoryLeadsInRange]);
-
-  // While every lead is still downloading, the cards come from the server (same
-  // rules as summaryMetrics), so they show at once. Once the leads are here, the
-  // numbers worked out from them take over: they match the card lists below and
-  // follow the user's own changes at once, with no further calls.
-  // If the server call fails, the cards wait for the leads as before.
+  // The cards are counted on the server (reports' data-calling summary), with
+  // the rules this page used to count by: Total by upload day, results by the
+  // day they were given, Calls Made as different leads called per day with the
+  // Call button. Asked again when a lead changes (the user's own changes too),
+  // keeping the last numbers on screen until the new ones arrive.
   const summaryBounds = presetBounds(mapDateRangeToKey(dateRange), summaryCustomRange);
   const summaryKey = `${summaryBounds.dateFrom ?? ""}|${summaryBounds.dateTo ?? ""}`;
   const [serverSummary, setServerSummary] = useState<{ key: string; data: DataCallingSummary | null } | null>(null);
   useEffect(() => {
-    if (!isDataLoading) return;
     let cancelled = false;
     const [dateFrom, dateTo] = summaryKey.split("|");
     apiGetDataCallingSummary({ dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })
       .then(data => { if (!cancelled) setServerSummary({ key: summaryKey, data }); })
-      .catch(() => { if (!cancelled) setServerSummary({ key: summaryKey, data: null }); });
+      // A failed refresh keeps the numbers already shown for this range.
+      .catch(() => { if (!cancelled) setServerSummary(prev => (prev?.key === summaryKey && prev.data ? prev : { key: summaryKey, data: null })); });
     return () => { cancelled = true; };
-  }, [summaryKey, callsLiveVersion, isDataLoading]);
-  const serverCards = serverSummary?.key === summaryKey ? serverSummary.data : null;
-  const cardMetrics = isDataLoading && serverCards ? serverCards : summaryMetrics;
-  const cardsLoading = isDataLoading && !serverCards;
+  }, [summaryKey, callsLiveVersion]);
+  const cardsLoading = serverSummary?.key !== summaryKey;
+  const cardMetrics: Partial<DataCallingSummary> = (!cardsLoading && serverSummary?.data) || {};
 
   // Analytics tab: counted on the server (reports/data-calling/analytics) for
   // the page's calendar range (appliedCustomRange) and the Sub-Source pick,
@@ -1145,14 +1073,14 @@ function DataCallingPageContent() {
 
         <div className="flex md:grid md:grid-cols-8 gap-[3px] pb-1 overflow-x-auto min-w-full">
           {([
-            { label: "Total Leads Assigned", value: cardMetrics.totalAssigned, color: "text-slate-900" },
-            { label: "Calls Made", value: cardMetrics.callsMade, color: "text-slate-900" },
-            { label: "Qualified Leads", value: cardMetrics.qualifiedLeads, color: "text-rose-600" },
-            { label: "Call Back", value: cardMetrics.callBack, color: "text-blue-600" },
-            { label: "RNR", value: cardMetrics.rnr, color: "text-amber-500" },
-            { label: "Not Reachable", value: cardMetrics.notReachable, color: "text-orange-600" },
-            { label: "Unqualified", value: cardMetrics.unqualified, color: "text-red-500" },
-            { label: "Not Qualified", value: cardMetrics.notQualified, color: "text-red-500" }
+            { label: "Total Leads Assigned", value: cardMetrics.totalAssigned ?? "—", color: "text-slate-900" },
+            { label: "Calls Made", value: cardMetrics.callsMade ?? "—", color: "text-slate-900" },
+            { label: "Qualified Leads", value: cardMetrics.qualifiedLeads ?? "—", color: "text-rose-600" },
+            { label: "Call Back", value: cardMetrics.callBack ?? "—", color: "text-blue-600" },
+            { label: "RNR", value: cardMetrics.rnr ?? "—", color: "text-amber-500" },
+            { label: "Not Reachable", value: cardMetrics.notReachable ?? "—", color: "text-orange-600" },
+            { label: "Unqualified", value: cardMetrics.unqualified ?? "—", color: "text-red-500" },
+            { label: "Not Qualified", value: cardMetrics.notQualified ?? "—", color: "text-red-500" }
           ] as const).map(s => {
             const isActive = selectedCategory === s.label;
             return (

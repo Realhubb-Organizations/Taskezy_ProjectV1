@@ -279,13 +279,11 @@ export default function LeadDashboard() {
   // Booked only starts the Sales PNL approval — no deal value is asked here;
   // the agreement value is entered later when the booking is created.
   const handleUpdateLeadStatus = async (leadId: string, status: LeadStatus) => {
-    updateLeadStatus(leadId, status);
+    await updateLeadStatus(leadId, status);
     setServerLeads(prev => prev.map(l => (l.id === leadId ? { ...l, status } : l)));
 
-    // Update local drawer state if active
-    if (selectedLead && selectedLead.id === leadId) {
-      setSelectedLead(prev => prev ? { ...prev, status } : null);
-    }
+    // Update the drawer only if it still shows this lead (another may be open by the time the server answers).
+    setSelectedLead(prev => (prev?.id === leadId ? { ...prev, status } : prev));
 
     setSuccessMsg(`Status updated to: ${status}`);
     setTimeout(() => setSuccessMsg(""), 3000);
@@ -353,7 +351,7 @@ export default function LeadDashboard() {
     }
   };
 
-  const handleAddManualLead = (data: {
+  const handleAddManualLead = async (data: {
     name: string;
     phone: string;
     email: string;
@@ -363,7 +361,7 @@ export default function LeadDashboard() {
     note: string;
     status?: LeadStatus;
   }) => {
-    const res = addLead({
+    const res = await addLead({
       name: data.name,
       phone: data.phone,
       email: data.email,
@@ -385,6 +383,7 @@ export default function LeadDashboard() {
     } else {
       toast(`Ingestion failed: ${res.error}`, "error");
     }
+    return res.success;
   };
 
   // Real bulk-import now — this used to inject 3 hardcoded fake leads

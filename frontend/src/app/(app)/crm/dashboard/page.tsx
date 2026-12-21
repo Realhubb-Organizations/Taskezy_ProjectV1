@@ -194,8 +194,8 @@ function TeamDashboard() {
   // (e.g. a deactivated agent whose leads haven't been reassigned yet).
   const chartAgents = Array.from(new Set([...agentsList, ...scopedLeads.map(l => l.assignedAgent).filter(Boolean)])).sort();
 
-  const handleUploadManualLead = (data: { name: string; phone: string; email: string; agent: string; source: string; property: string; note: string; status?: LeadStatus }) => {
-    const res = addLead({
+  const handleUploadManualLead = async (data: { name: string; phone: string; email: string; agent: string; source: string; property: string; note: string; status?: LeadStatus }) => {
+    const res = await addLead({
       name: data.name,
       phone: data.phone,
       email: data.email,
@@ -216,6 +216,7 @@ function TeamDashboard() {
     } else {
       toast(`Ingestion failed: ${res.error}`, "error");
     }
+    return res.success;
   };
 
   // Real bulk-import now — see LeadDashboard.tsx's handleAddBulkLeads for
