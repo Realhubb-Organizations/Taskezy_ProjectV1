@@ -210,7 +210,7 @@ export default function LeadDetailDrawer({
     if (!note) return;
     setReassigning(true);
     try {
-      await reassignLead(lead.id, target, note);
+      await reassignLead(lead, target, note);
       toast(`Lead reassigned to ${target}.`, "success");
       onReassigned?.(lead.id);
       onClose();

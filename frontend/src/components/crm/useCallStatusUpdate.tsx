@@ -26,8 +26,9 @@ export type CallStatusLead = Pick<Lead, "id" | "name" | "callStatus" | "callSubS
  * The Data Calling "Update Call Status" popup, shared by the Data Calling
  * page and the Dashboard's Data Calling tasks. Render `callStatusModal`
  * once; call `openCallStatusChange` from a row's call-status dropdown.
+ * `onSaved` runs once the call result is saved (the page reloads its rows).
  */
-export function useCallStatusUpdate() {
+export function useCallStatusUpdate({ onSaved }: { onSaved?: () => void } = {}) {
   const { users, updateCallStatus, addFollowupCall } = useApp();
   const { toast, confirm } = useDialog();
 
@@ -101,6 +102,7 @@ export function useCallStatusUpdate() {
         subStatusOptionsFor(callUpdate.callStatus).length > 0 ? callUpdate.subStatus : null,
         note
       );
+      onSaved?.();
       if (needsNextCall) {
         // Same duplicate-schedule guard as CallFeedbackGate/the status
         // scheduler popup — don't silently stack a second reminder on top

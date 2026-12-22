@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { parseIndianPrice } from "@/lib/validation";
 import {
   apiLogin,
@@ -10,8 +10,6 @@ import {
   apiLogout,
   getSignOutCount,
   apiGetMe,
-  apiListAllLeads,
-  apiGetLead,
   apiCreateLead,
   apiStartBulkImportLeads,
   apiGetBulkImportStatus,
@@ -35,8 +33,6 @@ import {
   apiCreateProperty,
   apiEditProperty,
   apiDeleteProperty,
-  apiListResaleUnits,
-  apiCreateResaleUnit,
   apiGetPendingTasks,
   ApiPendingTaskRow,
   apiCreateFollowup,
@@ -81,7 +77,6 @@ import {
   ApiUserDirectoryEntry,
   ApiPropertyRow,
   type PropertyKind,
-  ApiResaleUnitRow,
   ApiAttendanceRow,
   ApiReimbursementRow,
   ApiInvoiceRow,
@@ -116,7 +111,7 @@ import { consumePendingCallDial } from "@/lib/callTrigger";
 import { setPhoneMaskingUser } from "@/lib/maskPII";
 import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { onAccessChange } from "@/lib/accessChange";
-import { duplicateLeadMessage, leadSaveError } from "@/lib/leadSave";
+import { leadSaveError } from "@/lib/leadSave";
 
 // --- Types ---
 export type Role = "ADMIN" | "FINANCE" | "AGENT";
@@ -403,17 +398,6 @@ export interface Property {
   createdAt?: string;
 }
 
-export interface ResaleUnit {
-  id: string;
-  property: string;
-  builder: string;
-  location: string;
-  price: string;
-  description: string;
-  listedBy: string;
-  contactNumber: string;
-}
-
 export interface FollowupCall {
   id: string;
   leadId?: string;
@@ -562,7 +546,7 @@ interface AppState {
   // True until the initial session-restore check (stored token -> /auth/me) completes.
   // Use this to avoid redirecting to /auth/login before that check has had a chance to run.
   authLoading: boolean;
-  // True from session start until every domain list (leads, users,
+  // True from session start until every domain list (users,
   // properties, ...) has loaded at least once in the background — login/
   // session-restore no longer block on this, so a page can be showing
   // empty lists for a moment after either. Read this to tell "still
@@ -577,7 +561,7 @@ interface AppState {
   dataLoadError: boolean;
   // Increments whenever the server reports a lead changed anywhere (status,
   // reassignment, edit, delete, new lead) — list a page's own fetch effect's
-  // deps on this to have it refetch live. See the "leads-changed" SSE listener.
+  // deps on this to have it refetch live. Bumped from the "data-changed" event.
   leadsChangedSignal: number;
   // Per-area live version (lib/liveRefresh.ts) — bumped when the server says
   // something in that area changed. Pages read it through useLiveRefresh.
@@ -595,11 +579,11 @@ interface AppState {
   setShowLoginSplash: (show: boolean) => void;
   
   // App Modules Data
-  leads: Lead[]; // everything EXCEPT bulk-uploaded (Data Calling) leads — see dataCallingLeads
-  dataCallingLeads: Lead[]; // ONLY bulk-uploaded leads — the two are mutually exclusive
+  // No lead lists here: every page loads its own leads from the server.
   properties: Property[];
-  resaleUnits: ResaleUnit[];
   pendingTasks: ApiPendingTaskRow[];
+  /** True until this session's first pending-tasks fetch has finished. */
+  pendingTasksLoading: boolean;
   attendanceRecords: AttendanceRecord[];
   reimbursements: ReimbursementClaim[];
   timesheets: TimesheetLog[];
@@ -721,15 +705,15 @@ interface AppActions {
     /** Required — saved as the lead's note with the update. */
     note: string
   ) => Promise<void>;
-  reassignLead: (leadId: string, newAgent: string, note: string) => Promise<void>;
-  /** Saves the lead's current note; resolves with the updated lead (or null for a local-only lead). */
+  /** `lead` is the lead as the caller shows it — its name goes in the "Lead Reassigned" notice. */
+  reassignLead: (lead: Pick<Lead, "id" | "name" | "assignedAgent">, newAgent: string, note: string) => Promise<void>;
+  /** Saves the lead's current note on the server; resolves with the updated lead. */
   updateLeadNote: (leadId: string, note: string) => Promise<Lead | null>;
   connectMeta: () => Promise<void>;
   disconnectMeta: () => void;
 
   // Property actions
   addProperty: (property: Omit<Property, "id" | "membersCount">) => Promise<{ success: boolean; error?: string }>;
-  addResaleUnit: (unit: Omit<ResaleUnit, "id">) => void;
 
   // Reimbursement actions
   addReimbursementClaim: (claim: Omit<ReimbursementClaim, "id" | "status" | "date">) => void;
@@ -756,9 +740,6 @@ interface AppActions {
   /** Make a user Inactive — one-way; nothing they hold moves (users are never deleted). */
   deactivateTeamMember: (userId: string) => Promise<void>;
   deleteLead: (leadId: string) => void;
-  removeLeadsLocally: (leadIds: string[]) => void;
-  /** Hides leads from the Data Calling list here (they stay in Leads). */
-  removeFromDataCallingLocally: (leadIds: string[]) => void;
   editLead: (leadId: string, updatedFields: Partial<Lead>) => void;
   deleteProperty: (propertyId: string) => void;
   editProperty: (propertyId: string, updatedFields: Partial<Property>) => void;
@@ -934,19 +915,6 @@ export function mapApiPropertyToFrontend(row: ApiPropertyRow): Property {
 function parsePriceToValue(price?: string): number | undefined {
   if (!price) return undefined;
   return parseIndianPrice(price) ?? undefined;
-}
-
-export function mapApiResaleUnitToFrontend(row: ApiResaleUnitRow): ResaleUnit {
-  return {
-    id: row.id,
-    property: row.property_name,
-    builder: row.builder || "",
-    location: row.location || "",
-    price: row.price || "",
-    description: row.description || "",
-    listedBy: row.listed_by || "",
-    contactNumber: row.contact_number || ""
-  };
 }
 
 // Exported (same convention as mapApiLeadToFrontendLead) so the HRMS page's
@@ -1148,17 +1116,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Core Module States — all fetched from the real API now (see the
   // session-restore effect and loadAllRealData below). Empty until a real
   // session exists; nothing here falls back to mock data anymore.
-  // Raw state holds EVERY lead regardless of source — mutations (reassign,
-  // status update, KYC, create) must be able to find/update any lead no
-  // matter where it came from. The public `leads` and `dataCallingLeads`
-  // context values below are derived, mutually-exclusive views over this:
-  // Data Calling is a separate cold-outreach pipeline (bulk-uploaded
-  // contact lists) from the rest of the CRM's real, ad-driven leads, so a
-  // bulk-uploaded lead must show on Data Calling and NOWHERE else — not in
-  // the main Leads dashboard, not in Reports/Campaign Analytics totals.
-  const [allLeads, setAllLeads] = useState<Lead[]>([]);
+  // No lead list is held here any more: each page loads just the leads it
+  // shows from the server (the old full download was ~39 calls / ~37 MB).
   const [properties, setProperties] = useState<Property[]>([]);
-  const [resaleUnits, setResaleUnits] = useState<ResaleUnit[]>([]);
   // Sales dashboard's Pending Tasks queue — server-merged (see
   // apiGetPendingTasks), scoped entirely server-side off the session. Kept
   // out of loadAllRealData's own Promise.allSettled batch and given its own
@@ -1166,6 +1126,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // lead/follow-up should refetch this live, the same way LeadDashboard's
   // own server-paginated fetch already does.
   const [pendingTasks, setPendingTasks] = useState<ApiPendingTaskRow[]>([]);
+  const [pendingTasksLoading, setPendingTasksLoading] = useState(true);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [reimbursements, setReimbursements] = useState<ReimbursementClaim[]>([]);
   const [timesheets, setTimesheets] = useState<TimesheetLog[]>([]);
@@ -1225,11 +1186,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (currentUser) return;
     campaignRunRef.current += 1;
     dataRunRef.current += 1;
-    setAllLeads([]);
     setUsers([]);
     setProperties([]);
-    setResaleUnits([]);
     setPendingTasks([]);
+    setPendingTasksLoading(true);
     setNotifications([]);
     setAttendanceRecords([]);
     setReimbursements([]);
@@ -1278,11 +1238,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // their own date-range data instead of reading this bulk array.
       // Flipping CRM_ONLY_MODE back to false restores all five automatically.
       const skip = <T,>(empty: T) => Promise.resolve(empty);
-      const [leadsR, usersR, propertiesR, resaleR, attendanceR, reimbursementsR, invoicesR, calendarR, timesheetsR, tenantR] = await Promise.allSettled([
-        apiListAllLeads(),
+      const [usersR, propertiesR, attendanceR, reimbursementsR, invoicesR, calendarR, timesheetsR, tenantR] = await Promise.allSettled([
         apiListUsers(),
         apiListProperties(),
-        apiListResaleUnits(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListAttendance>>) : apiListAttendance(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListReimbursements>>) : apiListReimbursements(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListInvoices>>) : apiListInvoices(),
@@ -1296,18 +1254,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (r.status === "fulfilled") apply(r.value);
         else { failed.push(name); console.warn(`Could not load ${name}:`, r.reason); }
       };
-      use(leadsR, "leads", v => setAllLeads(v.map(mapApiLeadToFrontendLead)));
       use(usersR, "users", v => setUsers(v.map(mapApiUserDirectoryEntryToFrontendUser)));
       use(propertiesR, "properties", v => setProperties(v.map(mapApiPropertyToFrontend)));
-      use(resaleR, "resale units", v => setResaleUnits(v.map(mapApiResaleUnitToFrontend)));
       use(attendanceR, "attendance", v => setAttendanceRecords(v.map(mapApiAttendanceToFrontend)));
       use(reimbursementsR, "reimbursements", v => setReimbursements(v.map(mapApiReimbursementToFrontend)));
       use(invoicesR, "invoices", v => setInvoices(v.map(mapApiInvoiceToFrontend)));
       use(calendarR, "calendar events", v => setCalendarEvents(v.map(mapApiCalendarEventToFrontend)));
       use(timesheetsR, "timesheets", v => setTimesheets(v.map(mapApiTimesheetToFrontend)));
       use(tenantR, "tenant settings", v => setTenantSettings(mapApiTenantSettingsToFrontend(v)));
-      // The CRM can't work without these two — flag it so pages can say so.
-      if (!isOld() && (failed.includes("leads") || failed.includes("users"))) setDataLoadError(true);
+      // The CRM can't work without the team list — flag it so pages can say so.
+      if (!isOld() && failed.includes("users")) setDataLoadError(true);
 
       // isDataLoading still covers the campaign lists too (Home, Reports, Settings).
       await campaignData;
@@ -1344,20 +1300,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // jobId immediately; polling here keeps this function's contract
   // (await it, get the final counts back) identical to before, so
   // UploadLeadsModal/data-calling's page need no changes at all.
-  // The API only returns counts (created/duplicates/skipped rows), not the
-  // created leads themselves, so a full leads refetch afterward is what
-  // actually brings the new rows into view — matches this file's
-  // optimistic-update-elsewhere/refetch-here split, since there's no local
-  // lead object to optimistically construct for rows the server assigned
-  // via Round Robin/Percentage.
+  // The new rows come into view on their own: the server announces the
+  // upload (leads.realtime.ts broadcastManyLeadsChanged) and every open
+  // lead table refetches its page.
   const bulkImportLeads = async (input: BulkImportLeadsApiInput): Promise<BulkImportLeadsApiResult> => {
     const { jobId } = await apiStartBulkImportLeads(input);
-    const result = await pollJob(() => apiGetBulkImportStatus(jobId));
-    if (result.created > 0) {
-      const apiLeads = await apiListAllLeads();
-      setAllLeads(apiLeads.map(mapApiLeadToFrontendLead));
-    }
-    return result;
+    return pollJob(() => apiGetBulkImportStatus(jobId));
   };
 
   // Wakes the real Meta/Google ad-level sync jobs early (Campaign Deep
@@ -1584,13 +1532,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return initNotificationSoundUnlock();
   }, []);
 
-  // Bumped whenever the server says a lead changed (see the "leads-changed"
-  // SSE listener below) — pages with their own server-paginated lead fetch
+  // Bumped whenever the server says a lead changed (the "data-changed"
+  // event's "leads" area, see bumpTopics below) — pages with their own server-paginated lead fetch
   // (LeadDashboard) list this in their fetch effect's deps to refetch their
-  // current page live, without ever holding the full leads list themselves.
+  // current page live.
   const [leadsChangedSignal, setLeadsChangedSignal] = useState(0);
-  const leadsChangedQueueRef = useRef<Set<string>>(new Set());
-  const leadsChangedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Debounces just the SOUND for a burst of "notification" events (e.g. a
   // bulk import's per-agent summaries arriving close together) to one play,
   // not one per event — the notification list itself still updates live,
@@ -1600,7 +1546,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Bumped only by triggerManualRefresh (pull-to-refresh) — distinct from
   // leadsChangedSignal, which is specifically about live lead-changed SSE
   // events. Any page with its own server-paginated fetch (Call Log,
-  // Properties, Resale, HRMS, Finance, Manage Users, either Calendar) should
+  // Properties, HRMS, Finance, Manage Users, either Calendar) should
   // list this in its fetch effect's deps so pull-to-refresh actually
   // refetches what's on screen there too, not just the global context state
   // loadAllRealData covers.
@@ -1624,7 +1570,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let cancelled = false;
     apiGetPendingTasks()
       .then(result => { if (!cancelled) setPendingTasks(result); })
-      .catch(() => { /* leave the previous tasks showing on a transient failure */ });
+      .catch(() => { /* leave the previous tasks showing on a transient failure */ })
+      .finally(() => { if (!cancelled) setPendingTasksLoading(false); });
     return () => { cancelled = true; };
   }, [currentUser, manualRefreshSignal]);
 
@@ -1702,15 +1649,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!currentUser || (currentUser.role !== "ADMIN" && !isMarketing(currentUser))) return;
     apiListAdSpend().then((rows) => { setAdSpendRecords(rows.map(mapApiAdSpendToFrontend)); setAdSpendLoad(loadFinished()); }).catch(() => { /* keep the previous list */ });
   });
-  // Full reload of the bulk-loaded leads (Data Calling, dashboard cards read
-  // these) — only for bulk changes, where fetching each changed lead one by
-  // one would flood the API. At most once a minute.
-  const [allLeadsReloadSignal, setAllLeadsReloadSignal] = useState(0);
-  useThrottledOnChange(allLeadsReloadSignal, 60_000, () => {
-    if (!currentUser) return;
-    apiListAllLeads().then((rows) => setAllLeads(rows.map(mapApiLeadToFrontendLead))).catch(() => { /* keep the previous list */ });
-  });
-
   // Safety net for anything missed while the tab was in the background (or
   // the phone app was closed): coming back after 30s+ refreshes every area.
   useEffect(() => {
@@ -1720,7 +1658,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
       if (hiddenAt !== null && Date.now() - hiddenAt > 30_000) {
         bumpTopicsRef.current(ALL_DATA_TOPICS);
-        setAllLeadsReloadSignal((s) => s + 1);
       }
       hiddenAt = null;
     };
@@ -1789,47 +1726,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         bumpTopicsRef.current(topics);
       });
 
-      // Content-free: the payload is only { leadId }, never lead data. Pages
-      // refetch their own page through the normal authorized API, which is
-      // the only place access is decided — broadcasting data itself here
-      // would mean re-deciding who-sees-what a second time, and any gap
-      // between the two becomes a real leak. Queued + debounced so a bulk
-      // import touching 100 leads causes one refetch, not 100.
-      source.addEventListener("leads-changed", (event) => {
-        const { leadId, bulk } = JSON.parse((event as MessageEvent).data) as { leadId?: string; bulk?: boolean };
-        if (bulk) { setAllLeadsReloadSignal((s) => s + 1); return; }
-        if (!leadId) return;
-        leadsChangedQueueRef.current.add(leadId);
-        if (leadsChangedTimerRef.current) clearTimeout(leadsChangedTimerRef.current);
-        leadsChangedTimerRef.current = setTimeout(() => {
-          const ids = Array.from(leadsChangedQueueRef.current);
-          leadsChangedQueueRef.current.clear();
-          // (Page refetches come from the matching `data-changed` event.)
-          // Many leads at once (bulk reassign/delete): one capped full
-          // reload instead of a request per lead, which could hit the
-          // API's rate limit.
-          if (ids.length > 20) { setAllLeadsReloadSignal((s) => s + 1); return; }
-          // Keep the full bulk-loaded array (Reports, etc.) live too —
-          // refetch each changed lead; a 404/403 means deleted or no longer
-          // visible to this user, so drop it rather than leave it stale.
-          // Any other failure (rate limit, network) keeps the lead as it was.
-          ids.forEach((id) => {
-            apiGetLead(id)
-              .then((row) => {
-                const mapped = mapApiLeadToFrontendLead(row);
-                setAllLeads((prev) =>
-                  prev.some((l) => l.id === mapped.id) ? prev.map((l) => (l.id === mapped.id ? mapped : l)) : [mapped, ...prev]
-                );
-              })
-              .catch((err) => {
-                if (err instanceof ApiRequestError && (err.status === 404 || err.status === 403)) {
-                  setAllLeads((prev) => prev.filter((l) => l.id !== id));
-                }
-              });
-          });
-        }, 600);
-      });
-
       // An admin/manager force-closed this user's call-feedback popup.
       source.addEventListener("call-attempt-resolved", (event) => {
         const { id } = JSON.parse((event as MessageEvent).data) as { id: string };
@@ -1850,19 +1746,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (pendingSoundRef.current) playNotificationSound(pendingSoundRef.current.category, pendingSoundRef.current.system);
           pendingSoundRef.current = null;
         }, 600);
-
-        // The notification itself was real-time, but until now nothing made the
-        // CRM's actual leads list (table, KPI counts) catch up — a new Meta
-        // lead wouldn't appear there until a manual page refresh. Fetch just
-        // that one lead and merge it in instead of a full reload.
-        if (notif.category === "NEW_LEAD" && notif.leadId) {
-          apiGetLead(notif.leadId)
-            .then((leadRow) => {
-              const mapped = mapApiLeadToFrontendLead(leadRow);
-              setAllLeads(prev => (prev.some(l => l.id === mapped.id) ? prev : [mapped, ...prev]));
-            })
-            .catch((err) => console.warn("Could not fetch the new lead for live update:", err));
-        }
       });
       source.onerror = () => {
         setReadCacheLive(false);
@@ -2275,32 +2158,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn("Lead created, but its note could not be saved:", err);
         }
       }
-      const saved = created;
-      setAllLeads(prev => [saved, ...prev.filter(l => l.id !== saved.id)]);
-      notifyNewLead(saved);
+      notifyNewLead(created);
       return { success: true };
     }
 
-    // No server (local demo data): checked against the leads held here.
-    const isDuplicate = allLeads.some(l => l.phone === leadData.phone);
-    if (isDuplicate) {
-      return { success: false, error: duplicateLeadMessage(leadData.phone) };
-    }
-
-    const newLead: Lead = {
-      ...leadData,
-      id: `lead-${Date.now()}`,
-      status: initialStatus || "New Lead",
-      kycVerified: false,
-      assignedAt: new Date().toISOString(),
-      ...(note ? { notes: note, notesUpdatedAt: new Date().toISOString(), notesUpdatedBy: currentUser?.name } : {}),
-      logs: [{ timestamp: new Date().toISOString(), message: `Lead added manually. Assigned to ${leadData.assignedAgent}`, user: currentUser?.name || "System" }]
-    };
-
-    setAllLeads(prev => [newLead, ...prev]);
-    notifyNewLead(newLead);
-
-    return { success: true };
+    return { success: false, error: "Please sign in again." };
   };
 
   // CRM Directed Acyclic Graph Status Transition Checks
@@ -2313,32 +2175,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     targetStatus: LeadStatus,
     kycDocName?: string
   ): Promise<void> => {
-    const now = new Date().toISOString();
-    let lead: Lead | undefined;
-    if (isApiSessionActive() && isRealLeadId(leadId)) {
-      const dbCode = frontendStatusToDbCode(targetStatus);
-      if (!dbCode) throw new Error(`"${targetStatus}" can't be saved.`);
-      const saved = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode));
-      lead = saved;
-      setAllLeads(prev => prev.map(l => (l.id === leadId ? { ...l, ...saved, ...(targetStatus === "Booked" ? { kycDocName } : {}) } : l)));
-      refreshOwnTasksSoon();
-      // The server deletes this lead's activity alerts on a status update; drop live copies too.
-      setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
-    } else {
-      // Local demo lead (no server): same change, made here.
-      lead = allLeads.find(l => l.id === leadId);
-      if (!lead) throw new Error("Lead not found.");
-      const by = currentUser?.name || "System";
-      setAllLeads(prev => prev.map(l => (l.id === leadId
-        ? {
-            ...l,
-            status: targetStatus,
-            firstResponseAt: l.firstResponseAt ?? now,
-            logs: [...l.logs, { timestamp: now, message: `Status changed to "${targetStatus}"`, user: by }],
-            ...(targetStatus === "Booked" ? { kycDocName } : {})
-          }
-        : l)));
-    }
+    if (!isApiSessionActive() || !isRealLeadId(leadId)) throw new Error("Lead not found.");
+    const dbCode = frontendStatusToDbCode(targetStatus);
+    if (!dbCode) throw new Error(`"${targetStatus}" can't be saved.`);
+    const lead = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode));
+    refreshOwnTasksSoon();
+    // The server deletes this lead's activity alerts on a status update; drop live copies too.
+    setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
 
     if (targetStatus === "Booked") {
       // No invoice is created here any more: Booked only starts the Sales
@@ -2387,97 +2230,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // The server finds the lead itself — it needn't be in this page's loaded
     // list (the Dashboard's Data Calling tasks change it from there).
     if (isApiSessionActive() && isRealLeadId(leadId)) {
-      const updated = mapApiLeadToFrontendLead(await apiUpdateCallStatus(leadId, callStatus, callSubStatus, note));
-      // Replace the server-owned fields explicitly so a cleared sub-status
-      // (undefined) doesn't get skipped by the spread.
-      setAllLeads(prev => prev.map(l => (l.id === leadId ? { ...l, ...updated, callSubStatus: updated.callSubStatus, callStatusAt: updated.callStatusAt, rnrCallCount: updated.rnrCallCount } : l)));
+      await apiUpdateCallStatus(leadId, callStatus, callSubStatus, note);
       refreshOwnTasksSoon();
       return;
     }
-
-    const lead = allLeads.find(l => l.id === leadId);
-    if (!lead) throw new Error("Lead not found.");
-
-    // Local-only lead: same rules as the server.
-    const nextSub = callSubStatus ?? undefined;
-    const now = new Date().toISOString();
-    const by = currentUser?.name || "System";
-    const logs = [...lead.logs];
-    if (lead.callStatus !== callStatus || nextSub === lead.callSubStatus) logs.push({ timestamp: now, message: `Call status changed to "${callStatus}"`, user: by });
-    if (nextSub !== lead.callSubStatus) logs.push({ timestamp: now, message: nextSub ? `Sub-status changed to "${nextSub}"` : "Sub-status cleared", user: by });
-    logs.push({ timestamp: now, message: `Note: ${note}`, user: by });
-    const promote = callStatus === "Connected" && nextSub === "Qualified" && lead.source === "Bulk Upload";
-    const demote = !!lead.subSource && lead.source === "Data" && !(callStatus === "Connected" && nextSub === "Qualified");
-    setAllLeads(prev => prev.map(l => (l.id === leadId
-      ? {
-          ...l,
-          callStatus,
-          callSubStatus: nextSub,
-          // Only an actual change moves the day the result counts on (same as the server).
-          callStatusAt: lead.callStatus !== callStatus || lead.callSubStatus !== nextSub ? now : lead.callStatusAt,
-          notes: note,
-          notesUpdatedAt: now,
-          notesUpdatedBy: by,
-          logs,
-          ...(promote ? { source: "Data", status: "New Lead" as LeadStatus } : {}),
-          ...(demote ? { source: "Bulk Upload" } : {})
-        }
-      : l)));
+    throw new Error("Lead not found.");
   };
 
   // Reassigns a lead to a new agent and restarts its SLA clock (used to correct missed leads)
-  // Saves to the server first and only then updates local state, so the UI
-  // never shows a reassignment the server refused. Rejects on failure.
-  const reassignLead = async (leadId: string, newAgent: string, note: string): Promise<void> => {
-    if (isApiSessionActive() && isRealLeadId(leadId)) {
-      const realAgent = users.find(u => u.name === newAgent);
-      if (!realAgent) throw new Error(`No team member named "${newAgent}".`);
-      await apiReassignLead(leadId, realAgent.id, note);
-    }
-
-    const lead = allLeads.find(l => l.id === leadId);
-    if (!lead) return;
-
-    const previousAgent = lead.assignedAgent;
-    lead.previousAgent = previousAgent;
-    lead.assignedAgent = newAgent;
-    lead.reassignedAt = new Date().toISOString();
-    lead.assignedAt = new Date().toISOString();
-    lead.firstResponseAt = undefined;
-    lead.notes = note;
-    lead.notesUpdatedAt = new Date().toISOString();
-    lead.notesUpdatedBy = currentUser?.name;
-    lead.logs.push({
-      timestamp: new Date().toISOString(),
-      message: `Reassigned to ${newAgent}. Note: ${note}`,
-      user: currentUser?.name || "System"
-    });
-    setAllLeads([...allLeads]);
+  // Saved on the server first; the notice is added only once it is saved.
+  // Rejects on failure.
+  const reassignLead = async (lead: Pick<Lead, "id" | "name" | "assignedAgent">, newAgent: string, note: string): Promise<void> => {
+    if (!isApiSessionActive() || !isRealLeadId(lead.id)) throw new Error("Lead not found.");
+    const realAgent = users.find(u => u.name === newAgent);
+    if (!realAgent) throw new Error(`No team member named "${newAgent}".`);
+    const saved = mapApiLeadToFrontendLead(await apiReassignLead(lead.id, realAgent.id, note));
 
     addNotification({
       system: "CRM",
       category: "GENERAL",
       title: "Lead Reassigned",
-      message: `${lead.name} moved from ${previousAgent} to ${newAgent}.`,
+      message: `${lead.name} moved from ${saved.previousAgent ?? lead.assignedAgent} to ${newAgent}.`,
       leadId: lead.id
     });
   };
 
   const updateLeadNote = async (leadId: string, note: string): Promise<Lead | null> => {
-    let updated: Lead | null = null;
-    if (isApiSessionActive() && isRealLeadId(leadId)) {
-      updated = mapApiLeadToFrontendLead(await apiUpdateLeadNote(leadId, note));
-    }
-    setAllLeads(prev => prev.map(l => (l.id === leadId
-      ? (updated ? { ...l, ...updated } : {
-          ...l,
-          notes: note,
-          notesUpdatedAt: new Date().toISOString(),
-          notesUpdatedBy: currentUser?.name,
-          logs: [...l.logs, { timestamp: new Date().toISOString(), message: `Note: ${note}`, user: currentUser?.name || "System" }]
-        })
-      : l)));
-    return updated;
+    if (!isApiSessionActive() || !isRealLeadId(leadId)) throw new Error("Lead not found.");
+    return mapApiLeadToFrontendLead(await apiUpdateLeadNote(leadId, note));
   };
 
   const connectMeta = async () => {
@@ -2549,31 +2329,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       if (!isDataCalling) setProperties(prev => prev.filter(p => p.id !== newProp.id)); // roll back — it was never actually saved
       return { success: false, error: err instanceof Error ? err.message : "Could not create the property. Please try again." };
-    }
-  };
-
-  // Add Resale
-  const addResaleUnit = (unitData: Omit<ResaleUnit, "id">) => {
-    const newUnit: ResaleUnit = {
-      ...unitData,
-      id: `resale-${Date.now()}`
-    };
-    setResaleUnits(prev => [...prev, newUnit]);
-
-    if (isApiSessionActive()) {
-      apiCreateResaleUnit({
-        propertyName: newUnit.property,
-        builder: newUnit.builder || undefined,
-        location: newUnit.location || undefined,
-        price: newUnit.price || undefined,
-        description: newUnit.description || undefined,
-        listedBy: newUnit.listedBy || undefined,
-        contactNumber: newUnit.contactNumber || undefined
-      })
-        .then((created) => {
-          setResaleUnits(prev => prev.map(u => (u.id === newUnit.id ? mapApiResaleUnitToFrontend(created) : u)));
-        })
-        .catch((err) => console.warn("Could not persist new resale unit to the database:", err));
     }
   };
 
@@ -2736,13 +2491,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Finance actions
   const verifyKYC = (leadId: string) => {
-    setAllLeads(prev => prev.map(l => l.id === leadId ? { ...l, kycVerified: true } : l));
-    const lead = allLeads.find(l => l.id === leadId);
     addNotification({
       system: "FINANCE",
       category: "KYC",
       title: "KYC Document Verified",
-      message: `${lead?.name || "Lead"}'s KYC document has been verified. Invoice generation unlocked.`,
+      message: "The lead's KYC document has been verified. Invoice generation unlocked.",
       link: "/dashboard/finance?tab=billing"
     });
 
@@ -2753,7 +2506,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addInvoice = (leadId: string, clientName: string, baseAmount: number, projectName?: string) => {
     // invoices.lead_id is NOT NULL in the schema — an invoice with no real lead can't be persisted.
-    if (!allLeads.some(l => l.id === leadId)) {
+    if (!leadId) {
       return { success: false, error: "Select a lead for this invoice." };
     }
 
@@ -2863,24 +2616,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteLead = (id: string) => {
-    setAllLeads(prev => prev.filter(l => l.id !== id));
     if (isApiSessionActive() && isRealLeadId(id)) {
       apiDeleteLead(id).catch((err) => console.warn("Could not delete lead from the database:", err));
     }
   };
 
-  const removeLeadsLocally = (leadIds: string[]) => {
-    const removed = new Set(leadIds);
-    setAllLeads(prev => prev.filter(l => !removed.has(l.id)));
-  };
-
-  const removeFromDataCallingLocally = (leadIds: string[]) => {
-    const hidden = new Set(leadIds);
-    setAllLeads(prev => prev.map(l => (hidden.has(l.id) ? { ...l, removedFromDataCalling: true } : l)));
-  };
-
   const editLead = (id: string, updatedFields: Partial<Lead>) => {
-    setAllLeads(prev => prev.map(l => l.id === id ? { ...l, ...updatedFields } : l));
     if (isApiSessionActive() && isRealLeadId(id)) {
       apiEditLead(id, {
         name: updatedFields.name,
@@ -2967,35 +2708,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsSyncing(false);
   };
 
-  // Data Calling (bulk-uploaded cold-outreach contact lists) is a separate
-  // pipeline from the rest of the CRM's real, ad-driven leads. A lead still
-  // sitting untouched (source "Bulk Upload") shows ONLY on Data Calling —
-  // everywhere else (Leads dashboard, Reports, Campaign Analytics totals,
-  // etc.) shows everything BUT those. Once a Data Calling lead is promoted
-  // (Connected + Qualified — see leads.service.ts, source flips to "Data"),
-  // it starts showing in the main CRM's `leads` too, but it does NOT
-  // disappear from Data Calling's own Qualified Leads list — an admin
-  // working that page needs to see which of their uploads actually
-  // converted, drill into it, etc. `subSource` (the purchased-dataset
-  // label, e.g. "Kashmiri Data") is set once at upload time and never
-  // cleared, including through promotion, so "has a subSource" is the
-  // stable "this lead came from Data Calling" signal — unlike `source`,
-  // which is deliberately allowed to change. Every other page in the app
-  // already just destructures `leads` from context, so this one split is
-  // the only place that needs to know about any of this.
-  // Same rule as the server's ON_LEADS_PAGE_SQL (qualifiedLeads.ts): a Data
-  // Calling lead (has a subSource) shows here only once Connected + Qualified,
-  // or revived by a fresh enquiry — not just because its source changed.
-  const leads = useMemo(
-    () => allLeads.filter(l =>
-      l.source !== "Bulk Upload" &&
-      (!l.subSource || !!l.revivedAt || (l.callStatus === "Connected" && l.callSubStatus === "Qualified"))
-    ),
-    [allLeads]
-  );
-  // A lead removed from Data Calling but kept in Leads (migration 065) isn't listed here.
-  const dataCallingLeads = useMemo(() => allLeads.filter(l => !!l.subSource && !l.removedFromDataCalling), [allLeads]);
-
   return (
     <AppContext.Provider
       value={{
@@ -3018,11 +2730,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showLoginSplash,
         setShowLoginSplash,
         setActiveSystem,
-        leads,
-        dataCallingLeads,
         properties,
-        resaleUnits,
         pendingTasks,
+        pendingTasksLoading,
         attendanceRecords,
         reimbursements,
         timesheets,
@@ -3072,7 +2782,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         connectMeta,
         disconnectMeta,
         addProperty,
-        addResaleUnit,
         addReimbursementClaim,
         approveClaim,
         rejectClaim,
@@ -3088,8 +2797,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addTeamMember,
         deactivateTeamMember,
         deleteLead,
-        removeLeadsLocally,
-        removeFromDataCallingLocally,
         editLead,
         deleteProperty,
         editProperty,
