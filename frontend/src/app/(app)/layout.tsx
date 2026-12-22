@@ -256,7 +256,7 @@ function checkUserAccess(user: { role: string; email?: string; department?: stri
   }
 
   return true;
-} // Properties, Resale, Reports, Organization are open to other departments
+} // Properties, Reports, Organization are open to other departments
 
 // Matches resolveNotificationSoundKind in lib/notificationSound.ts — the
 // server picks the same channel id per category/system when it sends a push

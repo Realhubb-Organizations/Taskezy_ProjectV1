@@ -22,7 +22,7 @@ import { PendingTask } from "@/lib/salesPendingTasks";
 // carries ?agent=&tab=&type= so this page lists exactly what was counted;
 // the date range then narrows it by task due date.
 function AgentTasksView() {
-  const { pendingTasks, currentUser, updateLeadStatus, isDataLoading } = useApp();
+  const { pendingTasks, pendingTasksLoading, currentUser, updateLeadStatus, isDataLoading } = useApp();
   const { toast, prompt: promptDialog } = useDialog();
   const params = useSearchParams();
   const agent = params.get("agent") || "";
@@ -103,7 +103,7 @@ function AgentTasksView() {
           { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo },
           status
         )}
-        isLoading={isDataLoading}
+        isLoading={isDataLoading || pendingTasksLoading}
       />
 
       <LeadDetailDrawer

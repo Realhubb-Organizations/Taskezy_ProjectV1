@@ -39,12 +39,6 @@ beforeEach(async () => {
   asked = [];
 });
 
-test("the full lead download asks for the latest history entry only", async () => {
-  await api.apiListAllLeads();
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].searchParams.get("history"), "latest");
-});
-
 test("a page of the Leads table asks for the latest history entry only", async () => {
   await api.apiListLeadsPage(1, 10, { status: ["NEW_LEAD"] });
   assert.equal(asked[0].searchParams.get("history"), "latest");

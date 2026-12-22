@@ -150,7 +150,6 @@ export default function LeadDashboard() {
     reassignLead,
     isDataLoading,
     leadsChangedSignal,
-    removeLeadsLocally,
     recordCallEnded,
     recordWhatsAppOpened,
     bulkImportLeads
@@ -1086,8 +1085,8 @@ export default function LeadDashboard() {
   // "Already assigned to this agent" / UNASSIGNED->NEW_LEAD promotion are
   // both handled inside leads.service.ts's bulkReassignLeads now, so they
   // don't need their own pre-filter or second call here. Every moved lead
-  // still broadcasts leads-changed same as before, picked up by AppContext's
-  // existing per-lead refetch listener without an explicit refetch here.
+  // still announces the change, and this table refetches through
+  // leadsChangedSignal without an explicit refetch here.
   // Several assignees: the leads are dealt out evenly (splitEvenly) and
   // sent as one bulk-reassign job per assignee, results added together.
   const confirmBulkAssign = async () => {
@@ -1286,19 +1285,16 @@ export default function LeadDashboard() {
     setDeleteError("");
     const ids = deleteTarget.ids;
     try {
-      let removedIds = ids;
       if (ids.length === 1) {
         await apiDeleteLead(ids[0]);
         setSuccessMsg(`Deleted lead${deleteTarget.names[0] ? `: ${deleteTarget.names[0]}` : ""}.`);
       } else {
         const res = await apiBulkDeleteLeads(ids);
-        removedIds = ids.filter(id => !res.blocked.some(b => b.id === id));
         const skippedMsg = res.blocked.length > 0
           ? ` ${res.blocked.length} skipped because they have invoices.`
           : "";
         setSuccessMsg(`Deleted ${res.deleted} lead${res.deleted === 1 ? "" : "s"}.${skippedMsg}`);
       }
-      removeLeadsLocally(removedIds);
       setTimeout(() => setSuccessMsg(""), 4000);
       clearSelected(ids);
       if (selectedLead && ids.includes(selectedLead.id)) setSelectedLead(null);
@@ -1754,7 +1750,7 @@ export default function LeadDashboard() {
                     >
                       <span className="text-[12.5px] font-normal text-slate-500">{s.label}</span>
                 <span className="flex items-center justify-between mt-1.5">
-                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{isDataLoading ? <LineSkeleton width={36} height={18} /> : s.value}</span>
+                  <span className={`text-[20px] leading-7 font-bold ${s.color}`}>{!serverStats && (isDataLoading || serverLeadsLoading) ? <LineSkeleton width={36} height={18} /> : s.value}</span>
                   <ChevronRight className={`h-3 w-3 text-slate-600 shrink-0 transition-transform ${isActive ? "rotate-90 text-blue-500" : ""}`} />
                 </span>
                     </button>

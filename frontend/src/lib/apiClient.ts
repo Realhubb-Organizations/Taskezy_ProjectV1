@@ -8,7 +8,6 @@
 import type { LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { accessChangeBetween, saveAccessChange } from "./accessChange";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "./qualifiedLeads";
-import { waitOutRateLimit } from "./rateLimitWait";
 import { cachedRead, clearReadCache } from "./readCache";
 import type { DataTopic } from "./liveRefresh";
 import type { LeadPageCounts, LeadPageCountsPart } from "./leadPageCounts";
@@ -177,7 +176,7 @@ async function requestWithMeta<T>(
   });
 
   // Unlike request() above, this had no refresh-and-retry at all — an
-  // expired token meant apiListAllLeads's page loop (the only caller)
+  // expired token meant a paged loop (the old full lead download)
   // threw outright instead of transparently refreshing, same bug class as
   // the de-duplicated refreshAccessToken() above just for a different code
   // path.
@@ -405,40 +404,8 @@ export interface ApiLeadRow {
   log_count?: number;
 }
 
-// Pages through every lead and concatenates the results, as a bridge until the
-// frontend's filter/search UI (which currently assumes the full dataset is in
-// memory) is reworked for real server-side pagination — see Taskezy-Server/README.md
-// and the 2026-07-21+ IMPLEMENTATIONS.md entry for why. The server deliberately
-// caps pageSize at 500 (see leads.schema.ts) — that's a real safety limit, not
-// something to raise just to fetch everything in one request, so this loops
-// instead; 500 (not the old 100) keeps that loop to a reasonable handful of
-// round trips at this system's current ~9k leads instead of ~90+. Now runs
-// in the background after login/session-restore rather than blocking either
-// (see AppContext's isDataLoading) — revisit (build real per-page
-// server-side pagination) once the lead count grows enough that even a
-// background "fetch everything" stops being viable.
-const MAX_PAGE_SIZE = 500;
-
-export async function apiListAllLeads(): Promise<ApiLeadRow[]> {
-  const all: ApiLeadRow[] = [];
-  let page = 1;
-  const startedIn = signOutCount;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const { data, meta } = await waitOutRateLimit(() => {
-      stopIfSignedOutSince(startedIn); // the wait can outlast the session
-      return requestWithMeta<ApiLeadRow>(`/api/v1/leads?page=${page}&pageSize=${MAX_PAGE_SIZE}&history=latest`);
-    });
-    all.push(...data);
-    if (!meta || page >= meta.totalPages) break;
-    page += 1;
-  }
-  return all;
-}
-
-// Real server-side pagination for the admin Leads table — the thing the
-// comment above this function was always meant to be replaced by once the
-// "fetch everything" loop stopped being viable. Mirrors
+// Real server-side pagination for the admin Leads table (it replaced the
+// old "fetch every lead" loop). Mirrors
 // leads.schema.ts's listLeadsQuerySchema exactly: status/assignedAgentId/
 // campaign are repeated-query-param multi-selects, dateFrom/dateTo are
 // plain YYYY-MM-DD bounds the caller computes from whichever date-range
@@ -1308,7 +1275,7 @@ export interface ApiPropertyRow {
 const MAX_PROPERTY_PAGE_SIZE = 500;
 
 // Pages through every property and concatenates the results — the same
-// "fetch everything" bridge apiListAllLeads is for leads, kept for
+// "fetch everything" bridge the old full lead download used, kept for
 // AppContext's bulk load, which other features (AddLeadModal's property
 // picker, LeadDashboard's property filter, AddPropertyModal) still read as
 // one full array. Properties are headcount/inventory-bounded (far smaller
@@ -1519,93 +1486,6 @@ export function apiEditProperty(propertyId: string, input: Partial<PropertyApiIn
 
 export function apiDeleteProperty(propertyId: string): Promise<{ deleted: boolean }> {
   return request<{ deleted: boolean }>(`/api/v1/properties/${propertyId}`, { method: "DELETE" });
-}
-
-// --- Resale units ---
-export interface ApiResaleUnitRow {
-  id: string;
-  property_name: string;
-  builder: string | null;
-  location: string | null;
-  price: string | null;
-  description: string | null;
-  listed_by: string | null;
-  contact_number: string | null;
-}
-// Server caps pageSize at 500 (see resale-units.routes.ts) — a real safety
-// limit, not something to raise just to fetch everything in one request.
-const MAX_RESALE_UNIT_PAGE_SIZE = 500;
-
-// Pages through every resale unit and concatenates the results — same
-// "fetch everything" bridge as apiListProperties, kept for AppContext's bulk
-// load (other features read the full resaleUnits array from context).
-export async function apiListResaleUnits(): Promise<ApiResaleUnitRow[]> {
-  const all: ApiResaleUnitRow[] = [];
-  let page = 1;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const { data, meta } = await requestWithMeta<ApiResaleUnitRow>(`/api/v1/resale-units?page=${page}&pageSize=${MAX_RESALE_UNIT_PAGE_SIZE}`);
-    all.push(...data);
-    if (!meta || page >= meta.totalPages) break;
-    page += 1;
-  }
-  return all;
-}
-
-// Real server-side pagination for the admin Resale Units table — mirrors
-// apiListLeadsPage's shape. search matches property/builder/location,
-// builder matches the page's existing Builder dropdown exactly ("All" means
-// omit this field entirely).
-export interface ResaleUnitListFilters {
-  search?: string;
-  builder?: string;
-}
-
-function buildResaleUnitFilterParams(filters: ResaleUnitListFilters): URLSearchParams {
-  const params = new URLSearchParams();
-  if (filters.search) params.set("search", filters.search);
-  if (filters.builder) params.set("builder", filters.builder);
-  return params;
-}
-
-export interface ResaleUnitsPageResult {
-  rows: ApiResaleUnitRow[];
-  page: number;
-  pageSize: number;
-  totalCount: number;
-  totalPages: number;
-}
-
-export async function apiListResaleUnitsPage(
-  page: number,
-  pageSize: number,
-  filters: ResaleUnitListFilters = {}
-): Promise<ResaleUnitsPageResult> {
-  const params = buildResaleUnitFilterParams(filters);
-  params.set("page", String(page));
-  params.set("pageSize", String(pageSize));
-  const { data, meta } = await requestWithMeta<ApiResaleUnitRow>(`/api/v1/resale-units?${params.toString()}`);
-  return {
-    rows: data,
-    page: meta?.page ?? page,
-    pageSize: meta?.pageSize ?? pageSize,
-    totalCount: meta?.totalCount ?? data.length,
-    totalPages: meta?.totalPages ?? 1
-  };
-}
-
-export interface CreateResaleUnitApiInput {
-  propertyName: string;
-  builder?: string;
-  location?: string;
-  price?: string;
-  description?: string;
-  listedBy?: string;
-  contactNumber?: string;
-}
-
-export function apiCreateResaleUnit(input: CreateResaleUnitApiInput): Promise<ApiResaleUnitRow> {
-  return request<ApiResaleUnitRow>("/api/v1/resale-units", { method: "POST", body: JSON.stringify(input) });
 }
 
 // --- Followups ---
@@ -1851,7 +1731,7 @@ export interface ApiAttendanceRow {
 const MAX_ATTENDANCE_PAGE_SIZE = 500;
 
 // Pages through every attendance_view row and concatenates the results —
-// same "fetch everything" bridge as apiListAllLeads/apiListResaleUnits, kept
+// same "fetch everything" bridge as apiListProperties, kept
 // for AppContext's bulk load (other features, e.g. home/page.tsx's simple
 // counts, read the full attendanceRecords array from context). The HRMS
 // page's own attendance report table uses apiListAttendancePage below
@@ -2059,7 +1939,7 @@ export interface ApiNotificationRow {
   created_at: string;
 }
 // Pages through every notification and concatenates the results — same
-// bridge pattern as apiListAllLeads, now that GET
+// bridge pattern as apiListProperties, now that GET
 // /notifications has real LIMIT/OFFSET pagination (see notifications.routes.ts)
 // instead of one unbounded SELECT. notifications is one of the fastest-
 // growing, zero-cap tables in this schema (broadcast rows accumulate
@@ -2683,7 +2563,7 @@ const MAX_TIMESHEET_PAGE_SIZE = 500;
 
 // Pages through every timesheet row (every employee's, for ADMIN/FINANCE —
 // same role-based scoping the endpoint always enforced) and concatenates the
-// results — same "fetch everything" bridge as apiListAllLeads/
+// results — same "fetch everything" bridge as apiListProperties/
 // apiListAttendance, kept for AppContext's bulk load (other features, e.g.
 // home/page.tsx's presentTodayCount/pendingRegularizations, read the full
 // timesheets array from context). The HRMS page's own detailed tables use

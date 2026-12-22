@@ -77,7 +77,7 @@ function ComingSoonRibbon() {
 }
 
 export default function HomePage() {
-  const { leads, currentUser, invoices, reimbursements, timesheets, adSpendRecords, isDataLoading, users } = useApp();
+  const { currentUser, invoices, reimbursements, timesheets, adSpendRecords, isDataLoading, users } = useApp();
 
   const now = new Date();
   const sevenDaysAgo = new Date(now);
@@ -124,6 +124,14 @@ export default function HomePage() {
   const spendLast7Days = adSpendRecords.filter(r => isWithinLast7Days(r.date)).reduce((s, r) => s + r.spend, 0);
   const leadsGenLast7Days = adSpendRecords.filter(r => isWithinLast7Days(r.date)).reduce((s, r) => s + r.leadsGenerated, 0);
   const avgCplLast7Days = leadsGenLast7Days > 0 ? spendLast7Days / leadsGenLast7Days : 0;
+  // Finance card's Bookings: Booked leads on the Leads page, counted on the
+  // server (scoped to what this person can see, same as their Leads page).
+  const [bookingsCount, setBookingsCount] = useState<number | null>(null);
+  useEffect(() => {
+    apiGetLeadStats({ status: ["BOOKED"], excludeBulkUpload: true })
+      .then(stats => setBookingsCount(stats.totalLeads))
+      .catch(() => {});
+  }, [leadsLive]);
   const [pendingFollowUps, setPendingFollowUps] = useState<number | null>(null);
   useEffect(() => {
     apiListFollowupsPage(1, 1, { status: ["UPCOMING"] })
@@ -149,7 +157,6 @@ export default function HomePage() {
   // reimbursement claims.
   const invoicesLast7Days = invoices.filter(i => isWithinLast7Days(i.createdAt));
   const propertiesInvoicedLast7Days = new Set(invoicesLast7Days.map(i => i.projectName).filter(Boolean)).size;
-  const bookingsCount = leads.filter(l => l.status === "Booked").length;
 
   return (
     <div className="pb-4 sm:-mt-2 lg:-mt-3.5 animate-fade-in">
@@ -238,7 +245,7 @@ export default function HomePage() {
             </Metric>
             <div className="mt-5 grid grid-cols-3 gap-3">
               <Stat label="Bookings">
-                <Metric loading={isDataLoading} className={VALUE}>{bookingsCount}</Metric>
+                <Metric loading={bookingsCount === null} className={VALUE}>{bookingsCount}</Metric>
               </Stat>
               <Stat label="Transactions">
                 <Metric loading={isDataLoading} className={VALUE}>{invoices.length}</Metric>

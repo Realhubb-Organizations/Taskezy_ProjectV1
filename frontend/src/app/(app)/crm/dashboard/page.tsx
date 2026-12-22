@@ -41,7 +41,7 @@ export default function CrmDashboardPage() {
 }
 
 function TeamDashboard() {
-  const { properties, users, currentUser, addLead, pendingTasks, isDataLoading, bulkImportLeads } = useApp();
+  const { properties, users, currentUser, addLead, pendingTasks, pendingTasksLoading, isDataLoading, bulkImportLeads } = useApp();
   const { toast } = useDialog();
 
   // Opens on All Time (every role) so the cards' Total/New Leads match the
@@ -332,14 +332,14 @@ function TeamDashboard() {
             { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo },
             status
           )}
-          isLoading={isDataLoading}
+          isLoading={isDataLoading || pendingTasksLoading}
         />
       ) : (
         // Admin / Manager: team-wide task counts per agent (All Task /
         // Pending Task), then the same open tasks charted by due date and
         // by task type.
         <>
-          <TeamTasksTable pendingTasks={rangedTasks} teamMembers={agentsList} tab={teamTaskTab} onTabChange={setTeamTaskTab} isLoading={isDataLoading} rangeLabel={rangeLabel} dateBounds={serverDateBounds()} />
+          <TeamTasksTable pendingTasks={rangedTasks} teamMembers={agentsList} tab={teamTaskTab} onTabChange={setTeamTaskTab} isLoading={isDataLoading || pendingTasksLoading} rangeLabel={rangeLabel} dateBounds={serverDateBounds()} />
           <TaskInsightsCharts pendingTasks={rangedTasks} agents={chartAgents} tab={teamTaskTab} />
         </>
       )}

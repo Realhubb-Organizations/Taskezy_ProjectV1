@@ -184,13 +184,11 @@ export default function DataCallingPage() {
 
 function DataCallingPageContent() {
   // Data Calling is the bulk-uploaded cold-outreach pipeline, kept separate
-  // from the rest of the CRM's real, ad-driven leads — dataCallingLeads is
-  // the ONLY-bulk-upload view AppContext derives for exactly this page (see
-  // AppContext.tsx), aliased to `leads` here so the rest of this large file
-  // needs no other changes.
+  // from the rest of the CRM's real, ad-driven leads. Every list here (table,
+  // card lists, analytics) is loaded from the server, page by page.
   const {
-    dataCallingLeads: leads, leads: mainLeads, properties, users, currentUser, activeRole, updateLeadStatus,
-    bulkImportLeads, removeLeadsLocally, removeFromDataCallingLocally, recordCallEnded, recordWhatsAppOpened
+    properties, users, currentUser, activeRole, updateLeadStatus,
+    bulkImportLeads, recordCallEnded, recordWhatsAppOpened
   } = useApp();
   const { toast, confirm } = useDialog();
   // HR sees the admin's page but changes nothing (lib/viewOnlyAccess.ts).
@@ -329,7 +327,6 @@ function DataCallingPageContent() {
   }, [perfOpen]);
 
   const { liveVersion: callsLiveVersion } = useLiveRefresh("leads");
-  const leadById = useMemo(() => new Map(leads.map(l => [l.id, l])), [leads]);
 
   // The cards are counted on the server (reports' data-calling summary), with
   // the rules this page used to count by: Total by upload day, results by the
@@ -472,7 +469,9 @@ function DataCallingPageContent() {
     : 0;
 
   // Ask the table, the card list and the filter choices again after this
-  // person's own delete or Set Property.
+  // person's own change (delete, Set Property, call result, status,
+  // reassign, note, property), so it shows at once rather than with the
+  // live refresh a second or so later.
   const [tableRefresh, setTableRefresh] = useState(0);
   const reloadTable = () => { markReadCacheOld(["leads"]); setTableRefresh(k => k + 1); };
 
@@ -746,28 +745,23 @@ function DataCallingPageContent() {
       // A lead that's also in Leads (qualified) is only removed from Data
       // Calling here — it stays in Leads (the server decides, migration 065).
       let removedIds = ids;
-      let keptInLeads: string[] = [];
       if (ids.length === 1) {
         const res = await apiDeleteLead(ids[0], { fromDataCalling: true });
         const name = deleteTarget.name ? `: ${deleteTarget.name}` : "";
         if (res.removedFromDataCalling) {
-          keptInLeads = ids;
           toast(`Removed from Data Calling${name}. It's still in Leads.`, "success");
         } else {
           toast(`Deleted lead${name}.`, "success");
         }
       } else {
         const res = await apiBulkDeleteLeads(ids, { fromDataCalling: true });
-        keptInLeads = res.removedFromDataCalling ?? [];
+        const keptInLeads = res.removedFromDataCalling ?? [];
         removedIds = ids.filter(id => !res.blocked.some(b => b.id === id));
         const parts = [`Deleted ${res.deleted} lead${res.deleted === 1 ? "" : "s"}.`];
         if (keptInLeads.length > 0) parts.push(`${keptInLeads.length} removed from Data Calling only (still in Leads).`);
         if (res.blocked.length > 0) parts.push(`${res.blocked.length} skipped because they have invoices.`);
         toast(parts.join(" "), res.blocked.length > 0 ? "warning" : "success");
       }
-      const kept = new Set(keptInLeads);
-      removeLeadsLocally(removedIds.filter(id => !kept.has(id)));
-      removeFromDataCallingLocally(keptInLeads);
       reloadTable();
       setSelectedIds(prev => {
         const next = new Set(prev);
@@ -826,15 +820,13 @@ function DataCallingPageContent() {
   // Every Call Status change opens the shared "Update Call Status" popup
   // (components/crm/useCallStatusUpdate.tsx) instead of committing straight
   // from the row.
-  const { openCallStatusChange, callStatusModal } = useCallStatusUpdate();
+  const { openCallStatusChange, callStatusModal } = useCallStatusUpdate({ onSaved: reloadTable });
 
   const copyToClipboard = (text: string) => {
     if (text) navigator.clipboard?.writeText(text).catch(() => {});
   };
 
-  // A row shows the page's freshest copy of the lead once the full list has
-  // it, so the person's own changes show at once.
-  const paginatedLeads = useMemo(() => table.rows.map(r => leadById.get(r.id) ?? r), [table.rows, leadById]);
+  const paginatedLeads = table.rows;
   const totalPages = Math.max(1, Math.ceil(table.totalCount / rowsPerPage));
   const currentPageClamped = Math.min(currentPage, totalPages);
   // Fewer leads than the page shown (after a delete or a change): go to the last page that has rows.
@@ -885,14 +877,12 @@ function DataCallingPageContent() {
   // result after a reassignment); a deleted one has nothing to open.
   const openAnalyticsLead = async (row: DataCallingAnalyticsLeadRow) => {
     if (row.deleted) return;
-    let base = mainLeads.find(l => l.id === row.id) ?? leadById.get(row.id);
-    if (!base) {
-      try {
-        base = mapApiLeadToFrontendLead(await apiGetLead(row.id));
-      } catch {
-        toast("Could not open this lead. Please try again.", "error");
-        return;
-      }
+    let base: Lead;
+    try {
+      base = mapApiLeadToFrontendLead(await apiGetLead(row.id));
+    } catch {
+      toast("Could not open this lead. Please try again.", "error");
+      return;
     }
     if (base.assignedAgentId === row.assignedAgentId) { setSelectedLead(base); return; }
     const { callStatus, callSubStatus } = normalizeCallResult(row.callStatus, row.callSubStatus);
@@ -1165,7 +1155,7 @@ function DataCallingPageContent() {
           last clicked, same pattern as the Campaigns page's drill-down. */}
       {activeTab === "DataCalling" && selectedCategory && (() => {
         const callResultOptions = CALL_RESULT_ORDER.filter(r => (drillResultLabels ?? []).includes(r));
-        const shownLeads = drillList.stale ? [] : drillList.rows.map(r => leadById.get(r.id) ?? r);
+        const shownLeads = drillList.stale ? [] : drillList.rows;
         const shownCount = drillList.totalCount;
         const drillWaiting = (drillList.loading || drillList.stale) && shownLeads.length === 0;
 
@@ -1957,7 +1947,7 @@ function DataCallingPageContent() {
                             )
                           },
                           visibleColumns.date && { key: "date" as const, node: <td className="px-4 py-3.5">{formatDateTime(l.createdAtStr)}</td> },
-                          visibleColumns.notes && { key: "notes" as const, node: <td className="px-4 py-3.5"><LeadNoteCell lead={l} compact={phoneLayout} /></td> },
+                          visibleColumns.notes && { key: "notes" as const, node: <td className="px-4 py-3.5"><LeadNoteCell lead={l} onSaved={reloadTable} compact={phoneLayout} /></td> },
                           visibleColumns.nextCallDate && { key: "nextCallDate" as const, node: <td className="px-4 py-3.5"><NextCallCell next={nextCallFor(l)} /></td> },
                           visibleColumns.property && { key: "property" as const, node: <td className="px-4 py-3.5 [overflow-wrap:anywhere]">{dcPropertyOf(l) || "—"}</td> },
                           visibleColumns.dataCallSource && {
@@ -2162,7 +2152,13 @@ function DataCallingPageContent() {
         lead={selectedLead}
         isOpen={selectedLead !== null}
         onClose={() => setSelectedLead(null)}
-        onUpdateStatus={updateLeadStatus}
+        onUpdateStatus={async (leadId, status, kycDocName) => {
+          await updateLeadStatus(leadId, status, kycDocName);
+          reloadTable();
+        }}
+        onReassigned={reloadTable}
+        onNoteSaved={reloadTable}
+        onPropertySaved={reloadTable}
       />
 
       {/* RNR needs a next-call date (scheduled via the same follow-up
