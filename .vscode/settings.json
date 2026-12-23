@@ -7,7 +7,7 @@
             "port": 5433,
             "driver": "PostgreSQL",
             "name": "sql_conn",
-            "database": "mydb",
+            "database": "taskezy_service",
             "username": "postgres",
             "password": "yourpassword"
         }
