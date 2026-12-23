@@ -15,6 +15,7 @@ import { SearchableMultiSelect } from "@/components/ui/SearchableDropdown";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { formatCurrency } from "@/lib/reportMetrics";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { canLoadAdSpend, useAdSpendCampaigns } from "@/lib/useAdSpend";
 import {
   apiGetDistinctCampaigns,
   apiGetMarketingProjectStats,
@@ -89,7 +90,7 @@ const siteVisitColumns = (leads: LeadLink, visits: VisitLink): ProjectReportColu
 ];
 
 export default function MarketingReports({ dateRange, onDateRangeChange }: { dateRange: DateRange; onDateRangeChange: (range: DateRange) => void }) {
-  const { properties, users, adSpendRecords, currentUser } = useApp();
+  const { properties, users, currentUser } = useApp();
   // Campaigns filter + Active Campaigns: only with campaign access (Settings > Access Control).
   const canSeeCampaigns = !!currentUser?.canViewCampaigns;
   // The pinned filter row's height, so card headings stick right under it.
@@ -101,8 +102,10 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
   const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (whole teams or individual members)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]);
 
-  // Campaign names from both sides: what the ad platforms report spend for,
-  // and what leads in the CRM are tagged with.
+  // Campaign names from both sides: what the ad platforms report spend for
+  // (the short campaign list, Admin + Marketing only, as before), and what
+  // leads in the CRM are tagged with.
+  const { campaigns: spendCampaigns } = useAdSpendCampaigns(canLoadAdSpend(currentUser));
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
     if (!canSeeCampaigns) return;
@@ -114,12 +117,12 @@ export default function MarketingReports({ dateRange, onDateRangeChange }: { dat
   }, [canSeeCampaigns]);
   const campaignOptions = useMemo(() => {
     const byKey = new Map<string, string>();
-    [...adSpendRecords.map(r => r.accountName), ...leadCampaigns].forEach(name => {
+    [...spendCampaigns.map(c => c.name), ...leadCampaigns].forEach(name => {
       const trimmed = name?.trim();
       if (trimmed && !byKey.has(trimmed.toLowerCase())) byKey.set(trimmed.toLowerCase(), trimmed);
     });
     return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
-  }, [adSpendRecords, leadCampaigns]);
+  }, [spendCampaigns, leadCampaigns]);
 
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
 

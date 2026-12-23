@@ -28,19 +28,60 @@ const marketingOnly = requireAdminOrDepartment("MARKETING");
 const marketingOrHr = requireAdminOrDepartment("MARKETING", "HR");
 adSpendRouter.use((req, res, next) => (req.path === "/marketing-project-stats" ? marketingOrHr : marketingOnly)(req, res, next));
 
+const campaignLeadStatsQuerySchema = z.object({
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateFrom must be YYYY-MM-DD").optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateTo must be YYYY-MM-DD").optional()
+});
+
+interface AdSpendRow { id: string; platform: string; account_name: string; spend_date: string; campaign_status: string | null }
+
+// Every campaign-day row, oldest day first. The routes below filter or add up
+// this same list rather than asking the database differently, so rows of one
+// day keep the order the website has always seen them in (the database gives
+// same-day rows in no fixed order otherwise).
+// ponytail: reads every row (~2k on live) per call; move the date filter into SQL if this grows past ~100k.
+async function listAdSpendRows(): Promise<AdSpendRow[]> {
+  const { rows } = await query<AdSpendRow>(
+    `SELECT a.id, a.platform, a.account_name, a.property_id, p.name AS property_name,
+            a.spend_date, a.spend, a.leads_generated, a.impressions, a.clicks, COALESCE(mc.status, gc.status) AS campaign_status
+     FROM ad_spend_records a
+     LEFT JOIN properties p ON p.id = a.property_id
+     LEFT JOIN meta_campaigns mc ON mc.id = a.meta_campaign_id
+     LEFT JOIN google_ads_campaigns gc ON gc.id = a.google_campaign_id
+     ORDER BY a.spend_date`
+  );
+  return rows;
+}
+
+// With dateFrom/dateTo only those days (both inclusive); without them every
+// day, as the Beta app still asks for.
 adSpendRouter.get(
   "/",
+  validate({ query: campaignLeadStatsQuerySchema }),
+  asyncHandler(async (req, res) => {
+    const { dateFrom, dateTo } = req.query as unknown as { dateFrom?: string; dateTo?: string };
+    const rows = await listAdSpendRows();
+    sendOk(res, rows.filter(r => (!dateFrom || r.spend_date >= dateFrom) && (!dateTo || r.spend_date <= dateTo)));
+  })
+);
+
+// One row per campaign name, worked out the way the website did from every
+// row: platform and status from its first row, whether any row is Active, and
+// its newest day. Replaces downloading every row just to know the campaigns.
+adSpendRouter.get(
+  "/campaigns",
   asyncHandler(async (_req, res) => {
-    const { rows } = await query(
-      `SELECT a.id, a.platform, a.account_name, a.property_id, p.name AS property_name,
-              a.spend_date, a.spend, a.leads_generated, a.impressions, a.clicks, COALESCE(mc.status, gc.status) AS campaign_status
-       FROM ad_spend_records a
-       LEFT JOIN properties p ON p.id = a.property_id
-       LEFT JOIN meta_campaigns mc ON mc.id = a.meta_campaign_id
-       LEFT JOIN google_ads_campaigns gc ON gc.id = a.google_campaign_id
-       ORDER BY a.spend_date`
-    );
-    sendOk(res, rows);
+    const byName = new Map<string, { account_name: string; platform: string; campaign_status: string | null; any_active: boolean; last_day: string }>();
+    for (const r of await listAdSpendRows()) {
+      const c = byName.get(r.account_name);
+      if (!c) {
+        byName.set(r.account_name, { account_name: r.account_name, platform: r.platform, campaign_status: r.campaign_status, any_active: r.campaign_status === "ACTIVE", last_day: r.spend_date });
+      } else {
+        c.any_active ||= r.campaign_status === "ACTIVE";
+        if (r.spend_date > c.last_day) c.last_day = r.spend_date;
+      }
+    }
+    sendOk(res, [...byName.values()]);
   })
 );
 
@@ -61,10 +102,31 @@ adSpendRouter.get(
   })
 );
 
-const campaignLeadStatsQuerySchema = z.object({
-  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateFrom must be YYYY-MM-DD").optional(),
-  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dateTo must be YYYY-MM-DD").optional()
-});
+// The same per-ad numbers already added up over all days: one row per ad
+// instead of one per ad per day (Campaign Deep Dive only shows each ad's
+// all-time total). Added in the same order the website added them, first
+// seen first, so every rupee and CPL comes out exactly as before.
+adSpendRouter.get(
+  "/ad-level/totals",
+  asyncHandler(async (_req, res) => {
+    const [metaRows, googleRows] = await Promise.all([listMetaAdLevelSpend(), listGoogleAdLevelSpend()]);
+    const byAd = new Map<string, { platform: string; ad_id: string; ad_name: string | null; creative_name: string | null; ad_type: string | null; ad_set_name: string; campaign_name: string; spend: number; leads_generated: number }>();
+    for (const r of [...metaRows, ...googleRows]) {
+      let ad = byAd.get(r.ad_id);
+      if (!ad) {
+        ad = {
+          platform: r.platform, ad_id: r.ad_id, ad_name: r.ad_name,
+          creative_name: "creative_name" in r ? r.creative_name : null, ad_type: "ad_type" in r ? r.ad_type : null,
+          ad_set_name: r.ad_set_name, campaign_name: r.campaign_name, spend: 0, leads_generated: 0
+        };
+        byAd.set(r.ad_id, ad);
+      }
+      ad.spend += Number(r.spend);
+      ad.leads_generated += r.leads_generated;
+    }
+    sendOk(res, [...byAd.values()]);
+  })
+);
 
 // Mirrors frontend/src/lib/campaignBuilder.ts's QUALIFIED_LEAD_STATUSES/
 // UNQUALIFIED_LEAD_STATUSES/SITE_VISIT_LEAD_STATUSES (DB codes, not the

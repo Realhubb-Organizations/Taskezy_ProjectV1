@@ -59,6 +59,7 @@ import type { LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { DateSortButton } from "@/components/ui/DateSortButton";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
+import { campaignAsRecord, useAdSpendCampaigns, useAdSpendRows, useAdTotals } from "@/lib/useAdSpend";
 import { QUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
 import SettingsButton from "@/components/ui/SettingsButton";
 import { isInPreset, presetBounds, presetForPickedRange, presetFromLabel, type DateBounds, type DatePreset } from "@/lib/datePresets";
@@ -188,7 +189,7 @@ const STATUS_DEFAULT_VISIBLE_COLUMNS: Record<StatusColumnKey, boolean> = {
 };
 
 export default function AdminCampaignsPage() {
-  const { adSpendRecords, adLevelSpendRecords, refetchAdLevelSpend, triggerAdSpendSync, adSpendLoad, adLevelSpendLoad, reloadCampaignData, activeRole } = useApp();
+  const { triggerAdSpendSync, activeRole } = useApp();
   const isAdmin = activeRole === "ADMIN";
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -292,8 +293,7 @@ export default function AdminCampaignsPage() {
   // campaigns actually had activity within the selected Date Range (for the
   // top summary bar only; campaignsList itself stays all-time so the
   // Campaigns tab table / chart / breakdown keep their full history). Typed
-  // generically (just needs a .date) so it works for AdSpendRecord and
-  // AdLevelSpendRecord alike.
+  // generically (just needs a .date).
   const recordInSelectedRange = (r: { date: string }): boolean =>
     isInPreset(r.date, selectedPreset(), appliedCustomRange, today);
 
@@ -311,12 +311,12 @@ export default function AdminCampaignsPage() {
   // Per-campaign lead-derived numbers (totalLeads/qualified/unqualified/
   // siteVisit) now come from the server instead of the bulk leads array —
   // see Taskezy-Server's ad-spend.routes.ts campaign-lead-stats endpoint.
-  // Two independent fetches, matching the two buildCampaignsList call sites
-  // below: one scoped to the current Date Range, one always all-time.
+  // Scoped to the current Date Range (the all-time campaign list needs no
+  // lead counts, see campaignsListAllTime).
   const [scopedLeadStats, setScopedLeadStats] = useState<CampaignLeadStats[]>([]);
-  // Load state of this page's own requests (the campaign lists' are in
-  // AppContext), so a failed one says so instead of showing 0. The last two
-  // are only shown on the Analytics tab.
+  // Load state of this page's lead-count requests (the spend lists' come with
+  // their own, see lib/useAdSpend.ts), so a failed one says so instead of
+  // showing 0. The last two are only shown on the Analytics tab.
   const [statsLoad, setStatsLoad] = useState<Record<"campaigns" | "daily" | "leads" | "statusTable" | "adLeads", LoadState>>({
     campaigns: NO_LOAD_YET, daily: NO_LOAD_YET, leads: NO_LOAD_YET, statusTable: NO_LOAD_YET, adLeads: NO_LOAD_YET
   });
@@ -333,16 +333,20 @@ export default function AdminCampaignsPage() {
     const sameNumbers = statsLoadedFor.current[part] === key;
     setStatsLoad(prev => ({ ...prev, [part]: loadFailed(sameNumbers ? prev[part] : NO_LOAD_YET) }));
   };
+  const [retrySignal, setRetrySignal] = useState(0);
+  // Spend rows of the chosen days only, and the short all-time list of
+  // campaign names with their platform and status. Both refresh when a
+  // Meta/Google sync finishes.
+  const { rows: rangeSpendRecords, load: adSpendLoad } = useAdSpendRows(campaignServerDateBounds(), true, retrySignal);
+  const { campaigns: campaignNames, load: campaignNamesLoad } = useAdSpendCampaigns(true, retrySignal);
   // The list needs the spend rows and the lead counts of the same dates.
   const campaignListLoad = bothLoads(adSpendLoad, statsLoad.campaigns);
-  const leadCountsReady = statsLoad.leads.ready && statsLoad.daily.ready;
-  const [retrySignal, setRetrySignal] = useState(0);
-  const campaignLoads = [adSpendLoad, statsLoad.campaigns, statsLoad.daily, statsLoad.leads];
+  // The lead split by platform/status also needs the campaign name list;
+  // without it every lead would land in "Other"/"Unmatched".
+  const leadCountsReady = statsLoad.leads.ready && statsLoad.daily.ready && campaignNamesLoad.ready;
+  const campaignLoads = [adSpendLoad, campaignNamesLoad, statsLoad.campaigns, statsLoad.daily, statsLoad.leads];
   const isCampaignDataLoading = campaignLoads.some(isLoading);
-  const retryCampaignData = () => {
-    setRetrySignal(n => n + 1);
-    void reloadCampaignData();
-  };
+  const retryCampaignData = () => setRetrySignal(n => n + 1);
   // Live: other people's lead changes AND a completed Meta/Google ad-spend
   // sync cycle (background 6h or manual Sync Now) both refresh this page's
   // numbers — without "adspend", a completed sync only showed up on a
@@ -363,19 +367,6 @@ export default function AdminCampaignsPage() {
   const scopedLeadStatsMap = useMemo(
     () => new Map(scopedLeadStats.map(s => [s.campaign.toLowerCase(), s])),
     [scopedLeadStats]
-  );
-
-  const [allTimeLeadStats, setAllTimeLeadStats] = useState<CampaignLeadStats[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    apiGetCampaignLeadStats()
-      .then(result => { if (!cancelled) setAllTimeLeadStats(result); })
-      .catch(() => { /* leave the previous numbers showing on a transient failure */ });
-    return () => { cancelled = true; };
-  }, [retrySignal]);
-  const allTimeLeadStatsMap = useMemo(
-    () => new Map(allTimeLeadStats.map(s => [s.campaign.toLowerCase(), s])),
-    [allTimeLeadStats]
   );
 
   // Per (campaign, day) spend + lead-category counts + each campaign's
@@ -406,8 +397,8 @@ export default function AdminCampaignsPage() {
   // Dashboard and admin Leads page use for their own Total Leads card, so
   // all three agree.
   const campaignsListResult = useMemo(
-    () => buildCampaignsList(campaignListLoad.ready ? adSpendRecords.filter(recordInSelectedRange) : [], scopedLeadStatsMap),
-    [campaignListLoad.ready, adSpendRecords, scopedLeadStatsMap, appliedCustomRange, dateRange, today]
+    () => buildCampaignsList(campaignListLoad.ready ? rangeSpendRecords.filter(recordInSelectedRange) : [], scopedLeadStatsMap),
+    [campaignListLoad.ready, rangeSpendRecords, scopedLeadStatsMap, appliedCustomRange, dateRange, today]
   );
   const campaignsList: CampaignItem[] = campaignsListResult.items;
   // Pure Meta+Google+Other self-reported total for the same Date Range —
@@ -451,7 +442,8 @@ export default function AdminCampaignsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateRange, appliedCustomRange, campaignFilterActive, campaignFilters, leadsLive, retrySignal]);
 
-  // Same real campaigns, but always all-time — a campaign's status
+  // Every campaign ever synced (the short name list, one row each), always
+  // all-time — a campaign's status
   // (Active/Pause/Stopped) and platform are snapshot properties of the
   // campaign itself, not something that should flip depending on which
   // date window happens to be selected, so classification (campaignByName
@@ -459,9 +451,10 @@ export default function AdminCampaignsPage() {
   // "was it Active within just this range." Also seeds the Campaign Type/
   // Status breakdown's checkboxes so a type never disappears from the list
   // just because it had no activity in the current range.
+  // Only its name, platform and status are read, so no lead counts are needed.
   const campaignsListAllTime: CampaignItem[] = useMemo(
-    () => buildCampaignsList(adSpendRecords, allTimeLeadStatsMap).items,
-    [adSpendRecords, allTimeLeadStatsMap]
+    () => buildCampaignsList(campaignNames.map(campaignAsRecord), new Map()).items,
+    [campaignNames]
   );
 
   // Shared campaign-name lookup — sourced from the all-time list so a
@@ -674,6 +667,8 @@ export default function AdminCampaignsPage() {
   const typeBreakdownPlatformLeadsTotal = typeBreakdown.filter(t => isTypeChecked(t.type)).reduce((acc, t) => acc + t.platformLeads, 0);
 
   const chartData = useMemo(() => {
+    // Same reason as leadCountsReady: no name list, no honest split.
+    if (!campaignNamesLoad.ready) return [];
     const includedPlatforms = new Set(
       typeGroupBy === "Platform" ? typeBreakdown.filter(t => isTypeChecked(t.type)).map(t => t.type) : null
     );
@@ -683,7 +678,7 @@ export default function AdminCampaignsPage() {
 
     const byDate: Record<string, { spend: number; leads: number }> = {};
 
-    adSpendRecords.forEach(r => {
+    rangeSpendRecords.forEach(r => {
       if (!recordInSelectedRange(r)) return;
       if (typeGroupBy === "Platform") {
         if (!includedPlatforms.has(r.platform)) return;
@@ -731,7 +726,7 @@ export default function AdminCampaignsPage() {
         : `${d.toLocaleDateString("en-GB", { day: "2-digit" })} ${d.toLocaleDateString("en-GB", { month: "short" })}, ${d.getFullYear()}`;
       return { date, label, spend: byDate[date].spend, leads: byDate[date].leads };
     });
-  }, [adSpendRecords, campaignByName, campaignDailyStatsFiltered, chartCategory, typeGroupBy, selectedChartTypes, typeBreakdown, dateRange, appliedCustomRange, today]);
+  }, [campaignNamesLoad.ready, rangeSpendRecords, campaignByName, campaignDailyStatsFiltered, chartCategory, typeGroupBy, selectedChartTypes, typeBreakdown, dateRange, appliedCustomRange, today]);
 
   const chartSpendAverage = chartData.length === 0 ? 0 : chartData.reduce((acc, c) => acc + c.spend, 0) / chartData.length;
   const chartLeadsAverage = chartData.length === 0 ? 0 : chartData.reduce((acc, c) => acc + c.leads, 0) / chartData.length;
@@ -776,9 +771,10 @@ export default function AdminCampaignsPage() {
   // Manual "Sync" button — wakes the real Meta/Google ad-level sync jobs
   // early instead of waiting for their 6h interval. Does not bypass either
   // platform's real rate limits (Meta's ad-account Insights limit in
-  // particular), so it can take a while to fully land — poll for new rows
-  // landing for a few minutes afterward rather than expecting an instant
-  // result, and let the admin re-trigger any time.
+  // particular), so it can take a while to fully land. Each platform's sync
+  // announces "adspend" when it finishes, and this page's spend lists and
+  // per-ad numbers refresh on their own then, so nothing is downloaded again
+  // while waiting. The button shows "Syncing…" for 3 minutes, as before.
   const [adSyncStatus, setAdSyncStatus] = useState<"idle" | "syncing">("idle");
   const [adSyncNote, setAdSyncNote] = useState<string | null>(null);
   const handleAdSpendSync = async () => {
@@ -795,25 +791,7 @@ export default function AdminCampaignsPage() {
           ? "Already synced recently — try again in a few minutes."
           : "A sync from an earlier trigger is still running — refreshing with whatever has landed so far."
       );
-      let pollsLeft = 9; // ~3 minutes of polling at 20s apart, then stop and let the admin re-trigger
-      const poll = async () => {
-        // Qualified Leads / CPL's syncedLeads half (adLevelLeadStats below)
-        // used to only ever fetch once on page mount — Sync refreshed the
-        // spend/platform-lead numbers but left these frozen at whatever
-        // they were when the page first loaded, defeating the point of
-        // clicking Sync. Both now refresh together on every poll tick.
-        await Promise.all([
-          refetchAdLevelSpend(),
-          apiGetAdLevelLeadStats().then(setAdLevelLeadStats).catch(() => {})
-        ]);
-        pollsLeft -= 1;
-        if (pollsLeft > 0) {
-          setTimeout(poll, 20_000);
-        } else {
-          setAdSyncStatus("idle");
-        }
-      };
-      setTimeout(poll, 20_000);
+      setTimeout(() => setAdSyncStatus("idle"), 180_000);
     } catch {
       setAdSyncNote("Could not start sync — please try again.");
       setAdSyncStatus("idle");
@@ -881,24 +859,21 @@ export default function AdminCampaignsPage() {
     spend: number;
     platformReportedLeads: number;
   }
+  // Asked for only while it is shown: on the Analytics tab, or with the
+  // Campaigns table's "Ad set name" column switched on. Already added up per
+  // ad on the server (one row per ad, all days).
+  const { ads: adTotals, load: adLevelSpendLoad } = useAdTotals(activeTab === "Analytics" || campaignVisibleColumns.adSetName, retrySignal);
   const adRowsByCampaign = useMemo(() => {
-    const byAd: Record<string, DeepDiveAdRow & { campaignName: string }> = {};
-    adLevelSpendRecords.forEach(r => {
-      if (!byAd[r.adId]) {
-        byAd[r.adId] = { adId: r.adId, platform: r.platform, adSetName: r.adSetName, adName: r.adName, creativeName: r.creativeName, adType: r.adType, campaignName: r.campaignName, spend: 0, platformReportedLeads: 0 };
-      }
-      byAd[r.adId].spend += r.spend;
-      byAd[r.adId].platformReportedLeads += r.leadsGenerated;
-    });
     const out: Record<string, DeepDiveAdRow[]> = {};
-    Object.values(byAd).forEach(({ campaignName, ...ad }) => {
+    adTotals.forEach(({ campaignName, leadsGenerated, ...rest }) => {
+      const ad: DeepDiveAdRow = { ...rest, platformReportedLeads: leadsGenerated };
       const key = campaignName.toLowerCase();
       if (!out[key]) out[key] = [];
       out[key].push(ad);
     });
     Object.values(out).forEach(rows => rows.sort((a, b) => b.spend - a.spend));
     return out;
-  }, [adLevelSpendRecords]);
+  }, [adTotals]);
 
   // Real Qualified Leads / real synced leads (for CPL) per ad, from the
   // server (GET /ad-spend/ad-level-lead-stats) instead of scanning the
@@ -907,7 +882,9 @@ export default function AdminCampaignsPage() {
   // all (Sheets-import pipeline, not a webhook), so a Google ad's id
   // correctly — not a bug — is never a key here, same honest gap already
   // documented on Lead.metaAdId.
-  // Only the Analytics tab's Deep Dive uses these: asked for while it is open.
+  // Only the Analytics tab's Deep Dive uses these: asked for while it is open,
+  // and again when a Meta/Google sync finishes (with the per-ad spend above).
+  const { liveVersion: adSpendLive } = useLiveRefresh("adspend");
   const [adLevelLeadStats, setAdLevelLeadStats] = useState<AdLevelLeadStat[]>([]);
   useEffect(() => {
     if (activeTab !== "Analytics") return;
@@ -918,7 +895,7 @@ export default function AdminCampaignsPage() {
       .catch(() => { if (!cancelled) statsFailed("adLeads", "all"); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, retrySignal]);
+  }, [activeTab, retrySignal, adSpendLive]);
   const adLevelLeadStatsMap = useMemo(() => new Map(adLevelLeadStats.map(s => [s.adId, s])), [adLevelLeadStats]);
   const qualifiedLeadsForAd = (adId: string): number => adLevelLeadStatsMap.get(adId)?.qualifiedLeads ?? 0;
   const cplForAd = (ad: DeepDiveAdRow): number => {
@@ -1134,8 +1111,8 @@ export default function AdminCampaignsPage() {
 
   // Why a campaigns table has no rows.
   const latestSpendDay = useMemo(
-    () => adSpendRecords.reduce<string | null>((latest, r) => (latest === null || r.date > latest ? r.date : latest), null),
-    [adSpendRecords]
+    () => campaignNames.reduce<string | null>((latest, c) => (latest === null || c.lastDay > latest ? c.lastDay : latest), null),
+    [campaignNames]
   );
   const emptyTable = {
     load: campaignListLoad,
@@ -1976,7 +1953,7 @@ export default function AdminCampaignsPage() {
           {/* Campaign Deep Dive — every individual campaign, not aggregated
               by property/status like the table above. "Ad Set Name" and
               "Ad creative Name" come from the real Meta/Google ad-level
-              sync (adLevelSpendRecords); a campaign shows "—" there only
+              sync (adTotals); a campaign shows "—" there only
               until that campaign's own ad-level backfill has landed (real
               platform rate limits bound how fast that happens — see the
               Sync button below), never as an invented value. */}
@@ -2091,12 +2068,12 @@ export default function AdminCampaignsPage() {
                                 <ChevronDown className="h-3 w-3" />
                               </span>
                             </button>
-                          ) : (
+                          ) : isLoading(adLevelSpendLoad) ? <LineSkeleton width={80} height={12} /> : (
                             <span className="text-slate-300" title="No ad-set data synced for this campaign yet">—</span>
                           )}
                         </td>
                         <td className="px-4 py-3" title={topAd ? (topAd.creativeName || topAd.adType || topAd.adName || undefined) : undefined}>
-                          {topAd ? <span className="line-clamp-2 [overflow-wrap:anywhere]">{topAd.creativeName || topAd.adType || topAd.adName || "—"}</span> : <span className="text-slate-300" title="No ad-creative data synced for this campaign yet">—</span>}
+                          {topAd ? <span className="line-clamp-2 [overflow-wrap:anywhere]">{topAd.creativeName || topAd.adType || topAd.adName || "—"}</span> : isLoading(adLevelSpendLoad) ? <LineSkeleton width={80} height={12} /> : <span className="text-slate-300" title="No ad-creative data synced for this campaign yet">—</span>}
                         </td>
                         {/* Leads the spend actually produced — CPL is spend ÷ this. */}
                         <td className="px-4 py-3 font-semibold text-slate-800">{c.totalLeads}</td>
@@ -2305,7 +2282,7 @@ export default function AdminCampaignsPage() {
                           const adSets = Array.from(new Set((adRowsByCampaign[row.name.toLowerCase()] || []).map(a => a.adSetName).filter(Boolean)));
                           return (
                             <td className="px-4 py-3.5 [overflow-wrap:anywhere]" title={adSets.join(", ")}>
-                              {adSets.length === 0 ? <span className="text-slate-300">—</span> : (
+                              {adSets.length === 0 ? (isLoading(adLevelSpendLoad) ? <LineSkeleton width={80} height={12} /> : <span className="text-slate-300">—</span>) : (
                                 <>
                                   {adSets[0]}
                                   {adSets.length > 1 && <span className="ml-1 text-[10px] font-bold text-slate-400">+{adSets.length - 1} more</span>}
