@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { parseIndianPrice } from "@/lib/validation";
 import {
   apiLogin,
@@ -557,6 +557,8 @@ interface AppState {
   pendingTasks: ApiPendingTaskRow[];
   /** True until this session's first pending-tasks fetch has finished. */
   pendingTasksLoading: boolean;
+  /** Pages use usePendingTasks() instead; marks a Pending Tasks page as open. */
+  watchPendingTasks: () => () => void;
   attendanceRecords: AttendanceRecord[];
   reimbursements: ReimbursementClaim[];
   timesheets: TimesheetLog[];
@@ -1059,6 +1061,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // own server-paginated fetch already does.
   const [pendingTasks, setPendingTasks] = useState<ApiPendingTaskRow[]>([]);
   const [pendingTasksLoading, setPendingTasksLoading] = useState(true);
+  // Downloaded only while a page that shows it is open (usePendingTasks).
+  // Leaving the last one clears it, so opening one again shows the loading
+  // line until a fresh list arrives, never an old one.
+  const [pendingTasksViewers, setPendingTasksViewers] = useState(0);
+  const pendingTasksWanted = pendingTasksViewers > 0;
+  const pendingTasksWantedRef = useRef(false);
+  pendingTasksWantedRef.current = pendingTasksWanted;
+  const watchPendingTasks = useCallback(() => {
+    setPendingTasksViewers(n => n + 1);
+    return () => setPendingTasksViewers(n => n - 1);
+  }, []);
+  const pendingTasksRunRef = useRef(0); // bumped on leaving, so a late answer can't refill the list
+  useEffect(() => {
+    if (pendingTasksWanted) return;
+    pendingTasksRunRef.current += 1;
+    setPendingTasks([]);
+    setPendingTasksLoading(true);
+  }, [pendingTasksWanted]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [reimbursements, setReimbursements] = useState<ReimbursementClaim[]>([]);
   const [timesheets, setTimesheets] = useState<TimesheetLog[]>([]);
@@ -1450,7 +1470,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loadAllRealData(currentUser);
   };
 
-  // Fetched once per login (plus pull-to-refresh via manualRefreshSignal),
+  // Fetched when a Pending Tasks page opens (plus pull-to-refresh via manualRefreshSignal),
   // not on every live leadsChangedSignal bump — a real production check
   // found this can be a multi-MB response (thousands of still-untouched
   // "New Lead" leads each becoming their own task), so refetching it on
@@ -1458,14 +1478,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // expensive. Same "fetch at login, refresh on pull-to-refresh" cadence
   // leads themselves already use.
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || !pendingTasksWanted) return;
     let cancelled = false;
     apiGetPendingTasks()
       .then(result => { if (!cancelled) setPendingTasks(result); })
       .catch(() => { /* leave the previous tasks showing on a transient failure */ })
       .finally(() => { if (!cancelled) setPendingTasksLoading(false); });
     return () => { cancelled = true; };
-  }, [currentUser, manualRefreshSignal]);
+  }, [currentUser, manualRefreshSignal, pendingTasksWanted]);
 
   // ── Live refresh ─────────────────────────────────────────────────────────
   // The server's `data-changed` event names the areas that changed (only
@@ -1502,7 +1522,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   bumpTopicsRef.current = bumpTopics;
 
   const refreshPendingTasksNow = () => {
-    apiGetPendingTasks().then(setPendingTasks).catch(() => { /* keep the previous tasks */ });
+    if (!pendingTasksWantedRef.current) return; // fetched fresh when a Pending Tasks page opens
+    const run = pendingTasksRunRef.current;
+    apiGetPendingTasks()
+      .then(result => { if (run === pendingTasksRunRef.current) setPendingTasks(result); })
+      .catch(() => { /* keep the previous tasks */ });
   };
   // The user's own status change / new follow-up: refresh their Pending Tasks
   // shortly after the server confirms, instead of waiting out the 30s cap
@@ -1522,7 +1546,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // tasks can be multi-MB (see above) → at most every 30s.
   useThrottledOnChange(dataVersion.tasks + dataVersion.leads + dataVersion.followups, 30_000, () => {
     if (!currentUser) return;
-    apiGetPendingTasks().then(setPendingTasks).catch(() => { /* keep the previous tasks */ });
+    refreshPendingTasksNow();
   });
   useThrottledOnChange(dataVersion.users, 5_000, () => {
     if (!currentUser) return;
@@ -2087,7 +2111,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         leadId: lead.id
       });
     }
-    // pendingTasks is only ever fetched at login + pull-to-refresh (see that
+    // pendingTasks is only fetched when its page opens + pull-to-refresh (see that
     // effect's own comment — refetching it on every lead change anywhere in
     // the company was too expensive), so without this a task the agent just
     // acted on keeps sitting in Missed/Pending until their next refresh.
@@ -2616,6 +2640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         properties,
         pendingTasks,
         pendingTasksLoading,
+        watchPendingTasks,
         attendanceRecords,
         reimbursements,
         timesheets,
@@ -2694,6 +2719,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     </AppContext.Provider>
   );
 };
+
+/** Pending Tasks for a page that shows them; the list downloads only while such a page is open. */
+export function usePendingTasks() {
+  const { pendingTasks, pendingTasksLoading, watchPendingTasks } = useApp();
+  useEffect(watchPendingTasks, [watchPendingTasks]);
+  return { pendingTasks, pendingTasksLoading };
+}
 
 export const useApp = () => {
   const context = useContext(AppContext);

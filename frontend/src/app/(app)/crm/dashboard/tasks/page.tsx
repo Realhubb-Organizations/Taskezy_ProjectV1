@@ -4,7 +4,7 @@ import React, { Suspense, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { useApp, usePendingTasks, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
 import { apiGetLead } from "@/lib/apiClient";
 import { useDialog } from "@/components/ui/DialogProvider";
 import SalesPendingTasksTable from "@/components/dashboard/SalesPendingTasksTable";
@@ -22,7 +22,8 @@ import { PendingTask } from "@/lib/salesPendingTasks";
 // carries ?agent=&tab=&type= so this page lists exactly what was counted;
 // the date range then narrows it by task due date.
 function AgentTasksView() {
-  const { pendingTasks, pendingTasksLoading, currentUser, updateLeadStatus, isDataLoading } = useApp();
+  const { currentUser, updateLeadStatus, isDataLoading } = useApp();
+  const { pendingTasks, pendingTasksLoading } = usePendingTasks();
   const { toast, prompt: promptDialog } = useDialog();
   const params = useSearchParams();
   const agent = params.get("agent") || "";
