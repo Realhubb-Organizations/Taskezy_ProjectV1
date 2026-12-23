@@ -9,7 +9,7 @@ import { ChevronRight } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
-import { hrmsUrlFor, openHrms } from "@/lib/hrms";
+import { HRMS_PAGE, hrmsUrlFor } from "@/lib/hrms";
 
 // The universal post-login landing page — a lightweight, module-summary
 // front door (CRM/HRMS/Finance), distinct from each module's own dashboard
@@ -183,14 +183,10 @@ export default function HomePage() {
           <span className={KNOW_MORE}>Know More <ChevronRight className="h-3.5 w-3.5" /></span>
         </Link>
 
-        {/* HRMS: Dastak, opened in the same tab, for the accounts in lib/hrms.ts */}
+        {/* HRMS: Dastak, shown inside Taskezy at /hrms, for the accounts in lib/hrms.ts */}
         {hrmsUrl ? (
-        <a
-          href={hrmsUrl}
-          onClick={event => {
-            event.preventDefault();
-            void openHrms(hrmsUrl);
-          }}
+        <Link
+          href={HRMS_PAGE}
           className={`${CARD} hover:shadow-[0_6px_14px_rgba(15,23,42,0.14)] transition-shadow`}>
           <div>
             <ModuleLogo src="/module-hrms.png" label="HRMS" height={38} />
@@ -198,7 +194,7 @@ export default function HomePage() {
             <p className={SUB}>Open the HR workspace</p>
           </div>
           <span className={KNOW_MORE}>Open HRMS <ChevronRight className="h-3.5 w-3.5" /></span>
-        </a>
+        </Link>
         ) : (
         <div aria-disabled="true" className={`${CARD} cursor-not-allowed`}>
           <ComingSoonRibbon />
