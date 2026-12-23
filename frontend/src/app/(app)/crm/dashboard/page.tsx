@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { useApp, usePendingTasks, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
 import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import AddLeadModal, { type BulkLeadUploadSubmitInput, type BulkLeadUploadSubmitResult } from "@/components/crm/AddLeadModal";
@@ -41,7 +41,8 @@ export default function CrmDashboardPage() {
 }
 
 function TeamDashboard() {
-  const { properties, users, currentUser, addLead, pendingTasks, pendingTasksLoading, isDataLoading, bulkImportLeads } = useApp();
+  const { properties, users, currentUser, addLead, isDataLoading, bulkImportLeads } = useApp();
+  const { pendingTasks, pendingTasksLoading } = usePendingTasks();
   const { toast } = useDialog();
 
   // Opens on All Time (every role) so the cards' Total/New Leads match the
