@@ -11,7 +11,7 @@ import { useApp, SystemType, CRM_ONLY_MODE, mapApiNotificationToFrontend } from 
 import { canViewOnlyOpen, isHr, isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { notificationHref } from "@/lib/reportDetail";
 import { hasSalesTrackerAccess } from "@/lib/salesTracker";
-import { hrmsSignOutUrl, hrmsUrlFor, openHrms } from "@/lib/hrms";
+import { HRMS_PAGE, hrmsSignOutUrl, hrmsUrlFor } from "@/lib/hrms";
 import { apiGetNotification, apiLogout, apiRegisterDevice, apiRemoveDevice } from "@/lib/apiClient";
 import NotificationBell from "@/components/dashboard/NotificationBell";
 import NotificationPopup from "@/components/dashboard/NotificationPopup";
@@ -170,26 +170,24 @@ function ComingSoonNavRow({ label, icon: Icon, collapsed = false }: { label: str
   );
 }
 
-// HRMS for the accounts in NEXT_PUBLIC_HRMS_EMAILS (lib/hrms.ts): a plain link
-// that opens Dastak in the same tab, styled like the other module rows.
-function HrmsLinkRow({ href, icon: Icon, collapsed = false }: { href: string; icon: React.ElementType; collapsed?: boolean }) {
+// HRMS for the accounts in NEXT_PUBLIC_HRMS_EMAILS (lib/hrms.ts): opens
+// Taskezy's /hrms page, which shows Dastak inside this layout, styled like the
+// other module rows.
+function HrmsLinkRow({ icon: Icon, collapsed = false, active = false }: { icon: React.ElementType; collapsed?: boolean; active?: boolean }) {
   return (
-    <a
-      href={href}
-      onClick={event => {
-        event.preventDefault();
-        void openHrms(href);
-      }}
+    <Link
+      href={HRMS_PAGE}
       title="HRMS"
+      aria-current={active ? "page" : undefined}
       className={`w-full flex items-center text-[13px] font-extrabold text-slate-900 rounded-lg hover:bg-slate-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1E6E]/30 ${
-        collapsed ? "justify-center py-2.5" : "px-[7px] py-[7px]"
-      }`}
+        active ? "bg-slate-100" : ""
+      } ${collapsed ? "justify-center py-2.5" : "px-[7px] py-[7px]"}`}
     >
       <span className={`flex items-center ${collapsed ? "" : "gap-2.5"}`}>
         <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
         {!collapsed && "HRMS"}
       </span>
-    </a>
+    </Link>
   );
 }
 
@@ -667,9 +665,9 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               if (entry.key === "HRMS" && hrmsUrl) {
                 const Icon = entry.icon;
                 return (
-                  <a key={entry.key} href={hrmsUrl} onClick={event => { event.preventDefault(); void openHrms(hrmsUrl); }} title="HRMS" aria-label="HRMS" className="flex items-center rounded-lg px-1 py-[7px] transition-colors hover:bg-slate-50">
+                  <Link key={entry.key} href={HRMS_PAGE} title="HRMS" aria-label="HRMS" className={`flex items-center rounded-lg px-1 py-[7px] transition-colors hover:bg-slate-50 ${pathname === HRMS_PAGE ? "bg-slate-100" : ""}`}>
                     <Icon className="h-[22px] w-[22px] text-[#2E3A5C]" />
-                  </a>
+                  </Link>
                 );
               }
               const group = sidebarGroups.find(g => g.key === entry.key);
@@ -740,7 +738,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           {/* Navigation Groups — HRMS/CRM/FINANCE always visible, each independently expandable */}
           <nav className="flex-1 space-y-1 px-3.5">
             {hrmsUrl
-              ? <HrmsLinkRow href={hrmsUrl} icon={Target} collapsed={isSidebarCollapsed} />
+              ? <HrmsLinkRow icon={Target} collapsed={isSidebarCollapsed} active={pathname === HRMS_PAGE} />
               : showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} collapsed={isSidebarCollapsed} />}
             {sidebarGroups.map((group) => {
               const isExpanded = !isSidebarCollapsed && expandedGroups.has(group.key);
@@ -969,7 +967,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
               <nav className="space-y-1 flex-1 overflow-y-auto">
                 {hrmsUrl
-                  ? <HrmsLinkRow href={hrmsUrl} icon={Target} />
+                  ? <HrmsLinkRow icon={Target} active={pathname === HRMS_PAGE} />
                   : showComingSoonModules && <ComingSoonNavRow label="HRMS" icon={Target} />}
                 {sidebarGroups.map((group) => {
                   const isExpanded = expandedGroups.has(group.key);
