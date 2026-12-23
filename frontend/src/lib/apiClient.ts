@@ -2179,8 +2179,27 @@ export interface ApiAdSpendRow {
   clicks: string | number | null;
   campaign_status: "ACTIVE" | "INACTIVE" | null;
 }
-export function apiListAdSpend(): Promise<ApiAdSpendRow[]> {
-  return request<ApiAdSpendRow[]>("/api/v1/ad-spend");
+/** Campaign-day rows for these days (both inclusive); no dates = every day. */
+export function apiListAdSpend(range: { dateFrom?: string; dateTo?: string } = {}): Promise<ApiAdSpendRow[]> {
+  const params = new URLSearchParams();
+  if (range.dateFrom) params.set("dateFrom", range.dateFrom);
+  if (range.dateTo) params.set("dateTo", range.dateTo);
+  const qs = params.toString();
+  const path = `/api/v1/ad-spend${qs ? `?${qs}` : ""}`;
+  return cachedRead(path, ["adspend"], () => request<ApiAdSpendRow[]>(path));
+}
+
+/** One row per campaign name: platform and status of its oldest row, whether any row is Active, newest day. */
+export interface ApiAdSpendCampaignRow {
+  account_name: string;
+  platform: "META" | "GOOGLE";
+  campaign_status: "ACTIVE" | "INACTIVE" | null;
+  any_active: boolean | null;
+  last_day: string;
+}
+export function apiListAdSpendCampaigns(): Promise<ApiAdSpendCampaignRow[]> {
+  const path = "/api/v1/ad-spend/campaigns";
+  return cachedRead(path, ["adspend"], () => request<ApiAdSpendCampaignRow[]>(path));
 }
 
 export interface CampaignLeadStats {
@@ -2370,31 +2389,26 @@ export function apiGetMarketingReportStats(dateFrom?: string, dateTo?: string): 
   return request<MarketingReportStats>(`/api/v1/ad-spend/marketing-report-stats${qs ? `?${qs}` : ""}`);
 }
 
-// Real per-ad, per-day spend/leads with each row's real ad set/ad/creative
-// name attached — un-aggregated (one row per ad per day), same grain as
-// ApiAdSpendRow, for Campaign Deep Dive's Ad Set Name/Ad creative Name
-// columns and a real per-ad-set/ad-creative CPL breakdown. Combines Meta
-// and Google rows under one shape (platform-tagged) — creative_name is a
-// real Meta-only field (Meta always has a distinct creative object);
-// ad_type is a real Google-only field (Google's honest fallback label when
-// ad.name is unset, common for Responsive Search Ads) — never both on the
-// same row, never invented for the platform that doesn't have one.
-export interface ApiAdLevelSpendRow {
+// Each ad's spend and platform-reported leads added up over all days, with
+// its real ad set/ad/creative name, for Campaign Deep Dive's Ad Set Name/Ad
+// creative Name columns and per-ad CPL. Meta and Google under one shape
+// (platform-tagged): creative_name is Meta-only, ad_type is Google-only (its
+// fallback label when ad.name is unset), never both on the same row.
+export interface ApiAdLevelTotalRow {
   platform: "META" | "GOOGLE";
   ad_id: string;
   ad_name: string | null;
-  creative_name?: string | null;
-  ad_type?: string | null;
+  creative_name: string | null;
+  ad_type: string | null;
   ad_set_name: string;
-  campaign_id: string;
   campaign_name: string;
-  campaign_status: "ACTIVE" | "INACTIVE";
-  spend_date: string;
-  spend: string;
+  /** Added up the way the website used to, so it matches to the paisa. */
+  spend: number;
   leads_generated: number;
 }
-export function apiListAdLevelSpend(): Promise<ApiAdLevelSpendRow[]> {
-  return request<ApiAdLevelSpendRow[]>("/api/v1/ad-spend/ad-level");
+export function apiListAdLevelTotals(): Promise<ApiAdLevelTotalRow[]> {
+  const path = "/api/v1/ad-spend/ad-level/totals";
+  return cachedRead(path, ["adspend"], () => request<ApiAdLevelTotalRow[]>(path));
 }
 
 // Wakes both platforms' ad-level sync jobs early instead of waiting for

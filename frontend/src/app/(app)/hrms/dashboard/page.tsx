@@ -6,15 +6,19 @@ import { useApp } from "@/context/AppContext";
 import { Cpu, Server, Users, Globe } from "lucide-react";
 import { LineSkeleton, TableRowsSkeleton, CardListSkeleton } from "@/components/ui/Skeletons";
 import { todayIso } from "@/components/ui/DateRangePicker";
+import { canLoadAdSpend, useAdSpendRows } from "@/lib/useAdSpend";
+import { isLoading } from "@/lib/campaignTable";
 
 // HRMS's own overview — moved out of the old bare /dashboard route (which
 // branched its content by department/activeSystem, so the same URL showed a
 // different page depending on runtime state) into its own real path,
 // alongside /crm/dashboard and /finance/dashboard.
 export default function HrmsDashboardPage() {
-  const { users, currentUser, timesheets, attendanceRecords, adSpendRecords, metaConnected, adminSeats, financeSeats, agentSeats, isDataLoading } = useApp();
+  const { users, currentUser, timesheets, attendanceRecords, metaConnected, adminSeats, financeSeats, agentSeats, isDataLoading } = useApp();
 
   const userDept = currentUser?.department || "TECH";
+  // All-time spend for the Marketing view, asked for only there.
+  const { rows: adSpendRecords, load: spendLoad } = useAdSpendRows({}, userDept === "MARKETING" && canLoadAdSpend(currentUser));
 
   if (userDept === "TECH") {
     return (
@@ -102,6 +106,7 @@ export default function HrmsDashboardPage() {
     // Ads integration is live and actually writing rows. Impressions/CTR are
     // deliberately left out: the current schema has no field for either, so
     // showing a number for them would just be a different flavor of mock data.
+    const spendLoading = isLoading(spendLoad);
     const totalSpend = adSpendRecords.reduce((sum, r) => sum + r.spend, 0);
     const totalLeadsGenerated = adSpendRecords.reduce((sum, r) => sum + r.leadsGenerated, 0);
     const avgCPL = totalLeadsGenerated > 0 ? totalSpend / totalLeadsGenerated : 0;
@@ -137,19 +142,19 @@ export default function HrmsDashboardPage() {
           <div>
             <span className="text-slate-400 block font-semibold mb-0.5">Total Spend</span>
             <span className="text-base font-black text-brand-700 font-mono">
-              {isDataLoading ? <LineSkeleton width={70} height={16} /> : `₹${totalSpend.toLocaleString("en-IN")}`}
+              {spendLoading ? <LineSkeleton width={70} height={16} /> : `₹${totalSpend.toLocaleString("en-IN")}`}
             </span>
           </div>
           <div className="sm:border-l border-slate-200">
             <span className="text-slate-400 block font-semibold mb-0.5">Ingested Leads</span>
             <span className="text-base font-black text-slate-850">
-              {isDataLoading ? <LineSkeleton width={40} height={16} /> : totalLeadsGenerated}
+              {spendLoading ? <LineSkeleton width={40} height={16} /> : totalLeadsGenerated}
             </span>
           </div>
           <div className="sm:border-l border-slate-200">
             <span className="text-slate-400 block font-semibold mb-0.5">Avg CPL</span>
             <span className="text-base font-black text-brand-700 font-mono">
-              {isDataLoading ? <LineSkeleton width={50} height={16} /> : `₹${avgCPL.toFixed(0)}`}
+              {spendLoading ? <LineSkeleton width={50} height={16} /> : `₹${avgCPL.toFixed(0)}`}
             </span>
           </div>
         </div>
@@ -170,7 +175,7 @@ export default function HrmsDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {isDataLoading && accountBreakdown.length === 0 ? (
+                  {spendLoading && accountBreakdown.length === 0 ? (
                     <TableRowsSkeleton rows={5} columns={5} />
                   ) : accountBreakdown.length === 0 ? (
                     <tr>

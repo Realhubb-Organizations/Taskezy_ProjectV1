@@ -55,8 +55,6 @@ import {
   apiListCalendarEvents,
   apiCreateCalendarEvent,
   apiDeleteCalendarEvent,
-  apiListAdSpend,
-  apiListAdLevelSpend,
   apiTriggerAdSpendSync,
   ApiAdSpendSyncTriggerResult,
   apiListMetaConnections,
@@ -82,8 +80,6 @@ import {
   ApiInvoiceRow,
   ApiNotificationRow,
   ApiCalendarEventRow,
-  ApiAdSpendRow,
-  ApiAdLevelSpendRow,
   ApiTimesheetRow,
   ApiTenantSettings,
   ApiRequestError,
@@ -97,7 +93,6 @@ import {
   apiSubmitCallFeedback,
   ApiCallAttemptRow
 } from "@/lib/apiClient";
-import { NO_LOAD_YET, loadFailed, loadFinished, loadRetrying, type LoadState } from "@/lib/campaignTable";
 import { ALL_DATA_TOPICS, EMPTY_DATA_VERSION, useThrottledOnChange, type DataTopic, type DataVersion } from "@/lib/liveRefresh";
 import { clearReadCache, markReadCacheOld, setReadCacheLive } from "@/lib/readCache";
 import { usePresenceHeartbeat } from "@/lib/usePresenceHeartbeat";
@@ -273,7 +268,7 @@ export interface Lead {
   campaign?: string;
   metaPageName?: string; // which connected Meta Page this lead came in through
   metaFormId?: string; // which Lead Ad Form on that Page
-  metaAdId?: string; // which real Meta ad this lead's submission came from — matches AdLevelSpendRecord.adId for a "platform": "META" row. Google leads have no per-lead ad attribution at all (Sheets-import pipeline, not a webhook), so this stays undefined for them — a real gap, not a bug.
+  metaAdId?: string; // which real Meta ad this lead's submission came from — matches AdTotal.adId (lib/useAdSpend.ts) for a "platform": "META" row. Google leads have no per-lead ad attribution at all (Sheets-import pipeline, not a webhook), so this stays undefined for them — a real gap, not a bug.
   // Main property, or — when none is set — the Data Calling property, so a
   // qualified Data Calling lead keeps showing the property it was called for.
   property?: string;
@@ -318,28 +313,6 @@ export interface AdSpendRecord {
   impressions: number | null;
   clicks: number | null;
   campaignStatus?: "ACTIVE" | "INACTIVE"; // undefined for records with no linked Meta campaign (legacy/manual rows)
-}
-
-// Real per-ad, per-day spend/leads with each row's real ad set/ad/creative
-// name attached — one level finer than AdSpendRecord (per ad instead of
-// per campaign), for Campaign Deep Dive's Ad Set Name/Ad creative Name
-// columns and a real per-ad-set/ad-creative CPL breakdown. Covers both
-// Meta and Google (platform-tagged) under one shape — creativeName is
-// real and Meta-only, adType is real and Google-only (its honest fallback
-// label when ad.name is unset), never both on the same row.
-export interface AdLevelSpendRecord {
-  platform: "Meta" | "Google";
-  adId: string;
-  adName: string | null;
-  creativeName?: string;
-  adType?: string;
-  adSetName: string;
-  campaignId: string;
-  campaignName: string;
-  campaignStatus: "ACTIVE" | "INACTIVE";
-  date: string; // YYYY-MM-DD
-  spend: number;
-  leadsGenerated: number;
 }
 
 // Real, admin-editable business rules — previously hardcoded (geofence
@@ -596,15 +569,6 @@ interface AppState {
   // submitCallFeedback resolves it. Native app + Manager/Member only; see
   // project_crm_role_based_lead_scoping memory (2026-10-10).
   pendingCallAttempt: ApiCallAttemptRow | null;
-  adSpendRecords: AdSpendRecord[];
-  adLevelSpendRecords: AdLevelSpendRecord[];
-  // Whether the two lists above have loaded / failed, apart from the rest of
-  // the bulk load (isDataLoading), so Campaigns doesn't wait for every lead.
-  adSpendLoad: LoadState;
-  adLevelSpendLoad: LoadState;
-  /** Loads both campaign lists again (Retry on Campaigns). */
-  reloadCampaignData: () => Promise<void>;
-  refetchAdLevelSpend: () => Promise<void>;
   triggerAdSpendSync: () => Promise<ApiAdSpendSyncTriggerResult>;
   bulkImportLeads: (input: BulkImportLeadsApiInput) => Promise<BulkImportLeadsApiResult>;
 
@@ -1058,38 +1022,6 @@ function mapApiTenantSettingsToFrontend(row: ApiTenantSettings): TenantSettings 
   };
 }
 
-function mapApiAdSpendToFrontend(row: ApiAdSpendRow): AdSpendRecord {
-  return {
-    id: row.id,
-    platform: row.platform === "META" ? "Meta" : "Google",
-    accountName: row.account_name,
-    property: row.property_name || undefined,
-    date: row.spend_date.slice(0, 10),
-    spend: Number(row.spend),
-    leadsGenerated: row.leads_generated,
-    impressions: row.impressions === null || row.impressions === undefined ? null : Number(row.impressions),
-    clicks: row.clicks === null || row.clicks === undefined ? null : Number(row.clicks),
-    campaignStatus: row.campaign_status || undefined
-  };
-}
-
-function mapApiAdLevelSpendToFrontend(row: ApiAdLevelSpendRow): AdLevelSpendRecord {
-  return {
-    platform: row.platform === "META" ? "Meta" : "Google",
-    adId: row.ad_id,
-    adName: row.ad_name,
-    creativeName: row.creative_name || undefined,
-    adType: row.ad_type || undefined,
-    adSetName: row.ad_set_name,
-    campaignId: row.campaign_id,
-    campaignName: row.campaign_name,
-    campaignStatus: row.campaign_status,
-    date: row.spend_date.slice(0, 10),
-    spend: Number(row.spend),
-    leadsGenerated: row.leads_generated
-  };
-}
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Subscription Configuration State - default to active subscription for easy demoing!
   const [adminSeats, setAdminSeats] = useState(1);
@@ -1137,10 +1069,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // shown only to that agent (never over the sign-in page or to the next person).
   const [openCallAttempt, setPendingCallAttempt] = useState<ApiCallAttemptRow | null>(null);
   const pendingCallAttempt = openCallAttempt && openCallAttempt.caller_user_id === currentUser?.id ? openCallAttempt : null;
-  const [adSpendRecords, setAdSpendRecords] = useState<AdSpendRecord[]>([]);
-  const [adLevelSpendRecords, setAdLevelSpendRecords] = useState<AdLevelSpendRecord[]>([]);
-  const [adSpendLoad, setAdSpendLoad] = useState<LoadState>(NO_LOAD_YET);
-  const [adLevelSpendLoad, setAdLevelSpendLoad] = useState<LoadState>(NO_LOAD_YET);
 
   // True from the moment a session starts (fresh login or a restored one)
   // until loadAllRealData's first pass for it finishes. Login/session-restore
@@ -1155,26 +1083,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // See dataLoadError on AppContextType — distinct from an empty org.
   const [dataLoadError, setDataLoadError] = useState(false);
 
-  // Campaign spend (per campaign, and per ad). Each list loads on its own, so
-  // one failing doesn't empty the other. Never throws: a failure is reported
-  // through the load states and the previous rows stay.
-  // Only the newest run counts, so a slow older one can't undo a Retry.
-  const campaignRunRef = useRef(0);
+  // Only the newest load counts, so a slow older one can't undo a newer one.
   const dataRunRef = useRef(0);
-  const reloadCampaignData = async () => {
-    const run = ++campaignRunRef.current;
-    const isLatest = () => run === campaignRunRef.current;
-    setAdSpendLoad(loadRetrying);
-    setAdLevelSpendLoad(loadRetrying);
-    await Promise.all([
-      apiListAdSpend()
-        .then(rows => { if (!isLatest()) return; setAdSpendRecords(rows.map(mapApiAdSpendToFrontend)); setAdSpendLoad(loadFinished()); })
-        .catch(err => { console.warn("Could not load campaign spend:", err); if (isLatest()) setAdSpendLoad(loadFailed); }),
-      apiListAdLevelSpend()
-        .then(rows => { if (!isLatest()) return; setAdLevelSpendRecords(rows.map(mapApiAdLevelSpendToFrontend)); setAdLevelSpendLoad(loadFinished()); })
-        .catch(err => { console.warn("Could not load ad-level spend:", err); if (isLatest()) setAdLevelSpendLoad(loadFailed); })
-    ]);
-  };
 
   // Signed out: everything loaded for that person goes back to its starting
   // value, so the next person on this tab, who may have less access, never sees
@@ -1184,7 +1094,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // stays for the same person, see openCallAttempt.)
   useEffect(() => {
     if (currentUser) return;
-    campaignRunRef.current += 1;
     dataRunRef.current += 1;
     setUsers([]);
     setProperties([]);
@@ -1196,10 +1105,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTimesheets([]);
     setInvoices([]);
     setCalendarEvents([]);
-    setAdSpendRecords([]);
-    setAdLevelSpendRecords([]);
-    setAdSpendLoad(NO_LOAD_YET);
-    setAdLevelSpendLoad(NO_LOAD_YET);
     setTenantSettings(null);
     setMetaConnected(false);
     setIsDataLoading(true);
@@ -1218,13 +1123,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isOld = () => isSignedOut() || run !== dataRunRef.current;
     setIsDataLoading(true);
     setDataLoadError(false);
-    // /ad-spend and /meta/connections are Admin + Marketing only (same as
-    // Campaigns, see layout.tsx's checkUserAccess) — other roles keep the
-    // empty defaults rather than eating a guaranteed 403.
+    // /meta/connections is Admin + Marketing only (same as Campaigns, see
+    // layout.tsx's checkUserAccess) — other roles keep the empty default
+    // rather than eating a guaranteed 403. Campaign spend is asked for by the
+    // pages that show it (lib/useAdSpend.ts).
     const canSeeCampaigns = user?.role === "ADMIN" || isMarketing(user);
-    // Asked for first, not after every lead: Campaigns only needs these, and
-    // the last calls of a load are the ones the rate limit refuses.
-    const campaignData = canSeeCampaigns ? reloadCampaignData() : Promise.resolve();
     try {
       // Each list loads on its own (allSettled): one failing endpoint — e.g.
       // a 500 or 429 on resale units — used to throw away EVERY list and
@@ -1265,8 +1168,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // The CRM can't work without the team list — flag it so pages can say so.
       if (!isOld() && failed.includes("users")) setDataLoadError(true);
 
-      // isDataLoading still covers the campaign lists too (Home, Reports, Settings).
-      await campaignData;
       if (canSeeCampaigns) {
         try {
           const connections = await apiListMetaConnections();
@@ -1283,15 +1184,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       if (!isOld()) setIsDataLoading(false);
     }
-  };
-
-  // Re-fetches just the ad-level rows (Campaign Deep Dive's Ad Set
-  // Name/Ad creative Name/CPL columns) without reloading every other
-  // domain — used to pick up new rows after a manual sync trigger.
-  const refetchAdLevelSpend = async () => {
-    const apiAdLevelSpend = await apiListAdLevelSpend();
-    setAdLevelSpendRecords(apiAdLevelSpend.map(mapApiAdLevelSpendToFrontend));
-    setAdLevelSpendLoad(loadFinished());
   };
 
   // Admin CRM Data Calling's bulk Excel upload. The server queues this
@@ -1311,8 +1203,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Wakes the real Meta/Google ad-level sync jobs early (Campaign Deep
   // Dive's Sync button) instead of waiting for their 6h interval. Does not
   // bypass either platform's real rate limits — it only starts checking
-  // for new data sooner, so the caller should keep polling refetchAdLevelSpend
-  // for a while afterward rather than expecting an instant result.
+  // for new data sooner. Each platform's sync announces "adspend" when it
+  // finishes, and the pages showing campaign data refresh then.
   const triggerAdSpendSync = async () => {
     return apiTriggerAdSpendSync();
   };
@@ -1639,15 +1531,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useThrottledOnChange(dataVersion.properties, 5_000, () => {
     if (!currentUser) return;
     apiListProperties().then((rows) => setProperties(rows.map(mapApiPropertyToFrontend))).catch(() => { /* keep the previous list */ });
-  });
-  // Bulk-loaded ad-spend records (Campaigns tab table, CSV export, Deep
-  // Dive's base list) — loaded once at login otherwise, so without this a
-  // completed Meta/Google sync never showed up on an already-open session
-  // short of a manual reload. Admin + Marketing, same as the initial load, so a
-  // Manager/Member session's adspend bump doesn't eat a guaranteed 403.
-  useThrottledOnChange(dataVersion.adspend, 30_000, () => {
-    if (!currentUser || (currentUser.role !== "ADMIN" && !isMarketing(currentUser))) return;
-    apiListAdSpend().then((rows) => { setAdSpendRecords(rows.map(mapApiAdSpendToFrontend)); setAdSpendLoad(loadFinished()); }).catch(() => { /* keep the previous list */ });
   });
   // Safety net for anything missed while the tab was in the background (or
   // the phone app was closed): coming back after 30s+ refreshes every area.
@@ -2746,12 +2629,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         holdCallFeedbackOnLead,
         heldCallFeedback,
         openHeldCallFeedback,
-        adSpendRecords,
-        adLevelSpendRecords,
-        adSpendLoad,
-        adLevelSpendLoad,
-        reloadCampaignData,
-        refetchAdLevelSpend,
         triggerAdSpendSync,
         bulkImportLeads,
         isOnline,

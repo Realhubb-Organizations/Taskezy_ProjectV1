@@ -9,6 +9,8 @@ import { ChevronRight } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
 import { toIsoDate } from "@/components/ui/DateRangePicker";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
+import { canLoadAdSpend, useAdSpendCampaigns, useAdSpendRows } from "@/lib/useAdSpend";
+import { isLoading } from "@/lib/campaignTable";
 import { HRMS_PAGE, hrmsUrlFor } from "@/lib/hrms";
 
 // The universal post-login landing page — a lightweight, module-summary
@@ -77,7 +79,7 @@ function ComingSoonRibbon() {
 }
 
 export default function HomePage() {
-  const { currentUser, invoices, reimbursements, timesheets, adSpendRecords, isDataLoading, users } = useApp();
+  const { currentUser, invoices, reimbursements, timesheets, isDataLoading, users } = useApp();
 
   const now = new Date();
   const sevenDaysAgo = new Date(now);
@@ -118,9 +120,16 @@ export default function HomePage() {
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedAgentIds, leadsLive]);
-  const activeCampaignsCount = new Set(
-    adSpendRecords.filter(r => r.campaignStatus === "ACTIVE").map(r => r.accountName)
-  ).size;
+  // Campaign cards (Admin + Marketing): the short campaign list, and spend
+  // rows from 8 days back. isWithinLast7Days still decides which days count;
+  // the extra day covers it reaching back further just after midnight.
+  const canSeeSpend = canLoadAdSpend(currentUser);
+  const eightDaysAgo = new Date(now);
+  eightDaysAgo.setDate(now.getDate() - 8);
+  const { campaigns, load: campaignsLoad } = useAdSpendCampaigns(canSeeSpend);
+  const { rows: adSpendRecords, load: spendLoad } = useAdSpendRows({ dateFrom: toIsoDate(eightDaysAgo) }, canSeeSpend);
+  const campaignCardsLoading = canSeeSpend ? isLoading(campaignsLoad) || isLoading(spendLoad) : isDataLoading;
+  const activeCampaignsCount = campaigns.filter(c => c.anyActive).length;
   const spendLast7Days = adSpendRecords.filter(r => isWithinLast7Days(r.date)).reduce((s, r) => s + r.spend, 0);
   const leadsGenLast7Days = adSpendRecords.filter(r => isWithinLast7Days(r.date)).reduce((s, r) => s + r.leadsGenerated, 0);
   const avgCplLast7Days = leadsGenLast7Days > 0 ? spendLast7Days / leadsGenLast7Days : 0;
@@ -172,15 +181,15 @@ export default function HomePage() {
             <ModuleLogo src="/module-crm.png" label="CRM" height={46} />
             <p className="mt-5 text-xs text-slate-500">Leads in last 7 days</p>
             <Metric loading={leadsLast7Days === null} className={BIG}>{leadsLast7Days}</Metric>
-            <Metric loading={isDataLoading} className={SUB}>
+            <Metric loading={campaignCardsLoading} className={SUB}>
               <span className="text-[#2563EB]">{activeCampaignsCount} Active</span> Campaigns
             </Metric>
             <div className="mt-5 grid grid-cols-3 gap-3">
               <Stat label="Spends">
-                <Metric loading={isDataLoading} className={VALUE}>{spendLast7Days >= 1000 ? `${(spendLast7Days / 1000).toFixed(1)}K` : spendLast7Days.toFixed(0)}</Metric>
+                <Metric loading={campaignCardsLoading} className={VALUE}>{spendLast7Days >= 1000 ? `${(spendLast7Days / 1000).toFixed(1)}K` : spendLast7Days.toFixed(0)}</Metric>
               </Stat>
               <Stat label="Avg CPL">
-                <Metric loading={isDataLoading} className={VALUE}>{avgCplLast7Days.toFixed(2)}</Metric>
+                <Metric loading={campaignCardsLoading} className={VALUE}>{avgCplLast7Days.toFixed(2)}</Metric>
               </Stat>
               <Stat label="Follow Ups">
                 <Metric loading={pendingFollowUps === null} className={VALUE}>{pendingFollowUps}</Metric>

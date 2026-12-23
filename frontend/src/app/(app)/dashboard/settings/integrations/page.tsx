@@ -19,6 +19,8 @@ import {
 import { useMetaPageStatuses, describeSyncResult, ConnectionLostPill, NotConnectedPages } from "@/components/dashboard/MetaPageSync";
 import { ChevronRight, CheckCircle, AlertTriangle, Info, Search, ArrowRight, Users, TrendingUp, LayoutGrid, Calendar, RefreshCw, Clock, Zap, Mail, Hash, IndianRupee, ShieldCheck, Edit, Unplug } from "lucide-react";
 import { LineSkeleton } from "@/components/ui/Skeletons";
+import { canLoadAdSpend, useAdSpendRows } from "@/lib/useAdSpend";
+import { isLoading } from "@/lib/campaignTable";
 import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
 import { metaLeadSummary } from "@/lib/leadPageCounts";
 import TablePagination, { usePagination } from "@/components/ui/TablePagination";
@@ -190,7 +192,10 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
   // Marketing may look at the connections; only an Admin changes them.
   const isAdmin = activeRole === "ADMIN";
   const canView = isAdmin || isMarketing(currentUser);
-  const { adSpendRecords } = useApp();
+  // All-time spend (Google totals below), asked for when this page opens.
+  const canLoadSpend = canLoadAdSpend(currentUser);
+  const { rows: adSpendRecords, load: spendLoad } = useAdSpendRows({}, canLoadSpend);
+  const spendLoading = canLoadSpend ? isLoading(spendLoad) : isDataLoading;
   const { toast, confirm: confirmDialog } = useDialog();
 
   // --- Meta ---
@@ -483,7 +488,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                     <td className="px-5 py-3 font-mono text-slate-500">{a.id}</td>
                     <td className="px-5 py-3">{statusPill(true)}</td>
                     <td className="px-5 py-3 text-slate-700">
-                      {isDataLoading ? <LineSkeleton width={48} height={12} /> : `₹${spend.toLocaleString("en-IN")}`}
+                      {spendLoading ? <LineSkeleton width={48} height={12} /> : `₹${spend.toLocaleString("en-IN")}`}
                     </td>
                     <td className="px-5 py-3 text-slate-500">{formatDate(a.created_at)}</td>
                   </tr>
@@ -608,7 +613,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
               </div>
               <div className="text-center px-1 border-l border-slate-200/80 pl-5">
                 <p className="text-xl font-black text-slate-900">
-                  {key === "meta" ? metaValue(totalLeadsViaMeta, 40) : isDataLoading ? (
+                  {key === "meta" ? metaValue(totalLeadsViaMeta, 40) : spendLoading ? (
                     <LineSkeleton width={40} height={20} />
                   ) : `₹${totalGoogleSpend.toLocaleString("en-IN")}`}
                 </p>
@@ -821,7 +826,7 @@ function RealIntegrationDetail({ keyParam }: { keyParam: string | null }) {
                       <div className="flex justify-between">
                         <span className="text-slate-400 font-semibold">Total Spend Synced</span>
                         <span className="font-bold text-slate-700">
-                          {isDataLoading ? <LineSkeleton width={48} height={12} /> : `₹${totalGoogleSpend.toLocaleString("en-IN")}`}
+                          {spendLoading ? <LineSkeleton width={48} height={12} /> : `₹${totalGoogleSpend.toLocaleString("en-IN")}`}
                         </span>
                       </div>
                     </div>
