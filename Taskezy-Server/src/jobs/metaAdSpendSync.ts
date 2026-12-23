@@ -13,8 +13,8 @@ import * as metaRepo from "../modules/meta/meta.repository";
 import { runDailyMetaHealthChecks } from "../modules/meta/metaHealthAlerts";
 import { businessDateOffset } from "../utils/businessDate";
 import { broadcastDataChanged } from "../utils/dataChanged";
+import type { AdSpendSyncMode } from "./adSpendSyncSchedule";
 
-const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000; // spend doesn't need per-minute freshness like leads
 const LOOKBACK_DAYS = 35; // covers the Reports page's "Last 30 Days" preset with buffer for late-arriving data
 // An ad's FIRST ever insights pull uses this much wider window instead of
 // the normal 35 days — see hasAdLevelSpendRecordsForAd's comment. 365 days
@@ -23,7 +23,7 @@ const LOOKBACK_DAYS = 35; // covers the Reports page's "Last 30 Days" preset wit
 const FIRST_SYNC_LOOKBACK_DAYS = 365;
 
 // Caps how many campaigns can trigger the one-time 365-day campaign-level
-// backfill (see hasOlderCampaignSpendHistory) in a single 6h cycle. Without
+// backfill (see hasOlderCampaignSpendHistory) in a single full run. Without
 // this, the first cycle after this shipped would try to wide-backfill every
 // existing campaign across every ad account at once — a much bigger burst
 // than the per-ad version ever sees, risking Meta's per-ad-account rate
@@ -70,32 +70,36 @@ let lastCompletedAt = 0;
 // free to click it throughout the day, isSyncing alone only stops two runs
 // overlapping — it does nothing to stop five separate full cycles (each one
 // calling every ACTIVE campaign's insights endpoint) piling up on top of the
-// scheduled 6h one. This bounds that to roughly one extra cycle every 10
+// scheduled ones. This bounds that to roughly one extra cycle every 10
 // minutes, worst case, regardless of how many admins click it.
 const MANUAL_TRIGGER_COOLDOWN_MS = 10 * 60 * 1000;
 
-async function syncOnce(): Promise<void> {
+export async function syncMetaAdSpend(mode: AdSpendSyncMode): Promise<void> {
   if (isSyncing) {
-    logger.info("Meta ad spend sync already in progress — skipping this trigger");
+    logger.info({ mode }, "Meta ad spend sync already in progress — skipping this trigger");
     return;
   }
   isSyncing = true;
   try {
-    await runSync();
-    lastCompletedAt = Date.now();
+    await runSync(mode);
+    // Only a full run starts the Sync button's cooldown; the small hourly one doesn't.
+    if (mode === "full") lastCompletedAt = Date.now();
   } finally {
     isSyncing = false;
   }
 }
 
-async function runSync(): Promise<void> {
+async function runSync(mode: AdSpendSyncMode): Promise<void> {
+  // "today": only today's numbers, only for Active campaigns (the hourly run);
+  // "full": the last 35 days and the one-time re-reads below (nightly + Sync button).
+  const todayOnly = mode === "today";
   const adAccounts = await metaRepo.listActiveAdAccounts();
   if (adAccounts.length === 0) {
     logger.info("Meta ad spend sync: no active ad accounts to sync — skipping this cycle");
     return;
   }
 
-  const since = isoDateNDaysAgo(LOOKBACK_DAYS);
+  const since = isoDateNDaysAgo(todayOnly ? 0 : LOOKBACK_DAYS);
   const until = isoDateNDaysAgo(0);
   const wideSince = isoDateNDaysAgo(FIRST_SYNC_LOOKBACK_DAYS);
   // Every ad account's campaigns first, so this cycle's re-read slots can be
@@ -103,7 +107,10 @@ async function runSync(): Promise<void> {
   const items: { account: (typeof adAccounts)[number]; campaign: MetaCampaign }[] = [];
   for (const account of adAccounts) {
     try {
-      for (const campaign of await getCampaigns(account.id, account.userToken, { spendWindow: { since: wideSince, until } })) items.push({ account, campaign });
+      for (const campaign of await getCampaigns(account.id, account.userToken, { spendWindow: { since: wideSince, until } })) {
+        if (todayOnly && !isCampaignActive(campaign)) continue;
+        items.push({ account, campaign });
+      }
     } catch (err) {
       logger.error({ err, adAccountId: account.id }, "Could not fetch campaigns for ad account — skipping this account this cycle");
     }
@@ -135,7 +142,7 @@ async function runSync(): Promise<void> {
   const needsRecount = new Set<string>();
   const noOlderHistory = new Set<string>();
   const needsAdRecount = new Set<string>();
-  for (const { campaign } of items) {
+  for (const { campaign } of todayOnly ? [] : items) { // full runs only
     if (skipReadsFor.has(campaign.id)) continue;
     try {
       if (await metaRepo.hasUncorrectedCampaignLeadCounts(campaign.id, wideSince)) needsRecount.add(campaign.id);
@@ -195,7 +202,7 @@ async function runSync(): Promise<void> {
     // An INACTIVE campaign's ad tree is permanent history once it's
     // actually been backfilled with real insight numbers — re-fetching
     // all of it (ad sets + ads + one insights call per ad) for every one
-    // of potentially 100+ ended campaigns on every 6h cycle is what
+    // of potentially 100+ ended campaigns on every full run is what
     // exhausts Meta's per-ad-account rate limit before the still-ACTIVE
     // campaigns (the ones that actually need fresh numbers) get a turn.
     // So finished campaigns are synced once, then skipped — but
@@ -269,30 +276,18 @@ async function runSync(): Promise<void> {
   // same `data-changed` mechanism every other live number on this app
   // already uses, not a new polling path.
   broadcastDataChanged("adspend");
-  logger.info({ adAccounts: adAccounts.length }, "Meta ad spend sync cycle complete");
+  logger.info({ adAccounts: adAccounts.length, mode }, "Meta ad spend sync cycle complete");
 
   // Once a day, after the sync is done and the page refreshed: alert admins
   // when Meta leads can't reach Taskezy (modules/meta/metaHealthAlerts.ts).
+  // After an hourly run, so the first one of the day lands at 9 AM, not at night.
   // Never throws, and gives up on the first Meta rate limit instead of waiting.
-  await runDailyMetaHealthChecks(adAccounts);
-}
-
-export function startMetaAdSpendSync(): void {
-  // Run once shortly after boot (real Meta calls, so don't block server startup on it), then on the regular interval.
-  setTimeout(() => {
-    syncOnce().catch(err => logger.error({ err }, "Initial Meta ad spend sync failed"));
-  }, 15_000).unref();
-
-  setInterval(() => {
-    syncOnce().catch(err => logger.error({ err }, "Meta ad spend sync cycle failed"));
-  }, POLL_INTERVAL_MS).unref();
-
-  logger.info(`Meta ad spend sync scheduled (every ${POLL_INTERVAL_MS / 3600000}h, ${LOOKBACK_DAYS}-day lookback)`);
+  if (todayOnly) await runDailyMetaHealthChecks(adAccounts);
 }
 
 /**
  * Lets an admin wake the same sync early from the UI (Campaign Deep Dive's
- * Sync button) instead of waiting for the next 6h interval. Fires the exact
+ * Sync button) instead of waiting for the next scheduled run (adSpendSyncSchedule.ts). Fires the exact
  * same job — same rate-limit pacing/backoff and same skip-already-backfilled
  * logic — it does not and cannot bypass Meta's per-ad-account rate limit,
  * it only starts checking for new data sooner. Returns immediately rather
@@ -301,6 +296,6 @@ export function startMetaAdSpendSync(): void {
 export function triggerMetaAdSpendSyncNow(): { started: boolean; reason?: "in-progress" | "cooldown" } {
   if (isSyncing) return { started: false, reason: "in-progress" };
   if (Date.now() - lastCompletedAt < MANUAL_TRIGGER_COOLDOWN_MS) return { started: false, reason: "cooldown" };
-  syncOnce().catch(err => logger.error({ err }, "Manually triggered Meta ad spend sync failed"));
+  syncMetaAdSpend("full").catch(err => logger.error({ err }, "Manually triggered Meta ad spend sync failed"));
   return { started: true };
 }

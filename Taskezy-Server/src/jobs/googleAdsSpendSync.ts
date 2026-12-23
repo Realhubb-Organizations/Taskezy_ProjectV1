@@ -3,8 +3,8 @@ import { listLinkedAccounts, listCampaigns, getAccountDailyStats, listAdGroups, 
 import * as googleAdsRepo from "../modules/google-ads/google-ads.repository";
 import { businessDateOffset } from "../utils/businessDate";
 import { broadcastDataChanged } from "../utils/dataChanged";
+import type { AdSpendSyncMode } from "./adSpendSyncSchedule";
 
-const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000; // matches metaAdSpendSync.ts — spend doesn't need per-minute freshness
 const LOOKBACK_DAYS = 35; // covers the Reports page's "Last 30 Days" preset with buffer for late-arriving data
 // This account's FIRST ever ad-level insights pull uses this much wider
 // window instead of the normal 35 days — mirrors metaAdSpendSync.ts's
@@ -13,7 +13,7 @@ const LOOKBACK_DAYS = 35; // covers the Reports page's "Last 30 Days" preset wit
 const FIRST_SYNC_LOOKBACK_DAYS = 365;
 
 // Mirrors metaAdSpendSync.ts's own cap — caps how many accounts can trigger
-// the one-time 365-day campaign-level backfill per 6h cycle, so a large
+// the one-time 365-day campaign-level backfill per full run, so a large
 // backlog of un-backfilled accounts can't all fire at once and risk Google
 // Ads' rate limit or delay fresh data for the rest. An MCC typically has far
 // fewer linked accounts than Meta has campaigns, so this is less likely to
@@ -44,21 +44,25 @@ let lastCompletedAt = 0;
 // actually start a fresh cycle regardless of how many admins click it.
 const MANUAL_TRIGGER_COOLDOWN_MS = 10 * 60 * 1000;
 
-async function syncOnce(): Promise<void> {
+export async function syncGoogleAdsSpend(mode: AdSpendSyncMode): Promise<void> {
   if (isSyncing) {
-    logger.info("Google Ads spend sync already in progress — skipping this trigger");
+    logger.info({ mode }, "Google Ads spend sync already in progress — skipping this trigger");
     return;
   }
   isSyncing = true;
   try {
-    await runSync();
-    lastCompletedAt = Date.now();
+    await runSync(mode);
+    // Only a full run starts the Sync button's cooldown; the small hourly one doesn't.
+    if (mode === "full") lastCompletedAt = Date.now();
   } finally {
     isSyncing = false;
   }
 }
 
-async function runSync(): Promise<void> {
+async function runSync(mode: AdSpendSyncMode): Promise<void> {
+  // "today": only today's numbers (the hourly run); "full": the last 35 days
+  // plus the one-time wide backfill (nightly + Sync button).
+  const todayOnly = mode === "today";
   let accounts;
   try {
     accounts = await listLinkedAccounts();
@@ -72,9 +76,11 @@ async function runSync(): Promise<void> {
     return;
   }
 
-  await googleAdsRepo.markAllDisconnected();
+  // Full runs only: accounts show as disconnected until re-listed below, so
+  // doing this every hour would make them flicker on Connected Apps.
+  if (!todayOnly) await googleAdsRepo.markAllDisconnected();
 
-  const since = isoDateNDaysAgo(LOOKBACK_DAYS);
+  const since = isoDateNDaysAgo(todayOnly ? 0 : LOOKBACK_DAYS);
   const until = isoDateNDaysAgo(0);
   let wideBackfillsThisCycle = 0;
 
@@ -104,7 +110,7 @@ async function runSync(): Promise<void> {
       // large backlog of un-backfilled accounts can't all fire at once. Kept
       // inside this try so a failed check just skips this account's
       // campaign-level sync for the cycle, same as every other failure here.
-      const hasOlderHistory = await googleAdsRepo.hasOlderSpendHistoryForAccount(account.id, since);
+      const hasOlderHistory = todayOnly || (await googleAdsRepo.hasOlderSpendHistoryForAccount(account.id, since));
       const needsWideBackfill = !hasOlderHistory && wideBackfillsThisCycle < MAX_WIDE_BACKFILLS_PER_CYCLE;
       if (needsWideBackfill) wideBackfillsThisCycle++;
       const campaignLevelSince = needsWideBackfill ? isoDateNDaysAgo(FIRST_SYNC_LOOKBACK_DAYS) : since;
@@ -168,26 +174,13 @@ async function runSync(): Promise<void> {
   // Same reasoning as metaAdSpendSync.ts's own broadcast — lets a Campaigns
   // page already open live-refresh instead of needing a manual reload.
   broadcastDataChanged("adspend");
-  logger.info({ accounts: accounts.length }, "Google Ads spend sync cycle complete");
-}
-
-export function startGoogleAdsSpendSync(): void {
-  // Run once shortly after boot (real Google Ads calls, so don't block server startup on it), then on the regular interval.
-  setTimeout(() => {
-    syncOnce().catch(err => logger.error({ err }, "Initial Google Ads spend sync failed"));
-  }, 20_000).unref(); // staggered a few seconds after Meta's own 15s delay, so both don't hit the network in the same instant
-
-  setInterval(() => {
-    syncOnce().catch(err => logger.error({ err }, "Google Ads spend sync cycle failed"));
-  }, POLL_INTERVAL_MS).unref();
-
-  logger.info(`Google Ads spend sync scheduled (every ${POLL_INTERVAL_MS / 3600000}h, ${LOOKBACK_DAYS}-day lookback)`);
+  logger.info({ accounts: accounts.length, mode }, "Google Ads spend sync cycle complete");
 }
 
 /** Mirrors metaAdSpendSync's triggerMetaAdSpendSyncNow — see its comment. */
 export function triggerGoogleAdsSpendSyncNow(): { started: boolean; reason?: "in-progress" | "cooldown" } {
   if (isSyncing) return { started: false, reason: "in-progress" };
   if (Date.now() - lastCompletedAt < MANUAL_TRIGGER_COOLDOWN_MS) return { started: false, reason: "cooldown" };
-  syncOnce().catch(err => logger.error({ err }, "Manually triggered Google Ads spend sync failed"));
+  syncGoogleAdsSpend("full").catch(err => logger.error({ err }, "Manually triggered Google Ads spend sync failed"));
   return { started: true };
 }

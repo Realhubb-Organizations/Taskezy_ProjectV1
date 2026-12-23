@@ -6,13 +6,12 @@ import { startFollowupScheduler } from "./jobs/followupScheduler";
 import { startMissedLeadScheduler } from "./jobs/missedLeadScheduler";
 import { startEodReportScheduler } from "./jobs/eodReportScheduler";
 import { startNotificationCleanupScheduler } from "./jobs/notificationCleanupScheduler";
-import { startMetaAdSpendSync } from "./jobs/metaAdSpendSync";
-import { startGoogleAdsSpendSync } from "./jobs/googleAdsSpendSync";
 import { startCampaignListSync } from "./jobs/campaignListSync";
 import { startWaitingLeadsMorningReminder } from "./jobs/waitingLeadsMorningReminder";
 import { startDataRetentionJob } from "./jobs/dataRetentionJob";
 import { startStuckCallScheduler } from "./jobs/stuckCallScheduler";
-import { startQueue, stopQueue } from "./jobs/queue";
+import { boss, startQueue, stopQueue } from "./jobs/queue";
+import { startAdSpendSyncSchedule } from "./jobs/adSpendSyncSchedule";
 
 async function main(): Promise<void> {
   const dbOk = await checkDatabaseConnection();
@@ -30,8 +29,6 @@ async function main(): Promise<void> {
   startMissedLeadScheduler();
   startEodReportScheduler();
   startNotificationCleanupScheduler();
-  startMetaAdSpendSync();
-  startGoogleAdsSpendSync();
   startCampaignListSync();
   startWaitingLeadsMorningReminder();
   startDataRetentionJob();
@@ -45,8 +42,14 @@ async function main(): Promise<void> {
   // boot dependency instead.
   try {
     await startQueue();
+    // The Meta/Google ad spend sync runs from the queue at fixed times.
+    try {
+      await startAdSpendSyncSchedule(boss);
+    } catch (err) {
+      logger.error({ err }, "Could not schedule the Meta/Google ad spend sync — spend will not update until the next restart (the Sync button still works).");
+    }
   } catch (err) {
-    logger.error({ err }, "Could not start the job queue — has `pg-boss migrate` been run yet? Continuing without it.");
+    logger.error({ err }, "Could not start the job queue — has `pg-boss migrate` been run yet? Continuing without it (and without the scheduled Meta/Google ad spend sync).");
   }
 
   // Stateless by design (JWT auth, no in-memory session/state) — any number

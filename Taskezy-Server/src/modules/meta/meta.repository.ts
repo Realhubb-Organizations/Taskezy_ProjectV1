@@ -234,7 +234,7 @@ export async function hasCampaignSpendSince(campaignId: string, since: string): 
   return (result.rowCount ?? 0) > 0;
 }
 
-// Tells syncOnce whether this campaign's CAMPAIGN-LEVEL spend (ad_spend_records
+// Tells the Meta sync whether this campaign's CAMPAIGN-LEVEL spend (ad_spend_records
 // — the table the Campaigns page's cards/chart and Marketing Reports actually
 // read from) has ever had its one-time wide backfill. Checking "any row
 // exists" (like hasAdLevelSpendRecordsForAd does) isn't enough here — almost
@@ -253,7 +253,7 @@ export async function hasOlderCampaignSpendHistory(campaignId: string, olderThan
   return (result.rowCount ?? 0) > 0;
 }
 
-// Tells syncOnce whether this ad has ever had its insights pulled before —
+// Tells the Meta sync whether this ad has ever had its insights pulled before —
 // the only ad-level rows that exist are the normal rolling lookback
 // window's worth, so an ad discovered late (its campaign already gone
 // INACTIVE and past its one backfill pass) would otherwise only ever get
@@ -265,7 +265,7 @@ export async function hasAdLevelSpendRecordsForAd(adId: string): Promise<boolean
   return (result.rowCount ?? 0) > 0;
 }
 
-// Used by the INACTIVE-campaign skip in syncOnce: hasAdSetsForCampaign
+// Used by the INACTIVE-campaign skip in the Meta sync: hasAdSetsForCampaign
 // alone only proves the ad TREE was discovered, not that any real
 // insight numbers were ever captured for it — a campaign stuck at zero
 // insight rows (the exact bug this file's other new function fixes)
