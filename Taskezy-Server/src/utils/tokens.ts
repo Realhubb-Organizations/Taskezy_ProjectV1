@@ -10,6 +10,8 @@ export interface AccessTokenPayload {
   roleType: string | null;
   /** Set while the user still has to replace their temporary password — requireAuth then blocks everything except /me, /logout and /password. */
   mustResetPassword?: boolean;
+  /** This sign-in's id (refresh_tokens.family_id): one per device sign-in, kept across refreshes. The API limiter counts per sign-in with it. */
+  sid?: string;
   /** When it was issued, in seconds. Added by signing. */
   iat?: number;
 }

@@ -4,26 +4,31 @@ import { verifyAccessToken } from "../utils/tokens";
 
 // General API-wide limiter — generous, just a backstop against abuse/runaway clients.
 //
-// Keyed per signed-in user (verified access token), falling back to IP for
+// Keyed per device sign-in (user + the token's `sid`), falling back to IP for
 // anything unauthenticated: the whole office reaches the API from one public
 // IP, so an IP key made every agent share a single budget — and live screen
 // refreshes (utils/dataChanged.ts) multiply normal traffic across the team.
+// Per sign-in rather than per user: several people share some accounts
+// (Super Admin), and one heavy screen must not block the others.
+// A token issued before `sid` existed counts per user, as before.
 // Only a token this server signed counts, so it can't be spoofed to dodge
 // the limit.
+export function apiLimitKey(authHeader: string | undefined, ip: string | undefined): string {
+  if (authHeader?.startsWith("Bearer ")) {
+    try {
+      const { sub, sid } = verifyAccessToken(authHeader.slice(7));
+      return sid ? `user:${sub}:${sid}` : `user:${sub}`;
+    } catch {
+      // expired / invalid token — counted against the IP below
+    }
+  }
+  return ip ?? "unknown";
+}
+
 export const apiRateLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_MAX,
-  keyGenerator: (req) => {
-    const header = req.headers.authorization;
-    if (header?.startsWith("Bearer ")) {
-      try {
-        return `user:${verifyAccessToken(header.slice(7)).sub}`;
-      } catch {
-        // expired / invalid token — counted against the IP below
-      }
-    }
-    return req.ip ?? "unknown";
-  },
+  keyGenerator: (req) => apiLimitKey(req.headers.authorization, req.ip),
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: { code: "RATE_LIMITED", message: "Too many requests, please try again later" } }

@@ -45,28 +45,32 @@ function stripPasswordHash(user: UserRow): Omit<UserRow, "password_hash"> {
 // family_id (e.g. at rotation) to keep extending the same one. This is what
 // lets refresh() tell "a legitimate next rotation" apart from "a replay of a
 // token that's already been rotated past" (see refresh() below).
+// The family id also goes into the access token as `sid` (one per device
+// sign-in), so the API limiter gives each sign-in its own budget.
 async function issueTokenPair(
   user: UserRow,
   familyId?: string
 ): Promise<{ accessToken: string; refreshToken: string }> {
+  const refreshToken = generateRefreshToken();
+
+  const { rows } = await query<{ family_id: string }>(
+    familyId
+      ? `INSERT INTO refresh_tokens (user_id, token_hash, expires_at, family_id) VALUES ($1, $2, $3, $4) RETURNING family_id`
+      : `INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3) RETURNING family_id`,
+    familyId
+      ? [user.id, hashRefreshToken(refreshToken), refreshTokenExpiryDate(), familyId]
+      : [user.id, hashRefreshToken(refreshToken), refreshTokenExpiryDate()]
+  );
+
   const accessToken = signAccessToken({
     sub: user.id,
     name: `${user.first_name}${user.last_name ? " " + user.last_name : ""}`,
     role: user.role,
     department: user.department,
     roleType: user.role_type,
+    sid: rows[0].family_id,
     ...(user.must_reset_password ? { mustResetPassword: true } : {})
   });
-  const refreshToken = generateRefreshToken();
-
-  await query(
-    familyId
-      ? `INSERT INTO refresh_tokens (user_id, token_hash, expires_at, family_id) VALUES ($1, $2, $3, $4)`
-      : `INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
-    familyId
-      ? [user.id, hashRefreshToken(refreshToken), refreshTokenExpiryDate(), familyId]
-      : [user.id, hashRefreshToken(refreshToken), refreshTokenExpiryDate()]
-  );
 
   return { accessToken, refreshToken };
 }
