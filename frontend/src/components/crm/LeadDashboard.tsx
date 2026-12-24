@@ -264,8 +264,8 @@ export default function LeadDashboard() {
 
   // Booked only starts the Sales PNL approval — no deal value is asked here;
   // the agreement value is entered later when the booking is created.
-  const handleUpdateLeadStatus = async (leadId: string, status: LeadStatus) => {
-    await updateLeadStatus(leadId, status);
+  const handleUpdateLeadStatus = async (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => {
+    await updateLeadStatus(leadId, status, undefined, seenStatus);
     setServerLeads(prev => prev.map(l => (l.id === leadId ? { ...l, status } : l)));
 
     // Update the drawer only if it still shows this lead (another may be open by the time the server answers).

@@ -8,6 +8,7 @@ import { DatePicker, todayIso } from "@/components/ui/DateRangePicker";
 import { findOpenFollowup, formatFollowupWhen, findAgentScheduleConflict, agentConflictMessage, isTooCloseToExistingSchedule } from "@/lib/duplicateFollowupCheck";
 import { CALL_STATUS_OPTIONS, CallSubStatus, anySubStatusOf, subStatusOptionsFor } from "@/lib/callSubStatus";
 import OutsideHoursNote from "@/components/crm/OutsideHoursNote";
+import { apiGetLead, isLeadChangedError } from "@/lib/apiClient";
 
 // Data Calling's own, independent Call Status (migrations 030, 068) —
 // completely separate from the main 14-value Lead Status: Connected / Call
@@ -38,7 +39,9 @@ export function useCallStatusUpdate({ onSaved }: { onSaved?: () => void } = {}) 
   // result (optional; not for Connected + Unqualified, which leaves the
   // follow-up workflow) via addFollowupCall. Picking a sub-status from the
   // table opens it too, with its call status preselected.
-  const [callUpdate, setCallUpdate] = useState<{ leadId: string; leadName: string; phone?: string; assignedAgent?: string; callStatus: CallStatusValue; subStatus: CallSubStatus | null } | null>(null);
+  // `seen`: the call result shown when the popup opened, sent as "what you saw".
+  type SeenResult = { callStatus: string | null; callSubStatus: string | null };
+  const [callUpdate, setCallUpdate] = useState<{ leadId: string; leadName: string; phone?: string; assignedAgent?: string; callStatus: CallStatusValue; subStatus: CallSubStatus | null; seen: SeenResult } | null>(null);
   const [callUpdateNote, setCallUpdateNote] = useState("");
   const [rnrDate, setRnrDate] = useState("");
   const [rnrTime, setRnrTime] = useState("10:00");
@@ -56,7 +59,8 @@ export function useCallStatusUpdate({ onSaved }: { onSaved?: () => void } = {}) 
       phone: lead.phone,
       assignedAgent: lead.assignedAgent,
       callStatus,
-      subStatus: subStatus ?? (lead.callStatus === callStatus ? anySubStatusOf(lead) : null)
+      subStatus: subStatus ?? (lead.callStatus === callStatus ? anySubStatusOf(lead) : null),
+      seen: { callStatus: lead.callStatus ?? null, callSubStatus: lead.callSubStatus ?? null }
     });
   };
 
@@ -100,7 +104,8 @@ export function useCallStatusUpdate({ onSaved }: { onSaved?: () => void } = {}) 
         callUpdate.leadId,
         callUpdate.callStatus,
         subStatusOptionsFor(callUpdate.callStatus).length > 0 ? callUpdate.subStatus : null,
-        note
+        note,
+        callUpdate.seen
       );
       onSaved?.();
       if (needsNextCall) {
@@ -135,6 +140,16 @@ export function useCallStatusUpdate({ onSaved }: { onSaved?: () => void } = {}) 
       toast(`${callUpdate.leadName}: call status saved.`, "success");
       setCallUpdate(null);
     } catch (err) {
+      if (isLeadChangedError(err)) {
+        // Someone else saved a result meanwhile: the popup stays open with the
+        // message; Save again goes over the latest result. The table reloads.
+        const row = await apiGetLead(callUpdate.leadId).catch(() => null);
+        if (row) {
+          const leadId = callUpdate.leadId;
+          setCallUpdate(prev => (prev?.leadId === leadId ? { ...prev, seen: { callStatus: row.call_status ?? null, callSubStatus: row.call_sub_status ?? null } } : prev));
+          onSaved?.();
+        }
+      }
       setPendingActionError(err instanceof Error ? err.message : "Could not save. Please try again.");
     } finally {
       setCallUpdateSaving(false);

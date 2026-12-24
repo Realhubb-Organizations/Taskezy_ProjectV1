@@ -64,6 +64,10 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Someone else changed the lead after this person opened it; nothing was saved (409 LEAD_CHANGED). */
+export const isLeadChangedError = (err: unknown): err is ApiRequestError =>
+  err instanceof ApiRequestError && err.code === "LEAD_CHANGED";
+
 // Every fetch in this file went through plain fetch() with no timeout at
 // all — on weak mobile signal (the field-agent norm, not an edge case), a
 // hung request left the UI waiting indefinitely: a disabled "Saving..."
@@ -946,11 +950,13 @@ export function apiUpdateLeadStatus(
   leadId: string,
   statusCode: string,
   /** After a WhatsApp message: keep the lead's scheduled call. */
-  keepSchedule?: boolean
+  keepSchedule?: boolean,
+  /** The status code the person saw; the server refuses if it changed meanwhile. */
+  expectedStatus?: string
 ): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/status`, {
     method: "PATCH",
-    body: JSON.stringify({ statusCode, ...(keepSchedule ? { keepSchedule: true } : {}) })
+    body: JSON.stringify({ statusCode, ...(keepSchedule ? { keepSchedule: true } : {}), expectedStatus })
   });
 }
 
@@ -962,11 +968,14 @@ export function apiUpdateCallStatus(
   leadId: string,
   callStatus: "Connected" | "Call Back" | "RNR" | "Not Reachable",
   callSubStatus: string | null | undefined,
-  note: string
+  note: string,
+  /** The call result the person saw; the server refuses if it changed meanwhile. */
+  seen?: { callStatus: string | null; callSubStatus: string | null }
 ): Promise<ApiLeadRow> {
+  const expected = seen ? { expectedCallStatus: seen.callStatus, expectedCallSubStatus: seen.callSubStatus } : {};
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/call-status`, {
     method: "PATCH",
-    body: JSON.stringify(callSubStatus !== undefined ? { callStatus, callSubStatus, note } : { callStatus, note })
+    body: JSON.stringify(callSubStatus !== undefined ? { callStatus, callSubStatus, note, ...expected } : { callStatus, note, ...expected })
   });
 }
 
@@ -983,10 +992,10 @@ export function apiEditLead(leadId: string, input: EditLeadApiInput): Promise<Ap
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
-export function apiReassignLead(leadId: string, newAgentId: string, note: string): Promise<ApiLeadRow> {
+export function apiReassignLead(leadId: string, newAgentId: string, note: string, expectedAgentId?: string): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/reassign`, {
     method: "PATCH",
-    body: JSON.stringify({ newAgentId, note })
+    body: JSON.stringify({ newAgentId, note, expectedAgentId })
   });
 }
 
@@ -994,18 +1003,25 @@ export function apiReassignLead(leadId: string, newAgentId: string, note: string
 export type LeadPropertyKind = "MAIN" | "DATA_CALLING";
 
 /** Admin / manager: link the lead to a property, change it, or clear it (null). Logged in Activity History. */
-export function apiSetLeadProperty(leadId: string, propertyId: string | null, kind: LeadPropertyKind = "MAIN"): Promise<ApiLeadRow> {
+export function apiSetLeadProperty(
+  leadId: string,
+  propertyId: string | null,
+  kind: LeadPropertyKind = "MAIN",
+  /** The property id the person saw (null = none); left out = no check. */
+  expectedPropertyId?: string | null
+): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/property`, {
     method: "PATCH",
-    body: JSON.stringify({ propertyId, kind })
+    body: JSON.stringify({ propertyId, kind, expectedPropertyId })
   });
 }
 
 
-export function apiUpdateLeadNote(leadId: string, note: string): Promise<ApiLeadRow> {
+/** `expectedNote`: the note the person saw (null = none); left out = no check (automatic notes). */
+export function apiUpdateLeadNote(leadId: string, note: string, expectedNote?: string | null): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/notes`, {
     method: "PATCH",
-    body: JSON.stringify({ note })
+    body: JSON.stringify({ note, expectedNote })
   });
 }
 

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useApp, usePendingTasks, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { leadStatusFromLabel } from "@/lib/leadStatusMapping";
 import { isMarketing, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import AddLeadModal, { type BulkLeadUploadSubmitInput, type BulkLeadUploadSubmitResult } from "@/components/crm/AddLeadModal";
@@ -330,7 +331,7 @@ function TeamDashboard() {
           taskFilter={(t) => t.isDataCalling === (taskSource === "dataCalling")}
           onViewLead={openQuickView}
           onStatusChange={(task, status) => pendingTaskScheduler.requestChange(
-            { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo },
+            { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo, status: leadStatusFromLabel(task.status) },
             status
           )}
           isLoading={isDataLoading || pendingTasksLoading}

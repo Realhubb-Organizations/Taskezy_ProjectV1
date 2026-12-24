@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { useApp, usePendingTasks, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/AppContext";
+import { leadStatusFromLabel } from "@/lib/leadStatusMapping";
 import { apiGetLead } from "@/lib/apiClient";
 import { useDialog } from "@/components/ui/DialogProvider";
 import SalesPendingTasksTable from "@/components/dashboard/SalesPendingTasksTable";
@@ -56,8 +57,8 @@ function AgentTasksView() {
   }, [agent, tab, taskTypes, range, source]);
 
   // Booked only starts the Sales PNL approval — no deal value is asked.
-  const handleStatusChange = async (leadId: string, status: LeadStatus) => {
-    await updateLeadStatus(leadId, status);
+  const handleStatusChange = async (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => {
+    await updateLeadStatus(leadId, status, undefined, seenStatus);
   };
   // RNR/Call Back/Followup/Site Visit Scheduled are gated behind a
   // blocking popup before handleStatusChange actually runs. Called
@@ -101,7 +102,7 @@ function AgentTasksView() {
         taskFilter={taskFilter}
         onViewLead={(leadId) => { apiGetLead(leadId).then(row => setDrawerLead(mapApiLeadToFrontendLead(row))).catch(() => setDrawerLead(null)); }}
         onStatusChange={(task, status) => pendingTaskScheduler.requestChange(
-          { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo },
+          { id: task.leadId!, name: task.name, phone: task.phone, assignedAgent: task.assignedTo, status: leadStatusFromLabel(task.status) },
           status
         )}
         isLoading={isDataLoading || pendingTasksLoading}

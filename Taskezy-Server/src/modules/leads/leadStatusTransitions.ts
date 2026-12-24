@@ -37,6 +37,9 @@ const LABEL: Record<LeadStatusCode, string> = {
   NOT_INTERESTED: "Not Interested"
 };
 
+/** The name people see for a status code ("CALL_BACK" → "Call Back"). */
+export const statusLabel = (code: string): string => LABEL[code as LeadStatusCode] ?? code;
+
 // From `Lead status view flow - Sheet1.pdf`, re-read carefully (13 columns
 // per row: Alerts, then 12 targets — Cancelled/Different Location are
 // never a column there at all, only a row; see "optional" additions below

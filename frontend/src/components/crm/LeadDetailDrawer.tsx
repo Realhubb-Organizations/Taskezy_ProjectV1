@@ -5,7 +5,7 @@ import { useApp, Lead, LeadStatus, mapApiLeadToFrontendLead } from "@/context/Ap
 import { canReassignAnyLead, isViewOnly } from "@/lib/viewOnlyAccess";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { SearchableSelect } from "@/components/ui/SearchableDropdown";
-import { apiSetLeadProperty } from "@/lib/apiClient";
+import { apiGetLead, apiSetLeadProperty, isLeadChangedError } from "@/lib/apiClient";
 import { isSuperAdminUser } from "@/lib/superAdmin";
 import { deriveActivityTimeline, nextStatusOptions, statusBadgeClasses, withDeadLeadGate } from "@/lib/leadStatusMapping";
 import { canChangeLeadStatus, canReassignThisLead, isLeadAssignableUser, STATUS_LOCKED_HINT } from "@/lib/leadAssignment";
@@ -25,7 +25,8 @@ interface LeadDetailDrawerProps {
   lead: Lead | null;
   isOpen: boolean;
   onClose: () => void;
-  onUpdateStatus: (leadId: string, status: LeadStatus, kycDocName?: string) => void | Promise<void>;
+  /** `seenStatus`: the status the drawer showed; the server refuses if someone changed it meanwhile. */
+  onUpdateStatus: (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => void | Promise<void>;
   /** Called after a reassignment has been saved, so the caller can refresh its list. */
   onReassigned?: (leadId: string) => void;
   /** Called after the lead's note is saved, so the caller can update its list. */
@@ -62,7 +63,11 @@ export default function LeadDetailDrawer({
     : isSuperAdminUser(currentUser?.email) || currentUser?.role_type === "Manager";
   const dataCallingProperties = useDataCallingProperties(isOpen && isDataCallingLead && canEditProperty);
   const propertyOptions = isDataCallingLead ? dataCallingProperties : properties;
-  const shownProperty = isDataCallingLead ? lead?.dataCallingProperty || lead?.property : lead?.property;
+  // The lead as it is now: the page's copy, or a newer one this drawer saved or
+  // reloaded after "someone else changed it" (pages don't always refresh their copy).
+  const [latest, setLatest] = useState<Lead | null>(null);
+  const current = latest && latest.id === lead?.id ? latest : lead;
+  const shownProperty = isDataCallingLead ? current?.dataCallingProperty || current?.property : current?.property;
   const [savingProperty, setSavingProperty] = useState(false);
   // RNR/Call Back/Followup/Site Visit Scheduled are gated behind a blocking
   // popup (LeadScheduleModal below) that collects the next-call date/time +
@@ -75,8 +80,13 @@ export default function LeadDetailDrawer({
   // still shown takes the new status.
   const shownLeadId = useRef(lead?.id);
   shownLeadId.current = lead?.id;
-  const scheduler = useLeadStatusScheduler(async (id, status) => {
-    await onUpdateStatus(id, status);
+  const scheduler = useLeadStatusScheduler(async (id, status, seenStatus) => {
+    try {
+      await onUpdateStatus(id, status, seenStatus);
+    } catch (err) {
+      if (isLeadChangedError(err)) await showLatest(id);
+      throw err;
+    }
     if (shownLeadId.current === id) setLocalStatus(status);
   });
   const [reassigning, setReassigning] = useState(false);
@@ -84,6 +94,18 @@ export default function LeadDetailDrawer({
   const [savedNote, setSavedNote] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
   const [savingNote, setSavingNote] = useState(false);
+  // Someone else changed this lead meanwhile: show it as it is now. A typed,
+  // unsaved note is kept; an untouched note box shows the new note.
+  const showLatest = async (leadId: string): Promise<Lead | null> => {
+    const row = await apiGetLead(leadId).catch(() => null);
+    if (!row || shownLeadId.current !== leadId) return null;
+    const fresh = mapApiLeadToFrontendLead(row);
+    setLatest(fresh);
+    setLocalStatus(fresh.status);
+    if (noteDraft === savedNote) setNoteDraft(fresh.notes ?? "");
+    setSavedNote(fresh.notes ?? "");
+    return fresh;
+  };
   const [copiedField, setCopiedField] = useState<string | null>(null);
   // "Notes ▾" next to the status — the note editor opens under the status row.
   const [notesOpen, setNotesOpen] = useState(false);
@@ -108,7 +130,7 @@ export default function LeadDetailDrawer({
   // just keeps the picker from offering choices that would come back 403).
   const reassignTargets = useMemo(() => {
     if (!currentUser) return [];
-    const others = users.filter(u => u.name !== lead?.assignedAgent && isLeadAssignableUser(u));
+    const others = users.filter(u => u.name !== current?.assignedAgent && isLeadAssignableUser(u));
     if (activeRole === "ADMIN" || canReassignAnyLead(currentUser)) return others;
     if (currentUser.role_type === "Manager") {
       // Herself, her direct reports and every other manager (same as the
@@ -118,10 +140,11 @@ export default function LeadDetailDrawer({
     }
     // Agents can't reassign leads (admins and managers only).
     return [];
-  }, [users, currentUser, activeRole, lead?.assignedAgent]);
+  }, [users, currentUser, activeRole, current?.assignedAgent]);
 
   useEffect(() => {
     if (lead) {
+      setLatest(null);
       setLocalStatus(lead.status);
       setCopiedField(null);
       setSavedNote(lead.notes ?? "");
@@ -173,7 +196,7 @@ export default function LeadDetailDrawer({
       });
       if (!ok) return;
     }
-    scheduler.requestChange(lead, nextStatus);
+    scheduler.requestChange({ ...lead, status: localStatus }, nextStatus);
   };
 
   const handleSaveNote = async () => {
@@ -181,12 +204,33 @@ export default function LeadDetailDrawer({
     if (!note || note === savedNote || savingNote) return;
     setSavingNote(true);
     try {
-      const updated = await updateLeadNote(lead.id, note);
-      setSavedNote(note);
-      setNoteDraft(note);
-      onNoteSaved?.(lead.id, note, updated);
-      setNotesOpen(false);
-      toast("Note saved.", "success");
+      let seenNote = savedNote;
+      for (;;) {
+        try {
+          const updated = await updateLeadNote(lead.id, note, seenNote);
+          setSavedNote(note);
+          setNoteDraft(note);
+          onNoteSaved?.(lead.id, note, updated);
+          setNotesOpen(false);
+          toast("Note saved.", "success");
+          return;
+        } catch (err) {
+          if (!isLeadChangedError(err)) throw err;
+          // Someone else saved a note meanwhile: the typed text stays in the
+          // box; show theirs and let this person decide.
+          const fresh = await showLatest(lead.id);
+          if (!fresh) throw err;
+          const theirs = fresh.notes ?? "";
+          const saveMine = await confirm({
+            title: "Someone else changed this note",
+            message: `${err.message}\n\nTheir note:\n${theirs || "(no note)"}`,
+            confirmLabel: "Save mine anyway",
+            cancelLabel: "Not now"
+          });
+          if (!saveMine) return;
+          seenNote = theirs;
+        }
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not save the note. Please try again.", "error");
     } finally {
@@ -210,11 +254,12 @@ export default function LeadDetailDrawer({
     if (!note) return;
     setReassigning(true);
     try {
-      await reassignLead(lead, target, note);
+      await reassignLead(current ?? lead, target, note);
       toast(`Lead reassigned to ${target}.`, "success");
       onReassigned?.(lead.id);
       onClose();
     } catch (err) {
+      if (isLeadChangedError(err)) await showLatest(lead.id);
       toast(err instanceof Error ? err.message : "Could not reassign this lead. Please try again.", "error");
     } finally {
       setReassigning(false);
@@ -229,12 +274,20 @@ export default function LeadDetailDrawer({
   const handlePropertyChange = async (name: string) => {
     if (savingProperty || name === (shownProperty || NO_PROPERTY)) return;
     const propertyId = name === NO_PROPERTY ? null : propertyOptions.find(p => p.name === name)?.id ?? null;
+    // What this person saw. The two property ids come in the same row, so a
+    // missing Data Calling id means "none" only when the main one came too.
+    const now = current ?? lead;
+    const seenPropertyId = isDataCallingLead
+      ? now.dataCallingPropertyId ?? (now.propertyId === undefined ? undefined : null)
+      : now.propertyId;
     setSavingProperty(true);
     try {
-      const updated = mapApiLeadToFrontendLead(await apiSetLeadProperty(lead.id, propertyId, isDataCallingLead ? "DATA_CALLING" : "MAIN"));
+      const updated = mapApiLeadToFrontendLead(await apiSetLeadProperty(lead.id, propertyId, isDataCallingLead ? "DATA_CALLING" : "MAIN", seenPropertyId));
+      if (shownLeadId.current === lead.id) setLatest(updated);
       onPropertySaved?.(lead.id, updated);
       toast(propertyId ? `Property set to ${name}.` : "Property removed.", "success");
     } catch (err) {
+      if (isLeadChangedError(err)) await showLatest(lead.id);
       toast(err instanceof Error ? err.message : "Could not change the property. Please try again.", "error");
     } finally {
       setSavingProperty(false);
@@ -267,7 +320,8 @@ export default function LeadDetailDrawer({
   // Assigned To = who first had the lead; Reassigned To = who has it now
   // (only once it has moved). Admins/managers change it from that dropdown.
   const canReassign = canReassignThisLead(lead, currentUser, users) && reassignTargets.length > 0;
-  const reassignedToLabel = lead.previousAgent ? (lead.assignedAgent || "Unassigned") : "—";
+  const owner = current ?? lead;
+  const reassignedToLabel = owner.previousAgent ? (owner.assignedAgent || "Unassigned") : "—";
   const nextCall = nextCallFor(lead);
   // Schedule Call ▾ — book the next call for a lead in one of these statuses.
   const canScheduleCall = CALL_SCHEDULE_STATUSES.includes(localStatus) && canChangeLeadStatus(lead, currentUser, users);
@@ -290,7 +344,7 @@ export default function LeadDetailDrawer({
       label: "Assigned To",
       value: (
         <span className="flex items-center gap-1">
-          {/* eslint-disable-next-line @next/next/no-img-element */}<img src="/icons/agent-avatar.png" alt="" className="h-4 w-3.5 object-contain shrink-0" /> {lead.previousAgent || lead.assignedAgent || "Unassigned"}
+          {/* eslint-disable-next-line @next/next/no-img-element */}<img src="/icons/agent-avatar.png" alt="" className="h-4 w-3.5 object-contain shrink-0" /> {owner.previousAgent || owner.assignedAgent || "Unassigned"}
         </span>
       )
     },
