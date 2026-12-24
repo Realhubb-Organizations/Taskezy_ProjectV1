@@ -6,14 +6,15 @@
 //   4. Campaign Deep Dive table: ad sets / creatives, Sync, Qualified Leads drill-down
 // Sections 2–4 are WebTables, the same tables the website shows on a phone.
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
 import { Check, ChevronDown, RefreshCw } from "lucide-react-native";
 import {
-  AdLevelLeadStat, AdLevelSpendRecord, AdSpendRecord, apiGetCampaignStatusBreakdown, apiTriggerAdSpendSync, CampaignDailyStat,
+  AdLevelLeadStat, AdSpendRecord, AdTotal, apiGetCampaignStatusBreakdown, apiTriggerAdSpendSync, CampaignDailyStat,
   CampaignItem, CampaignStatusBreakdownResult, computeCPL, formatCurrency, normalizePlatform, QUALIFIED_STATUS_FILTER
 } from "../apiCampaigns";
 import { toYMD } from "../helpers";
+import { EmptyTable, emptyCampaignsText } from "../campaignTable";
 import { SearchMultiSelect, SearchSelect } from "../components/SearchSelect";
 import WebTable, { CellText, HeaderLabel, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
@@ -114,7 +115,10 @@ function ExpandChevron({ open }: { open: boolean }) {
 export default function CampaignsAnalyticsTab(p: {
   bounds: { dateFrom?: string; dateTo?: string };
   records: AdSpendRecord[];
-  adLevel: AdLevelSpendRecord[];
+  /** Each ad's all-time totals (GET /ad-spend/ad-level/totals). */
+  adTotals: AdTotal[];
+  /** First load of adTotals still running. */
+  adsLoading: boolean;
   adLevelLeadStats: AdLevelLeadStat[];
   refetchAdLevel: () => Promise<void>;
   campaignsList: CampaignItem[];
@@ -125,12 +129,18 @@ export default function CampaignsAnalyticsTab(p: {
   totalLeads: number; // the Total Leads summary number (GET /leads/stats)
   chartCategory: ChartCategory;
   loading: boolean;
+  /** Spend rows and lead counts of these dates have both arrived (else "—"). */
+  campaignListReady: boolean;
+  /** Lead counts and the campaign name list have arrived (else "—" synced). */
+  leadCountsReady: boolean;
+  /** Why a campaigns table has no rows (campaignTable.ts). */
+  emptyTable: EmptyTable;
   refreshKey: number;
   onOpenLeads: (params: CampaignLeadsParams) => void;
   /** The page's Date Range as the website's "📅 date" toolbar button. */
   dateButton?: React.ReactNode;
 }) {
-  const { bounds, records, adLevel, campaignsList, campaignsListAllTime, campaignByName, dailyStats, chartCategory } = p;
+  const { bounds, records, adTotals, campaignsList, campaignsListAllTime, campaignByName, dailyStats, chartCategory } = p;
   const inRange = (r: { date: string }) => !bounds.dateFrom || !bounds.dateTo || (r.date >= bounds.dateFrom && r.date <= bounds.dateTo);
 
   // ---------- Campaign Type / Status breakdown ----------
@@ -245,14 +255,15 @@ export default function CampaignsAnalyticsTab(p: {
   const [statusPage, setStatusPage] = useState(1);
   const [statusSize, setStatusSize] = useState(DEFAULT_PAGE_SIZE);
   const [statusLoading, setStatusLoading] = useState(false);
+  const [statusFailed, setStatusFailed] = useState(false);
   useEffect(() => { setStatusPage(1); }, [breakdownCampaigns, statusBounds.dateFrom, statusBounds.dateTo, breakdownTab]);
   useEffect(() => {
     if (breakdownTab !== "Status") return;
     let cancelled = false;
     setStatusLoading(true);
     apiGetCampaignStatusBreakdown(statusPage, statusSize, statusBounds.dateFrom, statusBounds.dateTo, breakdownCampaigns.length ? breakdownCampaigns : undefined)
-      .then(r => { if (!cancelled) setStatusResult(r); })
-      .catch(() => {})
+      .then(r => { if (!cancelled) { setStatusResult(r); setStatusFailed(false); } })
+      .catch(() => { if (!cancelled) setStatusFailed(true); })
       .finally(() => { if (!cancelled) setStatusLoading(false); });
     return () => { cancelled = true; };
   }, [breakdownTab, statusPage, statusSize, statusBounds.dateFrom, statusBounds.dateTo, breakdownCampaigns, p.refreshKey]);
@@ -270,19 +281,16 @@ export default function CampaignsAnalyticsTab(p: {
   }, [campaignsList, ddSearch, ddSources]);
   const ddPg = usePagination(ddCampaigns, DEFAULT_PAGE_SIZE, [ddSearch, ddSources, bounds]);
 
-  // All-time per-ad rows grouped by campaign, biggest spender first.
+  // All-time per-ad totals (added up on the server) grouped by campaign, biggest spender first.
   const adRowsByCampaign = useMemo(() => {
-    const byAd: Record<string, DeepDiveAdRow & { campaignName: string }> = {};
-    adLevel.forEach(r => {
-      if (!byAd[r.adId]) byAd[r.adId] = { adId: r.adId, platform: r.platform, adSetName: r.adSetName, adName: r.adName, creativeName: r.creativeName, adType: r.adType, campaignName: r.campaignName, spend: 0, platformReportedLeads: 0 };
-      byAd[r.adId].spend += r.spend;
-      byAd[r.adId].platformReportedLeads += r.leadsGenerated;
-    });
     const out: Record<string, DeepDiveAdRow[]> = {};
-    Object.values(byAd).forEach(({ campaignName, ...ad }) => { const k = campaignName.toLowerCase(); (out[k] = out[k] || []).push(ad); });
+    adTotals.forEach(({ campaignName, leadsGenerated, ...rest }) => {
+      const k = campaignName.toLowerCase();
+      (out[k] = out[k] || []).push({ ...rest, platformReportedLeads: leadsGenerated });
+    });
     Object.values(out).forEach(rows => rows.sort((a, b) => b.spend - a.spend));
     return out;
-  }, [adLevel]);
+  }, [adTotals]);
   const adStatsMap = useMemo(() => new Map(p.adLevelLeadStats.map(s => [s.adId, s])), [p.adLevelLeadStats]);
   const cplForAd = (ad: DeepDiveAdRow) => {
     const total = Math.max(ad.platformReportedLeads, adStatsMap.get(ad.adId)?.syncedLeads ?? 0);
@@ -357,14 +365,14 @@ export default function CampaignsAnalyticsTab(p: {
       key: "leads", width: 84, header: <View style={styles.rightHead}><HeaderLabel text="Leads" /></View>,
       render: r => (
         <View style={styles.right}>
-          <Text style={r.total ? styles.tdBold : styles.td}>{r.platformLeads.toLocaleString("en-IN")}</Text>
-          <Text style={styles.synced}>{r.leads.toLocaleString("en-IN")} synced</Text>
+          <Text style={r.total ? styles.tdBold : styles.td}>{p.campaignListReady ? r.platformLeads.toLocaleString("en-IN") : "—"}</Text>
+          <Text style={styles.synced}>{p.leadCountsReady ? r.leads.toLocaleString("en-IN") : "—"} synced</Text>
         </View>
       )
     },
     {
       key: "spend", width: 116, header: <View style={styles.rightHead}><HeaderLabel text="Spend" /></View>,
-      render: r => <Text style={r.total ? styles.tdBold : styles.td} numberOfLines={1}>{formatCurrency(r.spend)}</Text>
+      render: r => <Text style={r.total ? styles.tdBold : styles.td} numberOfLines={1}>{p.campaignListReady ? formatCurrency(r.spend) : "—"}</Text>
     }
   ];
 
@@ -457,7 +465,7 @@ export default function CampaignsAnalyticsTab(p: {
       render: c => {
         const adRows = adRowsByCampaign[c.name.toLowerCase()] || [];
         const topAd = adRows[0];
-        if (!topAd) return dash;
+        if (!topAd) return p.adsLoading ? <ActivityIndicator size="small" /> : dash;
         const open = expandedDd.has(c.name);
         return (
           <Pressable
@@ -476,7 +484,7 @@ export default function CampaignsAnalyticsTab(p: {
     },
     {
       key: "creative", width: 170, header: "Ad creative Name",
-      render: c => { const topAd = (adRowsByCampaign[c.name.toLowerCase()] || [])[0]; return topAd ? <CellText lines={2}>{creativeOf(topAd)}</CellText> : dash; }
+      render: c => { const topAd = (adRowsByCampaign[c.name.toLowerCase()] || [])[0]; return topAd ? <CellText lines={2}>{creativeOf(topAd)}</CellText> : p.adsLoading ? <ActivityIndicator size="small" /> : dash; }
     },
     { key: "totalLeads", width: 90, header: "Total Leads", render: c => num(c.totalLeads, true) },
     {
@@ -583,7 +591,7 @@ export default function CampaignsAnalyticsTab(p: {
             <WebTable bare columns={propSubColumns} rows={row.campaigns} rowKey={c => c.id} rowBackground={() => "#F8FAFC"} />
           ) : null)}
           toolbar={breakdownToolbar}
-          empty={<Text style={styles.emptyText}>No campaign/ad-spend data yet.</Text>}
+          empty={<Text style={styles.emptyText}>{emptyCampaignsText(p.emptyTable, "No campaign/ad-spend data yet.")}</Text>}
           footer={<Pager {...propPg.pagerProps} layout="table" rowLabel="Property" />}
         />
       ) : (
@@ -594,7 +602,7 @@ export default function CampaignsAnalyticsTab(p: {
           stickyFirst
           loading={statusLoading && statusResult.rows.length === 0}
           toolbar={breakdownToolbar}
-          empty={<Text style={styles.emptyText}>No ad-spend data yet.</Text>}
+          empty={<Text style={styles.emptyText}>{statusFailed ? "Couldn't load campaign data." : "No ad-spend data yet."}</Text>}
           footer={<Pager page={statusPage} pageSize={statusSize} total={statusResult.totalCount} onPage={setStatusPage} onPageSize={setStatusSize} rowLabel="Row" layout="table" />}
         />
       )}
@@ -624,7 +632,7 @@ export default function CampaignsAnalyticsTab(p: {
             {!!syncNote && <Text style={styles.syncNote}>{syncNote}</Text>}
           </View>
         }
-        empty={<Text style={styles.emptyText}>No campaigns found matching filter.</Text>}
+        empty={<Text style={styles.emptyText}>{emptyCampaignsText(p.emptyTable)}</Text>}
         footer={<Pager {...ddPg.pagerProps} layout="table" rowLabel="Campaign" />}
       />
 

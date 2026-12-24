@@ -2,14 +2,15 @@
 // (frontend/src/app/(app)/dashboard/settings/integrations/page.tsx) that
 // show numbers and reference info: Meta's Overview numbers, Account
 // Information, Lead Mapping, Webhooks and Sync History, plus Google's
-// spend figures. Same wording, same sums as the website — it works them out
-// from the full lead list and ad-spend list, and so do we (loaded only when
-// a details view is open).
+// spend figures. Same wording, same sums as the website — Meta's from
+// GET /leads/page-counts?part=meta, Google's from the ad-spend list (loaded
+// only when a details view is open).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 import { API_BASE_URL, ApiGoogleAdsAccount, ApiMetaConnection } from "../api";
-import { apiListAdSpend, apiListMetaLeadFacts, ApiMetaConnectionInfo, MetaLeadFact } from "../apiIntegrations";
+import { apiListAdSpend, ApiMetaConnectionInfo } from "../apiIntegrations";
+import { apiGetLeadPageCounts, LeadPageCounts, metaLeadSummary } from "../apiLeadPageCounts";
 import type { AdSpendRecord } from "../apiCampaigns";
 import { fullName, useDirectory } from "../directory";
 import LoadError from "./LoadError";
@@ -34,8 +35,6 @@ const META_FIELD_MAPPING: { metaField: string; crmField: string }[] = [
   { metaField: "The connected Page the form was submitted on", crmField: "Source Page / Meta footprint" },
   { metaField: "Campaign name matched to a Property", crmField: "Property + auto-assigned Agent (Round Robin/Percentage); otherwise routed Unassigned to the connecting Admin" }
 ];
-
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 const formatDate = (iso: string | undefined | null) => {
   const d = iso ? new Date(iso) : null;
@@ -80,48 +79,24 @@ export interface MetaLeadStats {
   forPage: (pageName: string) => MetaPageLeads;
 }
 
-// The lead list plus when it was loaded, so "last 30 days" / "this month" count from that moment.
-const loadMetaLeads = async () => ({ facts: await apiListMetaLeadFacts(), at: Date.now() });
+// The counts plus when they were loaded, so "this month" / the 14 days count from that moment.
+const loadMetaCounts = async () => ({ counts: await apiGetLeadPageCounts("meta"), at: Date.now() });
 
-/** Website: metaLeadsAll / leadsThisMonth / avgLeadsPerPage / leadsForPageLast30Days / lastLeadForPage. */
+/** Website integrations page: metaLeadSummary(days) for the totals, pages for each Page's last 30 days / latest lead. */
 export function useMetaLeadStats(enabled: boolean, activePages: ApiMetaConnection[]): MetaLeadStats {
-  const { data, loading, failed, reload } = useLoad<{ facts: MetaLeadFact[]; at: number }>(loadMetaLeads, enabled);
+  const { data, loading, failed, reload } = useLoad<{ counts: LeadPageCounts["meta"]; at: number }>(loadMetaCounts, enabled);
   return useMemo(() => {
-    const leads = data?.facts ?? [];
-    const nowMs = data?.at ?? 0;
-    const metaLeadsAll = leads.filter(l => !!l.pageName || l.source === "Meta Ads");
-    const now = new Date(nowMs);
-    const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const leadsThisMonth = metaLeadsAll.filter(l => isSameMonth(l.createdAt, now)).length;
-    const leadsLastMonth = metaLeadsAll.filter(l => isSameMonth(l.createdAt, lastMonthRef)).length;
-    // Website dailyLeadTrend: real daily counts for the trailing 14 days.
-    const dailyTrend: number[] = [];
-    for (let i = 13; i >= 0; i--) {
-      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i).toDateString();
-      dailyTrend.push(metaLeadsAll.filter(l => {
-        if (!l.createdAt) return false;
-        const d = new Date(l.createdAt);
-        return !isNaN(d.getTime()) && d.toDateString() === day;
-      }).length);
-    }
-    const byPage = new Map<string, MetaPageLeads>();
-    for (const l of leads) {
-      if (!l.pageName || !l.createdAt) continue;
-      const entry = byPage.get(l.pageName) ?? { last30: 0 };
-      const t = new Date(l.createdAt).getTime();
-      if (nowMs - t <= THIRTY_DAYS_MS) entry.last30 += 1;
-      if (!entry.lastLead || t > new Date(entry.lastLead).getTime()) entry.lastLead = l.createdAt;
-      byPage.set(l.pageName, entry);
-    }
+    const summary = metaLeadSummary(data?.counts.days ?? [], new Date(data?.at ?? 0));
+    const byPage = new Map((data?.counts.pages ?? []).map(pg => [pg.page, { last30: pg.last30, lastLead: pg.lastLeadAt }]));
     return {
       loading,
       failed,
       reload,
-      totalLeads: metaLeadsAll.length,
-      leadsThisMonth,
-      monthChangePct: leadsLastMonth > 0 ? Math.round(((leadsThisMonth - leadsLastMonth) / leadsLastMonth) * 100) : null,
-      dailyTrend,
-      avgLeadsPerPage: activePages.length > 0 ? Math.round(metaLeadsAll.length / activePages.length) : 0,
+      totalLeads: summary.total,
+      leadsThisMonth: summary.thisMonth,
+      monthChangePct: summary.monthChangePct,
+      dailyTrend: summary.trend,
+      avgLeadsPerPage: activePages.length > 0 ? Math.round(summary.total / activePages.length) : 0,
       forPage: (pageName: string) => byPage.get(pageName) ?? { last30: 0 }
     };
   }, [data, loading, failed, reload, activePages.length]);

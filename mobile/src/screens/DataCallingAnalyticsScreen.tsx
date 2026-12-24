@@ -1,5 +1,7 @@
 // Phone version of the website's "Data Calling Analytics" tab (Admin / Manager)
-// on app/(app)/dashboard/crm/data-calling/page.tsx. Same numbers:
+// on app/(app)/dashboard/crm/data-calling/page.tsx. Same numbers, counted on
+// the server in one request (reports/data-calling/analytics), the leads behind
+// a number a page at a time (.../analytics/leads):
 //   - counts every Data Calling lead, including ones removed from the list
 //     (still in Leads) and deleted ones (as they were), so deleting never
 //     changes the numbers
@@ -7,19 +9,17 @@
 //     Source Performance is the breakdown across every source (date only)
 //   - results count on the day the call status was set; Calls Made / Unique
 //     Calls Made from the Call button's records
-//   - Managers see only their direct reports in Salesperson Performance
+//   - Managers see their direct reports (and themself) in Salesperson Performance
 //   - every number opens the leads behind it
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { Minus, Plus } from "lucide-react-native";
-import { apiGetDataCallingAgentHistory, apiGetDataCallingCallDays, apiGetDataCallingDeletedLeads, apiListAllLeadRows, type DataCallingAgentHistory } from "../apiDataCalling";
-import { statusOf } from "../leadStatus";
 import {
-  CallDay, calledLeads, callResultAt, computePerformanceRows, countLeadDays, countLeads, DcLead, deletedToDcLead,
-  isCallNotQualified, isOnLeadsPage, isQualifiedCall, isSiteVisit, isUnqualifiedCall, normalizeCallResult, PerformanceRow, toDcLead, useDcSharedRange, withCallsMade
-} from "../dataCalling";
+  apiGetDataCallingAnalytics, apiListDataCallingAnalyticsLeads,
+  type DataCallingAnalytics, type DataCallingAnalyticsPick, type DataCallingAnalyticsScope, type DataCallingSummary
+} from "../apiDataCalling";
+import { PerformanceRow, useDcSharedRange } from "../dataCalling";
 import { CustomRange, DateRangeKey, isAdmin, serverDateBounds, SessionUser, toYMD } from "../helpers";
-import { fullName, useDirectory } from "../directory";
 import TilesCard, { Tile } from "../components/TilesCard";
 import MultiSelect from "../components/MultiSelect";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
@@ -27,7 +27,7 @@ import { SearchMultiSelect, SearchSelect } from "../components/SearchSelect";
 import DateRangeBar from "../components/DateRangeBar";
 import WebTable, { CellText, ColumnSettingsSheet, HeaderSearch, SettingsButton, WebColumn } from "../components/WebTable";
 import { StickyScrollView } from "../components/StickyCards";
-import DcLeadList from "../components/DcLeadList";
+import DcLeadList, { DcListPage } from "../components/DcLeadList";
 import DcLineChart from "../components/DcLineChart";
 import LoadError from "../components/LoadError";
 import { colors } from "../theme";
@@ -53,8 +53,6 @@ const ANALYTICS_DEFAULT_VISIBLE: Record<AnalyticsColKey, boolean> = {
 };
 
 type PerfMetric = "total" | "calls" | "connected" | "qualified" | "rnr" | "unqualified" | "siteVisits";
-// Analytics group by sub-source (website list rule: sub-source, else source).
-const subOf = (l?: DcLead) => (l ? l.subSource || l.source : undefined);
 // "sourceAgent" = one salesperson's numbers inside one sub-source (the +/− rows).
 interface PerfDetail { by: "salesperson" | "source" | "sourceAgent"; name: string; source?: string; metric: PerfMetric; label: string }
 // A Sub-Source Performance row; `parent` is set on a salesperson sub-row.
@@ -64,6 +62,19 @@ const TILE_COLORS: Record<string, string> = {
   "Total Leads Assigned": "#0F172A", "Calls Made": "#0F172A", "Qualified Leads": "#E11D48", "Call Back": "#2563EB",
   "RNR": "#F59E0B", "Not Reachable": "#EA580C", "Unqualified": "#EF4444", "Not Qualified": "#EF4444"
 };
+// Each tile's number in the server's summary.
+const TILE_VALUES: [string, keyof DataCallingSummary][] = [
+  ["Calls Made", "callsMade"], ["Qualified Leads", "qualifiedLeads"], ["Call Back", "callBack"], ["RNR", "rnr"],
+  ["Not Reachable", "notReachable"], ["Unqualified", "unqualified"], ["Not Qualified", "notQualified"]
+];
+const NO_ROWS: PerformanceRow[] = [];
+
+/** The server's leads for a Performance number: a sub-source row's salesperson is `agent` within that sub-source. */
+function pickOf(d: PerfDetail): DataCallingAnalyticsPick {
+  return d.by === "sourceAgent"
+    ? { by: "source", name: d.source ?? "", metric: d.metric, agent: d.name }
+    : { by: d.by, name: d.name, metric: d.metric };
+}
 
 export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToDataCalling }: {
   user: SessionUser;
@@ -71,7 +82,6 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
   /** The "Data Calling" half of the switch at the top. */
   onBackToDataCalling: () => void;
 }) {
-  const { users } = useDirectory();
   const admin = isAdmin(user);
   // Settings (columns): CPL / QCPL are Admin-only, like the website.
   const pickable = admin ? ANALYTICS_COLUMNS : ANALYTICS_COLUMNS.filter(c => c.key !== "cpl" && c.key !== "qcpl");
@@ -79,48 +89,6 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     admin ? ANALYTICS_DEFAULT_VISIBLE : { ...ANALYTICS_DEFAULT_VISIBLE, cpl: false, qcpl: false }
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
-
-  // ---------- data (same three loads as the website) ----------
-  const [allLeads, setAllLeads] = useState<DcLead[]>([]);
-  const [deleted, setDeleted] = useState<DcLead[]>([]);
-  const [callDays, setCallDays] = useState<CallDay[]>([]);
-  const [agentHistory, setAgentHistory] = useState<DataCallingAgentHistory | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-
-  // force: pull-to-refresh / Retry download again; opening the page may reuse
-  // the lead list another screen just downloaded (dropped on any lead change).
-  const load = useCallback(async (force = true) => {
-    setError("");
-    try {
-      const [rows, days, del, hist] = await Promise.all([
-        apiListAllLeadRows({ force }),
-        apiGetDataCallingCallDays().catch(() => null),
-        apiGetDataCallingDeletedLeads().catch(() => null),
-        apiGetDataCallingAgentHistory().catch(() => null)
-      ]);
-      setAllLeads(rows.filter(r => !!r.sub_source).map(toDcLead));
-      if (days) setCallDays(days);
-      if (del) setDeleted(del.map(deletedToDcLead));
-      if (hist) setAgentHistory(hist);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load the analytics.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-  useEffect(() => { load(false); }, [load]);
-
-  // The Data Calling list + leads removed from it that still show in Leads
-  // (website mainLeads: not Bulk Upload, and revived or Connected · Qualified) + deleted ones.
-  const analyticsLeads = useMemo(
-    () => [...allLeads.filter(l => !l.removedFromDataCalling), ...allLeads.filter(l => l.removedFromDataCalling && isOnLeadsPage(l)), ...deleted],
-    [allLeads, deleted]
-  );
-  const leadById = useMemo(() => new Map(analyticsLeads.map(l => [l.id, l])), [analyticsLeads]);
-  const userNameById = useMemo(() => new Map(users.map(u => [u.id, fullName(u)])), [users]);
 
   // ---------- scope ----------
   // Same date as the Data Calling tab's toolbar (website appliedCustomRange), opening on All Time.
@@ -133,115 +101,61 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     return b.dateFrom && b.dateTo ? { start: b.dateFrom, end: b.dateTo } : null;
   }, [range, customRange]);
   const [subSources, setSubSources] = useState<string[]>([]);
-
-  const inApplied = useCallback((iso: string | undefined) => {
-    if (!applied) return true;
-    if (!iso) return false;
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return false;
-    const day = toYMD(d);
-    return day >= applied.start && day <= applied.end;
-  }, [applied]);
-  const inSubSource = useCallback((l: DcLead) => subSources.length === 0 || (subSources.includes(subOf(l) ?? "")), [subSources]);
-
-  const dateLeads = useMemo(() => analyticsLeads.filter(l => inApplied(l.createdAt)), [analyticsLeads, inApplied]);
-  const resultLeads = useMemo(() => analyticsLeads.filter(l => inApplied(callResultAt(l))), [analyticsLeads, inApplied]);
-  // Sub-Source options are the leads' sources, exactly like the website.
-  const sources = useMemo(() => Array.from(new Set(analyticsLeads.map(l => subOf(l)).filter((s): s is string => !!s))).sort(), [analyticsLeads]);
-  const scopedLeads = useMemo(() => dateLeads.filter(inSubSource), [dateLeads, inSubSource]);
-  const scopedResults = useMemo(() => resultLeads.filter(inSubSource), [resultLeads, inSubSource]);
-
-  const callDayOk = useCallback((day: string) => !applied || (day >= applied.start && day <= applied.end), [applied]);
-  const calls = useMemo(
-    () => callDays.filter(([leadId, , day]) => { const l = leadById.get(leadId); return !!l && inSubSource(l) && callDayOk(day); }),
-    [callDays, leadById, inSubSource, callDayOk]
+  const scope = useMemo<DataCallingAnalyticsScope>(
+    () => ({ dateFrom: applied?.start, dateTo: applied?.end, subSources }),
+    [applied, subSources]
   );
+
+  // Performance Line Graph days: the last 7 days, or the picked range (at most 31 points).
+  const chartDays = useMemo(() => {
+    const end = applied ? new Date(`${applied.end}T00:00:00`) : new Date();
+    const start = applied ? new Date(`${applied.start}T00:00:00`) : new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
+    const days: Date[] = [];
+    const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const last = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    while (cursor <= last && days.length < 31) { days.push(new Date(cursor)); cursor.setDate(cursor.getDate() + 1); }
+    return days;
+  }, [applied]);
+  const chartFrom = toYMD(chartDays[0] ?? new Date());
+  const chartTo = toYMD(chartDays[chartDays.length - 1] ?? new Date());
+
+  // ---------- data: one request, counted on the server ----------
+  // Asked on open, when the scope changes, and on pull to refresh / Retry.
+  const analyticsKey = JSON.stringify([scope, chartFrom, chartTo]);
+  const [answer, setAnswer] = useState<{ key: string; data: DataCallingAnalytics } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const requestId = useRef(0);
+  const load = useCallback(async () => {
+    const id = ++requestId.current;
+    setError("");
+    try {
+      const data = await apiGetDataCallingAnalytics(scope, chartFrom, chartTo);
+      if (id !== requestId.current) return; // a newer range / Sub-Source already asked
+      setAnswer({ key: analyticsKey, data });
+    } catch (err) {
+      if (id === requestId.current) setError(err instanceof Error ? err.message : "Could not load the analytics.");
+    } finally {
+      if (id === requestId.current) { setLoading(false); setRefreshing(false); }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- analyticsKey covers scope and the chart's days
+  }, [analyticsKey]);
+  useEffect(() => { load(); }, [load]);
+  // Waiting for this scope's numbers (the last answer stays for the Sub-Source choices).
+  const waiting = (loading || answer?.key !== analyticsKey) && !error;
+  const data = answer?.data ?? null;
+  const sources = data?.sources ?? [];
 
   // ---------- cards ----------
-  const categoryLeads = useMemo<Record<string, DcLead[]>>(() => ({
-    "Total Leads Assigned": scopedLeads.filter(l => !!l.assignedAgent),
-    "Calls Made": calledLeads(calls, analyticsLeads),
-    "Qualified Leads": scopedResults.filter(isQualifiedCall),
-    "Call Back": scopedResults.filter(l => l.callStatus === "Call Back"),
-    "RNR": scopedResults.filter(l => l.callStatus === "RNR"),
-    "Not Reachable": scopedResults.filter(l => l.callStatus === "Not Reachable"),
-    "Unqualified": scopedResults.filter(isUnqualifiedCall),
-    "Not Qualified": scopedResults.filter(isCallNotQualified)
-  }), [scopedLeads, scopedResults, calls, analyticsLeads]);
+  const summary: Partial<DataCallingSummary> = (!waiting && data?.summary) || {};
   const tile = (label: string, value: number): Tile => ({ label, value, color: TILE_COLORS[label] });
-  const totalTile = tile("Total Leads Assigned", categoryLeads["Total Leads Assigned"].length);
-  const tiles: Tile[] = [
-    tile("Calls Made", countLeadDays(calls)),
-    ...["Qualified Leads", "Call Back", "RNR", "Not Reachable", "Unqualified", "Not Qualified"].map(k => tile(k, categoryLeads[k].length))
-  ];
+  const totalTile = tile("Total Leads Assigned", summary.totalAssigned ?? 0);
+  const tiles: Tile[] = TILE_VALUES.map(([label, key]) => tile(label, summary[key] ?? 0));
 
   // ---------- performance tables ----------
-  const addCalls = useCallback((rows: PerformanceRow[], keyOf: (c: CallDay) => string | undefined) => {
-    const byKey = new Map<string, CallDay[]>();
-    calls.forEach(c => {
-      const key = keyOf(c);
-      if (!key) return;
-      if (!byKey.has(key)) byKey.set(key, []);
-      byKey.get(key)!.push(c);
-    });
-    const both = (r: PerformanceRow, list: CallDay[]) => withCallsMade(r, countLeadDays(list), countLeads(list));
-    const out = rows.map(r => both(r, byKey.get(r.name) ?? []));
-    byKey.forEach((list, name) => {
-      if (!out.some(r => r.name === name)) {
-        out.push(both({ name, totalLeads: 0, callsMade: 0, connected: 0, qualifiedLeads: 0, unqualifiedLeads: 0, rnr: 0, siteVisits: 0, qualificationRate: "0.0%" }, list));
-      }
-    });
-    return out;
-  }, [calls]);
-
-  // Salesperson Performance: one copy of a lead per salesperson who had it
-  // (website, Dec 2026) — counted on the day they were given it, each keeping
-  // their own result; the current owner's copy is the lead itself.
-  const { salespersonUploaded, salespersonCalled } = useMemo(() => {
-    if (!agentHistory) return { salespersonUploaded: scopedLeads, salespersonCalled: scopedResults };
-    const resultOf = new Map(agentHistory.results.map(r => [`${r[0]}|${r[1]}`, r]));
-    const copyFor = (base: DcLead, agentId: string): DcLead | null => {
-      if (base.assignedAgentId === agentId) return base;
-      const agentName = userNameById.get(agentId);
-      if (!agentName) return null;
-      const r = resultOf.get(`${base.id}|${agentId}`);
-      const { callStatus, callSubStatus } = normalizeCallResult(r?.[2], r?.[3]);
-      return {
-        ...base,
-        assignedAgent: agentName,
-        assignedAgentId: agentId,
-        callStatus,
-        callSubStatus,
-        callStatusAt: r?.[4] ?? undefined,
-        status: statusOf(r?.[5] ?? "NEW_LEAD")
-      };
-    };
-    const uploaded: DcLead[] = [];
-    agentHistory.assignments.forEach(([leadId, agentId, assignedAt]) => {
-      const base = leadById.get(leadId);
-      if (!base || !inSubSource(base) || !inApplied(assignedAt)) return;
-      const copy = copyFor(base, agentId);
-      if (copy) uploaded.push(copy);
-    });
-    const called: DcLead[] = [...scopedResults];
-    agentHistory.results.forEach(([leadId, agentId]) => {
-      const base = leadById.get(leadId);
-      if (!base || base.assignedAgentId === agentId || !inSubSource(base)) return;
-      const copy = copyFor(base, agentId);
-      if (copy?.callStatus && inApplied(callResultAt(copy))) called.push(copy);
-    });
-    return { salespersonUploaded: uploaded, salespersonCalled: called };
-  }, [agentHistory, leadById, userNameById, scopedLeads, scopedResults, inSubSource, inApplied]);
-
-  const myTeam = useMemo(() => new Set(users.filter(u => u.manager_id === user.id).map(fullName)), [users, user.id]);
-  const salespersonRows = useMemo(() => {
-    const rows = addCalls(computePerformanceRows(salespersonUploaded, salespersonCalled, l => l.assignedAgent), ([, agentId]) => userNameById.get(agentId));
-    return admin ? rows : rows.filter(r => myTeam.has(r.name));
-  }, [addCalls, salespersonUploaded, salespersonCalled, userNameById, admin, myTeam]);
-  const sourceRows = useMemo(
-    () => addCalls(computePerformanceRows(dateLeads, resultLeads, l => subOf(l)), ([leadId]) => subOf(leadById.get(leadId))),
-    [addCalls, dateLeads, resultLeads, leadById]
-  );
+  const salespersonRows = data?.salespersonRows ?? NO_ROWS;
+  const sourceRows = data?.sourceRows ?? NO_ROWS;
   const [personSearch, setPersonSearch] = useState("");
   const [sourceSearch, setSourceSearch] = useState("");
   const shownPeople = personSearch.trim() ? salespersonRows.filter(r => r.name.toLowerCase().includes(personSearch.trim().toLowerCase())) : salespersonRows;
@@ -262,100 +176,41 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
     sourcePg.pageRows.forEach(row => {
       out.push(row);
       if (!expanded.has(row.name)) return;
-      const inSource = (l: DcLead) => subOf(l) === row.name;
-      const people = addCalls(
-        computePerformanceRows(dateLeads.filter(inSource), resultLeads.filter(inSource), l => l.assignedAgent),
-        ([leadId, agentId]) => (subOf(leadById.get(leadId)) === row.name ? userNameById.get(agentId) : undefined)
-      );
-      (admin ? people : people.filter(p => myTeam.has(p.name))).forEach(p => out.push({ ...p, parent: row.name }));
+      (data?.subSourceRows[row.name] ?? []).forEach(p => out.push({ ...p, parent: row.name }));
     });
     return out;
-  }, [sourcePg.pageRows, expanded, addCalls, dateLeads, resultLeads, leadById, userNameById, admin, myTeam]);
-
-  const perfLeads = (d: PerfDetail): DcLead[] => {
-    const inRow = (l: DcLead) =>
-      d.by === "salesperson" ? l.assignedAgent === d.name
-        : d.by === "sourceAgent" ? subOf(l) === d.source && l.assignedAgent === d.name
-          : subOf(l) === d.name;
-    const uploaded = (d.by === "salesperson" ? salespersonUploaded : dateLeads).filter(inRow);
-    const called = (d.by === "salesperson" ? salespersonCalled : resultLeads).filter(inRow);
-    switch (d.metric) {
-      case "total": return uploaded;
-      case "siteVisits": return uploaded.filter(isSiteVisit);
-      case "connected": return called.filter(l => l.callStatus === "Connected");
-      case "qualified": return called.filter(isQualifiedCall);
-      case "rnr": return called.filter(l => l.callStatus === "RNR");
-      case "unqualified": return called.filter(isCallNotQualified);
-      case "calls": return calledLeads(
-        calls.filter(([leadId, agentId]) =>
-          d.by === "salesperson" ? userNameById.get(agentId) === d.name
-            : d.by === "sourceAgent" ? subOf(leadById.get(leadId)) === d.source && userNameById.get(agentId) === d.name
-              : subOf(leadById.get(leadId)) === d.name),
-        analyticsLeads
-      );
-    }
-  };
+  }, [sourcePg.pageRows, expanded, data]);
 
   // ---------- graph ----------
   const [metric, setMetric] = useState<ChartMetric>("Qualified");
   const chartData = useMemo(() => {
-    const end = applied ? new Date(`${applied.end}T00:00:00`) : new Date();
-    const start = applied ? new Date(`${applied.start}T00:00:00`) : new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
-    const days: Date[] = [];
-    const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-    const last = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-    while (cursor <= last && days.length < 31) { days.push(new Date(cursor)); cursor.setDate(cursor.getDate() + 1); }
-    const matches = (l: DcLead) => metric === "Qualified" ? isQualifiedCall(l) : metric === "RNR" ? l.callStatus === "RNR" : metric === "Not Qualified" ? isCallNotQualified(l) : true;
-    // Speed: sort the leads / calls into days once, instead of re-reading every
-    // lead for each of the (up to 31) days. Same counts as before.
-    const callsByDay = new Map<string, CallDay[]>();
-    const countByDay = new Map<string, number>();
-    if (metric === "Calls Made") {
-      callDays.forEach(c => {
-        const l = leadById.get(c[0]);
-        if (!l || !inSubSource(l)) return;
-        const list = callsByDay.get(c[2]);
-        if (list) list.push(c); else callsByDay.set(c[2], [c]);
-      });
-    } else if (metric === "Total Leads") {
-      scopedLeads.forEach(l => {
-        if (!l.createdAt) return;
-        const k = new Date(l.createdAt).toDateString();
-        countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
-      });
-    } else {
-      scopedResults.forEach(l => {
-        const at = callResultAt(l);
-        if (!at || !matches(l)) return;
-        const k = new Date(at).toDateString();
-        countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
-      });
-    }
-    return days.map(day => {
-      const dayStr = day.toDateString();
-      const value = metric === "Calls Made"
-        ? countLeadDays(callsByDay.get(toYMD(day)) ?? [])
-        : countByDay.get(dayStr) ?? 0;
-      return {
-        label: day.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-        short: day.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }),
-        value
-      };
-    });
-  }, [applied, metric, callDays, leadById, inSubSource, scopedLeads, scopedResults]);
+    const valuesOf = new Map((data?.chart ?? []).map(c => [c.day, c.values]));
+    return chartDays.map(day => ({
+      label: day.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+      short: day.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }),
+      value: valuesOf.get(toYMD(day))?.[metric] ?? 0
+    }));
+  }, [chartDays, data, metric]);
 
   // ---------- drill-downs ----------
   const [openCategory, setOpenCategory] = useState<string | null>(null);
   const [perf, setPerf] = useState<PerfDetail | null>(null);
   if (openCategory || perf) {
+    const pick: DataCallingAnalyticsPick = perf ? pickOf(perf) : { card: openCategory! };
+    const fetchPage = (p: number, size: number, search: string, callResults: string[]): Promise<DcListPage> =>
+      apiListDataCallingAnalyticsLeads(scope, pick, { search, callResults, page: p, pageSize: size }).then(r => ({
+        rows: r.rows.map(l => ({ id: l.id, name: l.name, phone: l.phone, result: l.callResult, agent: l.assignedAgent ?? undefined, deleted: l.deleted })),
+        totalCount: r.totalCount,
+        callResultOptions: r.callResultOptions
+      }));
     return (
       <>
         <DcLeadList
           title={perf ? `${perf.name} · ${perf.label}` : openCategory!}
           backLabel="Data Calling Analytics"
-          leads={perf ? perfLeads(perf) : categoryLeads[openCategory!] ?? []}
+          fetchPage={fetchPage}
+          listKey={JSON.stringify([pick, scope])}
           user={user}
-          loading={loading}
           onBack={() => { setOpenCategory(null); setPerf(null); }}
           onOpenLead={onOpenLead}
         />
@@ -451,7 +306,7 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
         <TilesCard
           total={totalTile}
           tiles={tiles}
-          loading={loading}
+          loading={waiting}
           range={range}
           customRange={customRange}
           onPresetChange={setRange}
@@ -470,9 +325,9 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
           columns={salespersonColumns}
           rows={peoplePg.pageRows}
           rowKey={r => r.name}
-          loading={loading}
+          loading={waiting}
           empty={<Text style={styles.muted}>No salesperson activity found for this scope.</Text>}
-          footer={loading ? null : <Pager {...peoplePg.pagerProps} layout="table" rowLabel="Salesperson" />}
+          footer={waiting ? null : <Pager {...peoplePg.pagerProps} layout="table" rowLabel="Salesperson" />}
         />
 
         {/* Performance Line Graph */}
@@ -493,9 +348,9 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
           columns={sourceColumns}
           rows={sourceTableRows}
           rowKey={r => (r.parent ? `${r.parent}|${r.name}` : r.name)}
-          loading={loading}
+          loading={waiting}
           empty={<Text style={styles.muted}>No data-call source activity found.</Text>}
-          footer={loading ? null : <Pager {...sourcePg.pagerProps} layout="table" rowLabel="Sub-Source" />}
+          footer={waiting ? null : <Pager {...sourcePg.pagerProps} layout="table" rowLabel="Sub-Source" />}
         />
       </StickyScrollView>
 

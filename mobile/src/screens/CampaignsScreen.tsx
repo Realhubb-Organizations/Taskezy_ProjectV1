@@ -8,15 +8,21 @@
 //   • Campaigns tab: the campaigns table, only Active ones unless campaigns are
 //     picked or a Status is chosen; "Settings" picks which numbers show.
 //   • Campaigns Analytics tab: see CampaignsAnalyticsTab.tsx.
+//   • Asks the server only for what it shows (website lib/useAdSpend.ts): the
+//     chosen days' spend rows, the short list of campaign names, and each ad's
+//     totals only while the Analytics tab or the "Ad set name" column is shown.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChevronRight, X } from "lucide-react-native";
 import type { LeadSummaryStats } from "../api";
 import {
-  AdLevelLeadStat, AdLevelSpendRecord, AdSpendRecord, apiGetAdLevelLeadStats, apiGetCampaignDailyStats, apiGetCampaignLeadStats,
-  apiGetCampaignLeadSummary, apiListAdLevelSpend, apiListAdSpend, buildCampaignsList, CAMPAIGN_STATUSES, CampaignDailyStat, CampaignItem,
-  CampaignLeadFilters, CampaignLeadStats, computeCPL, QUALIFIED_STATUS_FILTER
+  AdLevelLeadStat, AdSpendCampaign, AdSpendRecord, AdTotal, apiGetAdLevelLeadStats, apiGetCampaignDailyStats, apiGetCampaignLeadStats,
+  apiGetCampaignLeadSummary, apiListAdLevelTotals, apiListAdSpend, apiListAdSpendCampaigns, buildCampaignsList, CAMPAIGN_STATUSES,
+  campaignAsRecord, CampaignDailyStat, CampaignItem, CampaignLeadFilters, CampaignLeadStats, computeCPL, QUALIFIED_STATUS_FILTER
 } from "../apiCampaigns";
+import {
+  bothLoads, EmptyTable, emptyCampaignsText, isLoading, loadFailed, loadFinished, loadRetrying, LoadState, matchesDefaultStatus, NO_LOAD_YET
+} from "../campaignTable";
 import { CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser, toYMD } from "../helpers";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
@@ -77,6 +83,39 @@ const CATEGORY_STATUS_CODES: Record<string, string[] | undefined> = {
 
 const ZERO_SUMMARY: LeadSummaryStats = { totalLeads: 0, newLeads: 0, rnr: 0, callBacks: 0, followUps: 0, siteVisitScheduled: 0, siteVisitDone: 0, lowBudget: 0, otherRequirement: 0 };
 const LINE = "#EDEFF3";
+const NO_RECORDS: AdSpendRecord[] = [];
+const NO_CAMPAIGNS: AdSpendCampaign[] = [];
+const NO_ADS: AdTotal[] = [];
+const NO_LEAD_STATS: CampaignLeadStats[] = [];
+const NO_DAILY: CampaignDailyStat[] = [];
+const NO_AD_LEADS: AdLevelLeadStat[] = [];
+
+/**
+ * One server read, kept under the dates/filters it was asked for (website
+ * lib/useAdSpend.ts useAdSpendRead). A refresh keeps the numbers on screen;
+ * another range's numbers never pass as these, so new dates show the spinner
+ * (or "—" if they fail) until they arrive. busy: a request is running.
+ */
+function useKeyedRead<T>(key: string, load: () => Promise<T>, empty: T, enabled: boolean, reload: number) {
+  const [shown, setShown] = useState<{ key: string | null; data: T }>({ key: null, data: empty });
+  const [state, setState] = useState<LoadState>(NO_LOAD_YET);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    setBusy(true);
+    setState(prev => (prev.failed ? loadRetrying(prev) : prev));
+    load()
+      .then(result => { if (cancelled) return; setShown({ key, data: result }); setState(loadFinished()); })
+      .catch(() => { if (!cancelled) setState(loadFailed); })
+      .finally(() => { if (!cancelled) setBusy(false); });
+    return () => { cancelled = true; };
+    // `key` stands for everything `load` asks for
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled, reload]);
+  if (shown.key !== key) return { data: empty, load: { ready: false, failed: state.failed } as LoadState, busy };
+  return { data: shown.data, load: state, busy };
+}
 
 export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey = 0 }: {
   user: SessionUser;
@@ -103,52 +142,18 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
   const [refreshing, setRefreshing] = useState(false);
 
   // ---- data ----
-  const [records, setRecords] = useState<AdSpendRecord[]>([]);
-  const [adLevel, setAdLevel] = useState<AdLevelSpendRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [scopedLeadStats, setScopedLeadStats] = useState<CampaignLeadStats[]>([]);
-  const [allTimeLeadStats, setAllTimeLeadStats] = useState<CampaignLeadStats[]>([]);
-  const [dailyStats, setDailyStats] = useState<CampaignDailyStat[]>([]);
-  const [leadsStats, setLeadsStats] = useState<LeadSummaryStats>(ZERO_SUMMARY);
-  const [adLevelLeadStats, setAdLevelLeadStats] = useState<AdLevelLeadStat[]>([]);
-
-  const refetchAdLevel = useCallback(async () => {
-    const [a, s] = await Promise.all([apiListAdLevelSpend().catch(() => null), apiGetAdLevelLeadStats().catch(() => null)]);
-    if (a) setAdLevel(a);
-    if (s) setAdLevelLeadStats(s);
-  }, []);
-
-  // All-time rows (the website loads these once for Admins). Each loads on its
-  // own like the website, so one failing doesn't blank the others.
-  const lastLive = useRef(liveKey);
-  useEffect(() => {
-    let cancelled = false;
-    const quiet = lastLive.current !== liveKey;
-    lastLive.current = liveKey;
-    if (!quiet) setLoadError("");
-    Promise.allSettled([apiListAdSpend(), apiListAdLevelSpend(), apiGetCampaignLeadStats(), apiGetAdLevelLeadStats()])
-      .then(([r, a, s, al]) => {
-        if (cancelled) return;
-        if (r.status === "fulfilled") setRecords(r.value);
-        if (a.status === "fulfilled") setAdLevel(a.value);
-        if (s.status === "fulfilled") setAllTimeLeadStats(s.value);
-        if (al.status === "fulfilled") setAdLevelLeadStats(al.value);
-        const failed = [r, a, s, al].find((x): x is PromiseRejectedResult => x.status === "rejected");
-        if (failed && !quiet) setLoadError(failed.reason instanceof Error ? failed.reason.message : "Could not load campaigns.");
-        else if (!failed) setLoadError("");
-      })
-      .finally(() => { if (!cancelled) { setLoading(false); setRefreshing(false); } });
-    return () => { cancelled = true; };
-  }, [reloadKey, liveKey]);
-
-  // Date-Range-scoped numbers.
-  useEffect(() => {
-    let cancelled = false;
-    apiGetCampaignLeadStats(bounds.dateFrom, bounds.dateTo).then(r => { if (!cancelled) setScopedLeadStats(r); }).catch(() => {});
-    apiGetCampaignDailyStats(bounds.dateFrom, bounds.dateTo).then(r => { if (!cancelled) setDailyStats(r); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [bounds, refreshKey]);
+  // Each loads on its own like the website, so one failing doesn't blank the
+  // others. The chosen days' spend rows and their lead counts are both kept
+  // under these dates, so Total Leads never mixes two ranges.
+  const rangeKey = JSON.stringify([bounds.dateFrom ?? null, bounds.dateTo ?? null]);
+  const rowsRead = useKeyedRead(rangeKey, () => apiListAdSpend(bounds), NO_RECORDS, true, refreshKey);
+  const statsRead = useKeyedRead(rangeKey, () => apiGetCampaignLeadStats(bounds.dateFrom, bounds.dateTo), NO_LEAD_STATS, true, refreshKey);
+  const dailyRead = useKeyedRead(rangeKey, () => apiGetCampaignDailyStats(bounds.dateFrom, bounds.dateTo), NO_DAILY, true, refreshKey);
+  // Every campaign name ever synced, with its platform and status.
+  const namesRead = useKeyedRead("campaigns", apiListAdSpendCampaigns, NO_CAMPAIGNS, true, refreshKey);
+  const records = rowsRead.data;
+  const dailyStats = dailyRead.data;
+  const campaignNames = namesRead.data;
 
   // ---- Campaigns-tab campaign filter (also narrows the tiles while that tab is open) ----
   const [campaignFilters, setCampaignFilters] = useState<string[]>([]);
@@ -156,25 +161,34 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
   const selectedNames = useMemo(() => new Set(campaignFilters.map(n => n.toLowerCase())), [campaignFilters]);
   const inSelected = useCallback((name: string | undefined) => !campaignFilterActive || (!!name && selectedNames.has(name.toLowerCase())), [campaignFilterActive, selectedNames]);
 
-  useEffect(() => {
-    let cancelled = false;
-    // campaignLeadsOnly: Data Calling leads never count here.
-    apiGetCampaignLeadSummary({ ...bounds, campaign: campaignFilterActive ? campaignFilters : undefined, campaignLeadsOnly: true })
-      .then(r => { if (!cancelled) setLeadsStats(r); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [bounds, campaignFilterActive, campaignFilters, refreshKey]);
+  // campaignLeadsOnly: Data Calling leads never count here.
+  const leadFilters: CampaignLeadFilters = { ...bounds, campaign: campaignFilterActive ? campaignFilters : undefined, campaignLeadsOnly: true };
+  const leadsRead = useKeyedRead(JSON.stringify(leadFilters), () => apiGetCampaignLeadSummary(leadFilters), ZERO_SUMMARY, true, refreshKey);
+  const leadsStats = leadsRead.data;
+
+  // The list needs the spend rows and the lead counts of the same dates; the
+  // lead split by platform/status also needs the campaign name list.
+  const campaignListLoad = bothLoads(rowsRead.load, statsRead.load);
+  const leadCountsReady = leadsRead.load.ready && dailyRead.load.ready && namesRead.load.ready;
+  const campaignLoads = [rowsRead.load, namesRead.load, statsRead.load, dailyRead.load, leadsRead.load];
+  const isCampaignDataLoading = campaignLoads.some(isLoading);
+  // Pull-to-refresh spins until these have answered.
+  const busy = rowsRead.busy || namesRead.busy || statsRead.busy || dailyRead.busy || leadsRead.busy;
+  useEffect(() => { if (!busy) setRefreshing(false); }, [busy]);
 
   // ---- campaign lists (campaignBuilder.ts) ----
-  const scopedMap = useMemo(() => new Map(scopedLeadStats.map(s => [s.campaign.toLowerCase(), s])), [scopedLeadStats]);
-  const allTimeMap = useMemo(() => new Map(allTimeLeadStats.map(s => [s.campaign.toLowerCase(), s])), [allTimeLeadStats]);
+  const scopedMap = useMemo(() => new Map(statsRead.data.map(s => [s.campaign.toLowerCase(), s])), [statsRead.data]);
   const recordInRange = useCallback((r: { date: string }) => {
     if (!bounds.dateFrom || !bounds.dateTo) return true;
     return r.date >= bounds.dateFrom && r.date <= bounds.dateTo;
   }, [bounds]);
-  const listResult = useMemo(() => buildCampaignsList(records.filter(recordInRange), scopedMap), [records, recordInRange, scopedMap]);
+  const listResult = useMemo(
+    () => buildCampaignsList(campaignListLoad.ready ? records.filter(recordInRange) : [], scopedMap),
+    [campaignListLoad.ready, records, recordInRange, scopedMap]
+  );
   const campaignsList = listResult.items;
-  const campaignsListAllTime = useMemo(() => buildCampaignsList(records, allTimeMap).items, [records, allTimeMap]);
+  // Only each campaign's name, platform and status are read, so no lead counts are needed.
+  const campaignsListAllTime = useMemo(() => buildCampaignsList(campaignNames.map(campaignAsRecord), new Map()).items, [campaignNames]);
   const campaignByName = useMemo(() => {
     const m: Record<string, CampaignItem> = {};
     campaignsListAllTime.forEach(c => { m[c.name.toLowerCase()] = c; });
@@ -248,30 +262,48 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
   const listY = useRef(0);
   const goCampPage = (p: number) => { scrollRef.current?.scrollTo({ y: Math.max(0, listY.current - 8), animated: false }); setCampPage(p); };
 
+  // Each ad's all-time totals, asked for only while shown: on the Analytics
+  // tab, or with the "Ad set name" column on. adPoll: the Deep Dive's Sync re-reads them.
+  const [adPoll, setAdPoll] = useState(0);
+  const adsRead = useKeyedRead("ads", apiListAdLevelTotals, NO_ADS, activeTab === "Analytics" || visibleCols.adSetName, refreshKey + adPoll);
+  const adLeadsRead = useKeyedRead("all", apiGetAdLevelLeadStats, NO_AD_LEADS, activeTab === "Analytics", refreshKey + adPoll);
+  const refetchAdLevel = useCallback(async () => { setAdPoll(n => n + 1); }, []);
+
   // Ad sets per campaign, biggest spender first (for the "Ad set name" column).
   const adSetsByCampaign = useMemo(() => {
-    const byAd: Record<string, { campaign: string; adSetName: string; spend: number }> = {};
-    adLevel.forEach(r => {
-      if (!byAd[r.adId]) byAd[r.adId] = { campaign: r.campaignName.toLowerCase(), adSetName: r.adSetName, spend: 0 };
-      byAd[r.adId].spend += r.spend;
-    });
     const out: Record<string, string[]> = {};
-    Object.values(byAd).sort((a, b) => b.spend - a.spend).forEach(a => {
+    [...adsRead.data].sort((a, b) => b.spend - a.spend).forEach(a => {
       if (!a.adSetName) return;
-      if (!out[a.campaign]) out[a.campaign] = [];
-      if (!out[a.campaign].includes(a.adSetName)) out[a.campaign].push(a.adSetName);
+      const campaign = a.campaignName.toLowerCase();
+      if (!out[campaign]) out[campaign] = [];
+      if (!out[campaign].includes(a.adSetName)) out[campaign].push(a.adSetName);
     });
     return out;
-  }, [adLevel]);
+  }, [adsRead.data]);
 
-  // By default only Active campaigns; picked campaigns show whatever their
-  // status; the Status filter wins.
-  const filteredCampaigns = useMemo(() => campaignsList.filter(c => {
-    const status = campaignByName[c.name.toLowerCase()]?.status ?? c.status;
-    const matchesSearch = !searchQuery || c.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesStatus = selectedStatuses.length > 0 ? selectedStatuses.includes(status) : campaignFilterActive || status === "Active";
-    return matchesSearch && matchesStatus && inSelected(c.name);
-  }), [campaignsList, campaignByName, searchQuery, selectedStatuses, campaignFilterActive, inSelected]);
+  // By default only Active campaigns (by their overall status), or all of them
+  // when none in the range is Active (campaignTable.ts); picked campaigns show
+  // whatever their status; the Status filter wins.
+  const filteredCampaigns = useMemo(() => {
+    const statusOf = (c: CampaignItem) => campaignByName[c.name.toLowerCase()]?.status ?? c.status;
+    const statusesInRange = campaignsList.map(statusOf);
+    return campaignsList.filter(c => {
+      const status = statusOf(c);
+      const matchesSearch = !searchQuery || c.name.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesStatus = selectedStatuses.length > 0
+        ? selectedStatuses.includes(status)
+        : campaignFilterActive || matchesDefaultStatus(status, statusesInRange);
+      return matchesSearch && matchesStatus && inSelected(c.name);
+    });
+  }, [campaignsList, campaignByName, searchQuery, selectedStatuses, campaignFilterActive, inSelected]);
+
+  // Why a campaigns table has no rows.
+  const latestSpendDay = useMemo(
+    () => campaignNames.reduce<string | null>((latest, c) => (latest === null || c.lastDay > latest ? c.lastDay : latest), null),
+    [campaignNames]
+  );
+  const emptyTable: EmptyTable = { load: campaignListLoad, preset: range, today, latestDay: latestSpendDay, campaignsInRange: campaignsList.length };
+  const showLoadFailed = campaignLoads.some(l => l.failed) || (activeTab === "Analytics" && (adsRead.load.failed || adLeadsRead.load.failed));
 
   useEffect(() => { setCampPage(1); }, [searchQuery, selectedStatuses, campaignFilters, bounds]);
 
@@ -314,7 +346,7 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
       key: "adSetName", width: 180, header: "Ad Set Name",
       render: (r: CampaignItem) => {
         const adSets = adSetsByCampaign[r.name.toLowerCase()] || [];
-        if (adSets.length === 0) return faint("—");
+        if (adSets.length === 0) return isLoading(adsRead.load) ? <ActivityIndicator size="small" /> : faint("—");
         return (
           <Text style={styles.cell} numberOfLines={3}>
             {adSets[0]}
@@ -335,12 +367,14 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
     return <View style={styles.page}><Text style={[ui.muted, styles.pad]}>Campaigns is for Admins only.</Text></View>;
   }
 
-  const tiles: { label: string; value: number; color: string; subtitle?: string }[] = [
-    { label: "Total Leads", value: campaignLeadsTotal, color: colors.text, subtitle: `${platformReportedLeadsTotal.toLocaleString("en-IN")} reported by Meta/Google` },
-    { label: "Qualified Leads", value: summary.qualifiedLeads, color: "#E11D48" },
-    { label: "Site Visits", value: summary.siteVisits, color: "#F59E0B" },
-    { label: "Follow Ups", value: summary.followUps, color: "#3B82F6" },
-    { label: "Call Backs", value: summary.callBacks, color: "#F97316" }
+  // loaded: its numbers are for these dates; a failed load shows "—", never 0.
+  const loading = isCampaignDataLoading;
+  const tiles: { label: string; value: number; loaded: boolean; color: string; subtitle?: string }[] = [
+    { label: "Total Leads", value: campaignLeadsTotal, loaded: campaignListLoad.ready, color: colors.text, subtitle: `${platformReportedLeadsTotal.toLocaleString("en-IN")} reported by Meta/Google` },
+    { label: "Qualified Leads", value: summary.qualifiedLeads, loaded: dailyRead.load.ready, color: "#E11D48" },
+    { label: "Site Visits", value: summary.siteVisits, loaded: leadsRead.load.ready, color: "#F59E0B" },
+    { label: "Follow Ups", value: summary.followUps, loaded: leadsRead.load.ready, color: "#3B82F6" },
+    { label: "Call Backs", value: summary.callBacks, loaded: leadsRead.load.ready, color: "#F97316" }
   ];
   const cells = [...tiles, null];
 
@@ -361,7 +395,8 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
           ))}
         </View>
 
-        {!!loadError && <LoadError message={loadError} onRetry={() => setReloadKey(k => k + 1)} />}
+        {/* A refused or failed request must not look like "no campaigns". */}
+        {showLoadFailed && <LoadError message="Couldn't load some campaign data. Some numbers below may be missing or old." onRetry={() => setReloadKey(k => k + 1)} />}
 
         {/* Date Range + tiles — shown on both tabs */}
         <View style={styles.tilesCard}>
@@ -371,7 +406,7 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
           <Pressable onPress={() => openTile("Active Campaigns")} style={({ pressed }) => [styles.hero, (pressed || selectedCategory === "Active Campaigns") && styles.pressed]}>
             <View style={styles.heroText}>
               <Text style={styles.tileLabel}>Active Campaigns</Text>
-              {loading ? <ActivityIndicator size="small" /> : <Text style={styles.heroValue}>{summary.activeCampaigns}</Text>}
+              {loading ? <ActivityIndicator size="small" /> : <Text style={styles.heroValue}>{campaignListLoad.ready ? summary.activeCampaigns : "—"}</Text>}
             </View>
             <ChevronRight size={16} color={colors.textFaint} style={selectedCategory === "Active Campaigns" ? styles.rotated : undefined} />
           </Pressable>
@@ -384,10 +419,10 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
                   <Text style={styles.tileLabel} numberOfLines={2}>{t.label}</Text>
                   <View>
                     <View style={styles.tileBottom}>
-                      {loading ? <ActivityIndicator size="small" /> : <Text style={[styles.tileValue, { color: t.color }]}>{t.value}</Text>}
+                      {loading ? <ActivityIndicator size="small" /> : <Text style={[styles.tileValue, { color: t.color }]}>{t.loaded ? t.value : "—"}</Text>}
                       <ChevronRight size={13} color={colors.textFaint} />
                     </View>
-                    {!!t.subtitle && !loading && <Text style={styles.tileSub} numberOfLines={2}>{t.subtitle}</Text>}
+                    {!!t.subtitle && !loading && t.loaded && <Text style={styles.tileSub} numberOfLines={2}>{t.subtitle}</Text>}
                   </View>
                 </Pressable>
               );
@@ -417,7 +452,8 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
                 <Pressable onPress={() => setSelectedCategory(null)} hitSlop={10} accessibilityLabel="Close"><X size={18} color={colors.textFaint} /></Pressable>
               </View>
             }
-            empty={<Text style={styles.emptyText}>No campaigns found.</Text>}
+            loading={loading && drillCampaigns.length === 0}
+            empty={<Text style={styles.emptyText}>{emptyCampaignsText(emptyTable, "No campaigns found.")}</Text>}
           />
         )}
 
@@ -425,8 +461,9 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
           <CampaignsAnalyticsTab
             bounds={bounds}
             records={records}
-            adLevel={adLevel}
-            adLevelLeadStats={adLevelLeadStats}
+            adTotals={adsRead.data}
+            adsLoading={isLoading(adsRead.load)}
+            adLevelLeadStats={adLeadsRead.data}
             refetchAdLevel={refetchAdLevel}
             campaignsList={campaignsList}
             campaignsListAllTime={campaignsListAllTime}
@@ -436,6 +473,9 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
             totalLeads={summary.totalLeads}
             chartCategory={chartCategory}
             loading={loading}
+            campaignListReady={campaignListLoad.ready}
+            leadCountsReady={leadCountsReady}
+            emptyTable={emptyTable}
             refreshKey={refreshKey}
             onOpenLeads={onOpenLeads}
             dateButton={<DateRangeBar variant="button" range={range} customRange={customRange} onPresetChange={v => { setRange(v); setCustomRange(null); }} onCustomApply={r => { setCustomRange(r); setRange("custom"); }} />}
@@ -448,14 +488,14 @@ export default function CampaignsScreen({ user, onOpenLeads, refreshKey: liveKey
               rows={pagedCampaigns}
               rowKey={r => r.id}
               stickyFirst
-              loading={loading}
+              loading={loading && pagedCampaigns.length === 0}
               toolbar={
                 <View style={styles.toolbar}>
                   <SearchMultiSelect variant="toolbar" label="Campaigns" placeholder="All Campaigns" options={campaignOptions} selected={campaignFilters} onChange={setCampaignFilters} logos />
                   <SettingsButton onPress={() => setColsOpen(true)} />
                 </View>
               }
-              empty={<Text style={styles.emptyText}>No campaigns found matching filter.</Text>}
+              empty={<Text style={styles.emptyText}>{emptyCampaignsText(emptyTable)}</Text>}
               footer={<Pager page={campPage} pageSize={campSize} total={filteredCampaigns.length} onPage={goCampPage} onPageSize={setCampSize} rowLabel="Campaign" layout="table" />}
             />
           </View>

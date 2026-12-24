@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { FileText, House, Users } from "lucide-react-native";
 import { apiGetDistinctCampaigns } from "../api";
-import { apiListAdSpend } from "../apiCampaigns";
+import { apiListAdSpendCampaigns } from "../apiCampaigns";
 import { MarketingSource, QUALIFIED_STATUS_FILTER, ReportLeadFilters, UNQUALIFIED_STATUS_FILTER } from "../apiReports";
 import {
   apiGetMarketingProjectStats, MarketingProjectRow, MarketingProjectStats, MarketingSiteVisitRow, ZERO_MARKETING_STATS
@@ -147,14 +147,15 @@ export default function MarketingReportsTab({ user, range, onRangeChange, allTim
   const [teamFilter, setTeamFilter] = useState<string[]>([]); // user ids (whole teams or individual people)
   const [sourceFilter, setSourceFilter] = useState<string[]>([]); // labels
 
-  // Campaign names from both sides: ad-platform spend and CRM leads.
+  // Campaign names from both sides: ad-platform spend (the short campaign
+  // list, like the website) and CRM leads.
   const [adNames, setAdNames] = useState<string[]>([]);
   const [leadCampaigns, setLeadCampaigns] = useState<string[]>([]);
   useEffect(() => {
     if (!canSeeCampaigns) return;
     let cancelled = false;
     apiGetDistinctCampaigns({}).then(r => { if (!cancelled) setLeadCampaigns(r); }).catch(() => {});
-    apiListAdSpend().then(r => { if (!cancelled) setAdNames(r.map(x => x.accountName)); }).catch(() => {});
+    apiListAdSpendCampaigns().then(r => { if (!cancelled) setAdNames(r.map(x => x.name)); }).catch(() => {});
     return () => { cancelled = true; };
   }, [canSeeCampaigns]);
   const campaignOptions = useMemo(() => {

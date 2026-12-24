@@ -16,8 +16,7 @@ import StuckCallsSheet from "../components/StuckCallsSheet";
 import QuickResetSheet from "../components/QuickResetSheet";
 import { AccessControlPanel, DevicesPanel, TeamPanel } from "../components/UserRowPanels";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
-import { apiListAllLeadRows } from "../apiDataCalling";
-import { isQualifiedCall, normalizeCallResult } from "../dataCalling";
+import { apiGetLeadPageCounts, leadSourceRows } from "../apiLeadPageCounts";
 import { useServerPages } from "../components/useServerPages";
 import LoadError from "../components/LoadError";
 import ConnectedApps from "../components/ConnectedApps";
@@ -282,24 +281,10 @@ function LeadSources() {
   const [rows, setRows] = useState<SourceRow[] | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(() => {
-    apiListAllLeadRows()
-      .then(all => {
-        // Website `leads` (AppContext): not Bulk Upload, and a Data Calling lead
-        // only once Connected + Qualified or revived.
-        const leads = all.filter(l =>
-          l.source !== "Bulk Upload" &&
-          (!l.sub_source || !!(l as { revived_at?: string | null }).revived_at || isQualifiedCall(normalizeCallResult(l.call_status, l.call_sub_status)))
-        );
-        const counts: Record<string, number> = {};
-        leads.forEach(l => {
-          const key = l.source || l.campaign || "Direct / Manual Entry";
-          counts[key] = (counts[key] || 0) + 1;
-        });
-        const total = leads.length || 1;
-        setRows(Object.entries(counts)
-          .map(([name, count]) => ({ name, count, percent: (count / total) * 100 }))
-          .sort((a, b) => b.count - a.count));
-      })
+    // Counted by the server over the Leads page's leads, like the website
+    // (GET /leads/page-counts?part=sources, then its leadSourceRows).
+    apiGetLeadPageCounts("sources")
+      .then(counts => { setRows(leadSourceRows(counts)); })
       .then(() => setError(""), err => setError(err instanceof Error ? err.message : "Couldn't load leads."));
   }, []);
   useEffect(() => { load(); }, [load]);

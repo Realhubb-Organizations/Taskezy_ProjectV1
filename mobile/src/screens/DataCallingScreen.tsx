@@ -1,11 +1,13 @@
 // Phone version of the website's Data Calling page
 // (app/(app)/dashboard/crm/data-calling/page.tsx, "Data Calling" tab, phone layout).
-// Same numbers and rules:
+// Same numbers and rules, asked from the same server endpoints as the website
+// (nothing downloads the whole list):
 //   - the list is every Data Calling lead the server lets this person see
-//     (Managers: their team, agents: their own)
-//   - 8 numbers under one Date Range; call results count on the day the
-//     call status was set, Calls Made from the Call button's records
-//   - tapping a number lists the leads behind it
+//     (Managers: their team, agents: their own), a page at a time
+//   - 8 numbers under one Date Range (reports/data-calling/summary); call
+//     results count on the day the call status was set, Calls Made from the
+//     Call button's records
+//   - tapping a number lists the leads behind it (lib/dataCallingFilters.ts)
 //   - the list follows the Date Range, the toolbar's own date filter
 //     ("All Time"), the Lead Name search and the column-heading filters
 //   - Admin / Manager see the Analytics tab; phone numbers are masked for
@@ -13,25 +15,29 @@
 // The list is the website's phone table: Lead Name, Status, Action, Notes;
 // Settings turns the other columns on.
 import LoadError from "../components/LoadError";
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { Building2, ChevronDown, Trash2, X } from "lucide-react-native";
-import { apiListAllProperties, ApiPropertyRow } from "../api";
-import { apiDeleteDataCallingLead, apiGetDataCallingCallDays, apiListDataCallingLeads } from "../apiDataCalling";
+import { apiListAllProperties, apiListLeadsPage, ApiPropertyRow, LeadListFilters } from "../api";
 import {
-  anySubStatusOf, CallDay, calledLeads, canEditCallStatus, countLeadDays, dateInRange, DcLead,
-  isCallNotQualified, isQualifiedCall, isUnqualifiedCall, toDcLead, callResultAt, ncLabel, nextCallFor, subStatusOptionsFor,
+  apiDeleteDataCallingLead, apiGetDataCallingFilterOptions, apiGetDataCallingSummary, apiListLeadIds,
+  DataCallingFilterOptions, DataCallingSummary
+} from "../apiDataCalling";
+import {
+  anySubStatusOf, callResultLabel, canEditCallStatus, DcLead, toDcLead, ncLabel, nextCallFor, orderCallResults, subStatusOptionsFor,
   useDcSharedRange
 } from "../dataCalling";
+import { DATA_CALLING_CARDS, dataCallingCardFilters, dataCallingTableFilters, DataCallingCard } from "../dataCallingFilters";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
-import { CustomRange, dateRangeLabel, DateRangeKey, displayEmail, displayPhone, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
+import { CustomRange, dateRangeLabel, DateRangeKey, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, SessionUser } from "../helpers";
 import { fullName, useDirectory } from "../directory";
 import TilesCard, { Tile } from "../components/TilesCard";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
 import { CallGlyph } from "../components/DcLeadCard";
-import DcLeadList from "../components/DcLeadList";
-import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
+import DcLeadList, { DcListPage } from "../components/DcLeadList";
+import Pager, { DEFAULT_PAGE_SIZE } from "../components/Pager";
+import { useServerPages } from "../components/useServerPages";
 import UpdateCallStatusSheet from "../components/UpdateCallStatusSheet";
 import LeadNoteSheet from "../components/LeadNoteSheet";
 import { PropertySheet } from "../components/LeadActionSheets";
@@ -46,7 +52,6 @@ import PlatformLabel from "../components/PlatformLabel";
 import { colors } from "../theme";
 
 const WHATSAPP = require("../../assets/icons/whatsapp.png");
-const NONE = "—";
 const PROPERTY_NOT_SET = "Not set";
 
 // Tile order and colours — the website's 8 Data Calling cards.
@@ -54,6 +59,14 @@ const TILE_COLORS: Record<string, string> = {
   "Total Leads Assigned": "#0F172A", "Calls Made": "#0F172A", "Qualified Leads": "#E11D48", "Call Back": "#2563EB",
   "RNR": "#F59E0B", "Not Reachable": "#EA580C", "Unqualified": "#EF4444", "Not Qualified": "#EF4444"
 };
+// Each tile's number in the server's summary (reports/data-calling/summary).
+const TILE_VALUES: [DataCallingCard, keyof DataCallingSummary][] = [
+  ["Calls Made", "callsMade"], ["Qualified Leads", "qualifiedLeads"], ["Call Back", "callBack"], ["RNR", "rnr"],
+  ["Not Reachable", "notReachable"], ["Unqualified", "unqualified"], ["Not Qualified", "notQualified"]
+];
+const isCard = (label: string): label is DataCallingCard => (DATA_CALLING_CARDS as readonly string[]).includes(label);
+// A lead for the card lists (DcLeadList).
+const toListRow = (l: DcLead) => ({ id: l.id, name: l.name, phone: l.phone, result: callResultLabel(l), agent: l.assignedAgent });
 
 // The website's togglable Data Calling columns (DATA_CALLING_COLUMNS) in its
 // default column order, with phone widths. Lead Name and Status are always
@@ -102,32 +115,108 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   const isTeamManager = user.roleType === "Manager" && user.role !== "ADMIN";
   const isMember = user.roleType === "Member";
 
-  // ---------- data ----------
-  const [leads, setLeads] = useState<DcLead[]>([]);
-  const [callDays, setCallDays] = useState<CallDay[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const requestId = useRef(0);
+  // ---------- numbers ----------
+  const [range, setRange] = useState<DateRangeKey>("all"); // metric cards open on All Time
+  const [customRange, setCustomRange] = useState<CustomRange | null>(null);
+  // Same days as the website's presetBounds.
+  const cardBounds = useMemo(() => serverDateBounds(range, customRange), [range, customRange]);
+  const summaryKey = `${cardBounds.dateFrom ?? ""}|${cardBounds.dateTo ?? ""}`;
+  // Bump to ask the cards and the filter choices again (a save, pull to refresh).
+  const [cardsVersion, setCardsVersion] = useState(0);
 
-  // force: a save / pull-to-refresh always downloads again; opening the page
-  // (or a live update, which already dropped the kept list) may reuse the
-  // list another screen just downloaded.
-  const load = useCallback(async (force = true) => {
-    const id = ++requestId.current;
-    setError("");
-    try {
-      const [rows, days] = await Promise.all([apiListDataCallingLeads({ force }), apiGetDataCallingCallDays().catch(() => null)]);
-      if (id !== requestId.current) return;
-      setLeads(rows.map(toDcLead));
-      if (days) setCallDays(days);
-    } catch (err) {
-      if (id === requestId.current) setError(err instanceof Error ? err.message : "Could not load leads.");
-    } finally {
-      if (id === requestId.current) { setLoading(false); setRefreshing(false); }
+  // The cards, counted on the server. Asked again on a live update / save,
+  // keeping the last numbers on screen until the new ones arrive (website).
+  const [summary, setSummary] = useState<{ key: string; data: DataCallingSummary | null } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiGetDataCallingSummary(cardBounds)
+      .then(data => { if (!cancelled) setSummary({ key: summaryKey, data }); })
+      // A failed refresh keeps the numbers already shown for this range.
+      .catch(() => { if (!cancelled) setSummary(prev => (prev?.key === summaryKey && prev.data ? prev : { key: summaryKey, data: null })); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- summaryKey covers cardBounds
+  }, [summaryKey, refreshKey, cardsVersion]);
+  const cardsLoading = summary?.key !== summaryKey;
+  const cardValues: Partial<DataCallingSummary> = (!cardsLoading && summary?.data) || {};
+
+  const tile = (label: string, value: number): Tile => ({ label, value, color: TILE_COLORS[label] });
+  const totalTile = tile("Total Leads Assigned", cardValues.totalAssigned ?? 0);
+  const tiles: Tile[] = TILE_VALUES.map(([label, key]) => tile(label, cardValues[key] ?? 0));
+  const [openCategory, setOpenCategory] = useState<DataCallingCard | null>(null);
+
+  // ---------- filters ----------
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+  // Same 350 ms pause as the website before searching.
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchText.trim()), 350);
+    return () => clearTimeout(t);
+  }, [searchText]);
+  const [statusFilters, setStatusFilters] = useState<string[]>([]);
+  const [subStatusFilters, setSubStatusFilters] = useState<string[]>([]);
+  const [assignedFilters, setAssignedFilters] = useState<string[]>([]);
+  const [propertyFilters, setPropertyFilters] = useState<string[]>([]);
+  const [sourceFilters, setSourceFilters] = useState<string[]>([]);
+  const [sortDir, setSortDir] = useState<"asc" | "desc" | undefined>(undefined);
+  // Admin toolbar "Unassigned" quick filter: leads still on the UNASSIGNED status.
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  // The toolbar's own date filter (website appliedCustomRange, "All Time" when empty) — the list only
+  // here, and the same date the Analytics tab uses, so switching tabs keeps it.
+  const [{ range: listRange, custom: listCustom }, setListShared] = useDcSharedRange();
+  // "This Month" runs 1st → today, like the website's calendar quick range (and the Analytics tab).
+  const calendar = useMemo(() => {
+    const b = serverDateBounds(listRange, listCustom, new Date(), { monthEndsToday: true });
+    return b.dateFrom && b.dateTo ? { start: b.dateFrom, end: b.dateTo } : null;
+  }, [listRange, listCustom]);
+
+  // The column filters' choices: every value among this person's Data Calling
+  // leads (the server's). Beta's own sorting, as before.
+  const [options, setOptions] = useState<DataCallingFilterOptions | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiGetDataCallingFilterOptions({ dataCallingOnly: true })
+      .then(o => { if (!cancelled) setOptions(o); })
+      .catch(() => { /* keep the last choices */ });
+    return () => { cancelled = true; };
+  }, [refreshKey, cardsVersion]);
+  const statusOptions = useMemo(() => [...(options?.callResults ?? [])].sort(), [options]);
+  const subStatusOptions = useMemo(() => [...(options?.qualifications ?? [])].sort(), [options]);
+  // Managers: only themselves and their direct reports (the team roster).
+  const assignedOptions = useMemo(() => {
+    if (isTeamManager) {
+      const team = users.filter(u => u.manager_id === user.id && u.status !== "INACTIVE").map(fullName);
+      return Array.from(new Set([user.name, ...team])).sort();
     }
-  }, []);
-  useEffect(() => { load(false); }, [load, refreshKey]);
+    return [...(options?.agents ?? [])].sort();
+  }, [options, isTeamManager, users, user.id, user.name]);
+  const propertyOptions = useMemo(() => {
+    const all = options?.properties ?? [];
+    const names = all.filter(p => p !== PROPERTY_NOT_SET).sort();
+    return all.includes(PROPERTY_NOT_SET) ? [PROPERTY_NOT_SET, ...names] : names;
+  }, [options]);
+  const sourceOptions = useMemo(() => [...(options?.subSources ?? [])].sort(), [options]);
+
+  // ---------- the list: a page at a time from the server ----------
+  // The website's table filters (lib/dataCallingFilters.ts): the days in both the Date Range card and the calendar.
+  const tableFilters = useMemo<LeadListFilters>(() => ({
+    ...dataCallingTableFilters({
+      search, callResults: statusFilters, qualifications: subStatusFilters, agents: assignedFilters,
+      subSources: sourceFilters, properties: propertyFilters, cardRange: cardBounds, calendar
+    }),
+    status: unassignedOnly ? ["UNASSIGNED"] : undefined
+  }), [search, statusFilters, subStatusFilters, assignedFilters, sourceFilters, propertyFilters, cardBounds, calendar, unassignedOnly]);
+  const listFilters = useMemo(() => ({ ...tableFilters, sortDir }), [tableFilters, sortDir]);
+  // Website TablePagination; the app starts at 5 rows (user's choice). Filters/search go back to page 1.
+  const list = useServerPages<DcLead>(
+    (p, size) => apiListLeadsPage(p, size, listFilters, true).then(r => ({ rows: r.rows.map(toDcLead), totalCount: r.totalCount })),
+    listFilters,
+    refreshKey,
+    DEFAULT_PAGE_SIZE,
+    "Could not load leads."
+  );
+  const rows = list.error ? [] : list.rows;
+  // A save / delete: the cards, the filter choices and this page again.
+  const reloadAll = () => { setCardsVersion(v => v + 1); list.reload(); };
 
   // Small message line at the top (the website's toasts).
   const [message, setMessage] = useState("");
@@ -136,116 +225,34 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
     const t = setTimeout(() => setMessage(""), 4000);
     return () => clearTimeout(t);
   }, [message]);
-  const savedAndReload = (msg: string) => { setMessage(msg); load(); };
+  const savedAndReload = (msg: string) => { setMessage(msg); reloadAll(); };
   // Call / WhatsApp + the app-wide after-call form; reload once it's saved.
-  const calls = useCallFeedback(user, { onMessage: setMessage, onDone: () => load() });
+  const calls = useCallFeedback(user, { onMessage: setMessage, onDone: reloadAll });
 
-  // ---------- numbers ----------
-  const [range, setRange] = useState<DateRangeKey>("all"); // metric cards open on All Time
-  const [customRange, setCustomRange] = useState<CustomRange | null>(null);
-  const now = new Date();
-  const leadInRange = (l: DcLead) => dateInRange(l.createdAt, range, now, customRange);
-  const resultInRange = (l: DcLead) => dateInRange(callResultAt(l), range, now, customRange);
-
-  const leadById = useMemo(() => new Map(leads.map(l => [l.id, l])), [leads]);
-  const summaryCalls = useMemo(
-    () => callDays.filter(([leadId, , day]) => leadById.has(leadId) && dateInRange(`${day}T12:00:00`, range, new Date(), customRange)),
-    [callDays, leadById, range, customRange]
-  );
-
-  const categoryLeads = useMemo(() => {
-    const all: Record<string, DcLead[]> = {
-      "Total Leads Assigned": leads.filter(l => !!l.assignedAgent),
-      "Qualified Leads": leads.filter(isQualifiedCall),
-      "Call Back": leads.filter(l => l.callStatus === "Call Back"),
-      "RNR": leads.filter(l => l.callStatus === "RNR"),
-      "Not Reachable": leads.filter(l => l.callStatus === "Not Reachable"),
-      "Unqualified": leads.filter(isUnqualifiedCall),
-      "Not Qualified": leads.filter(isCallNotQualified)
-    };
-    const out: Record<string, DcLead[]> = {};
-    Object.entries(all).forEach(([key, list]) => { out[key] = list.filter(key === "Total Leads Assigned" ? leadInRange : resultInRange); });
-    out["Calls Made"] = calledLeads(summaryCalls, leads);
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leads, range, customRange, summaryCalls]);
-
-  const tile = (label: string, value: number): Tile => ({ label, value, color: TILE_COLORS[label] });
-  const totalTile = tile("Total Leads Assigned", categoryLeads["Total Leads Assigned"].length);
-  const tiles: Tile[] = [
-    tile("Calls Made", countLeadDays(summaryCalls)),
-    ...["Qualified Leads", "Call Back", "RNR", "Not Reachable", "Unqualified", "Not Qualified"].map(k => tile(k, categoryLeads[k].length))
-  ];
-  const [openCategory, setOpenCategory] = useState<string | null>(null);
-
-  // ---------- filters ----------
-  const [searchText, setSearchText] = useState("");
-  const [statusFilters, setStatusFilters] = useState<string[]>([]);
-  const [subStatusFilters, setSubStatusFilters] = useState<string[]>([]);
-  const [assignedFilters, setAssignedFilters] = useState<string[]>([]);
-  const [propertyFilters, setPropertyFilters] = useState<string[]>([]);
-  const [sourceFilters, setSourceFilters] = useState<string[]>([]);
-  const [sortDir, setSortDir] = useState<"asc" | "desc" | undefined>(undefined);
-  // Admin toolbar "Unassigned" quick filter: status UNASSIGNED or no agent (same rule as DcBulkActions).
-  const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const isUnassigned = (l: DcLead) => l.isUnassignedInSystem || !l.assignedAgent || l.assignedAgent === "Not Assigned";
-  // The toolbar's own date filter (website appliedCustomRange, "All Time" when empty) — the list only
-  // here, and the same date the Analytics tab uses, so switching tabs keeps it.
-  const [{ range: listRange, custom: listCustom }, setListShared] = useDcSharedRange();
-
-  const qualificationStatusOf = (l: DcLead) => anySubStatusOf(l) ?? NONE;
-  const propertyOf = (l: DcLead) => l.property || PROPERTY_NOT_SET;
-  const sourceOf = (l: DcLead) => l.subSource || l.source || "";
-
-  const statusOptions = useMemo(() => Array.from(new Set(leads.map(l => l.callStatus || NONE))).sort(), [leads]);
-  const subStatusOptions = useMemo(() => Array.from(new Set(leads.map(qualificationStatusOf))).sort(), [leads]);
-  // Managers: only themselves and their direct reports (the team roster).
-  const assignedOptions = useMemo(() => {
-    if (isTeamManager) {
-      const team = users.filter(u => u.manager_id === user.id && u.status !== "INACTIVE").map(fullName);
-      return Array.from(new Set([user.name, ...team])).sort();
-    }
-    return Array.from(new Set(leads.map(l => l.assignedAgent).filter((n): n is string => !!n))).sort();
-  }, [leads, isTeamManager, users, user.id, user.name]);
-  const propertyOptions = useMemo(() => {
-    const names = Array.from(new Set(leads.map(l => l.property).filter((n): n is string => !!n))).sort();
-    return leads.some(l => !l.property) ? [PROPERTY_NOT_SET, ...names] : names;
-  }, [leads]);
-  const sourceOptions = useMemo(() => Array.from(new Set(leads.map(sourceOf).filter(Boolean))).sort(), [leads]);
-
-  // Typing stays smooth on thousands of leads: the list catches up a moment
-  // after the keystroke (same results).
-  const deferredSearch = useDeferredValue(searchText);
-  const filtered = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
-    const list = leads.filter(l =>
-      (!q || l.name.toLowerCase().includes(q)) &&
-      (statusFilters.length === 0 || statusFilters.includes(l.callStatus || NONE)) &&
-      (assignedFilters.length === 0 || assignedFilters.includes(l.assignedAgent ?? "")) &&
-      (!unassignedOnly || isUnassigned(l)) &&
-      (sourceFilters.length === 0 || sourceFilters.includes(sourceOf(l))) &&
-      (propertyFilters.length === 0 || propertyFilters.includes(propertyOf(l))) &&
-      (subStatusFilters.length === 0 || subStatusFilters.includes(qualificationStatusOf(l))) &&
-      (listRange === "all" || dateInRange(l.createdAt, listRange, now, listCustom)) &&
-      leadInRange(l)
-    );
-    if (!sortDir) return list;
-    const t = (l: DcLead) => { const v = l.createdAt ? new Date(l.createdAt).getTime() : NaN; return isNaN(v) ? null : v; };
-    return [...list].sort((a, b) => {
-      const ta = t(a), tb = t(b);
-      if (ta === null || tb === null) return ta === tb ? 0 : ta === null ? 1 : -1;
-      return sortDir === "asc" ? ta - tb : tb - ta;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leads, deferredSearch, statusFilters, assignedFilters, unassignedOnly, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
-
-  // Website TablePagination; the app starts at 5 rows (user's choice). Filters/search go back to page 1.
-  const pg = usePagination(filtered, DEFAULT_PAGE_SIZE, [searchText, statusFilters, assignedFilters, unassignedOnly, sourceFilters, propertyFilters, subStatusFilters, range, customRange, listRange, listCustom, sortDir]);
-  const listRef = useRef<FlatList<DcLead>>(null);
-  const headerH = useRef(0);
-  const toRows = () => listRef.current?.scrollToOffset({ offset: headerH.current, animated: false });
   // Admin select mode + bulk actions (Set Property, Delete, Delete All).
-  const bulk = useDcBulk({ user, users, shown: filtered, pageLeads: pg.pageRows, onDone: savedAndReload });
+  // Delete All: every lead in the table's filters and search, ids asked fresh (website openDeleteAll).
+  const bulk = useDcBulk({
+    user, users, totalCount: list.totalCount, pageLeads: rows, onDone: savedAndReload,
+    fetchAllIds: () => apiListLeadIds(tableFilters)
+  });
+
+  // ---------- card lists ----------
+  const drillBase = useMemo(() => (openCategory ? dataCallingCardFilters(openCategory, cardBounds) : null), [openCategory, cardBounds]);
+  const drillKey = JSON.stringify(drillBase);
+  // The Call Result filter's choices: the results among the card's leads.
+  const [drillResultLabels, setDrillResultLabels] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!drillBase) { setDrillResultLabels(null); return; }
+    let cancelled = false;
+    apiGetDataCallingFilterOptions(drillBase)
+      .then(o => { if (!cancelled) setDrillResultLabels(orderCallResults(o.resultLabels)); })
+      .catch(() => { /* keep the last choices */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drillKey covers drillBase
+  }, [drillKey, refreshKey, cardsVersion]);
+  const fetchDrillPage = (p: number, size: number, q: string, results: string[]): Promise<DcListPage> =>
+    apiListLeadsPage(p, size, { ...drillBase, searchIn: "nameAgent", search: q || undefined, dcResultLabel: results }, true)
+      .then(r => ({ rows: r.rows.map(l => toListRow(toDcLead(l))), totalCount: r.totalCount }));
 
   // Filters stay on when their column is hidden — these chips show and clear them.
   const filterGroups: [string, string[], (v: string[]) => void][] = [
@@ -306,7 +313,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
             try {
               const res = await apiDeleteDataCallingLead(l.id);
               setMessage(res.removedFromDataCalling ? `Removed from Data Calling: ${l.name}. It's still in Leads.` : `Deleted lead: ${l.name}.`);
-              setLeads(prev => prev.filter(x => x.id !== l.id));
+              reloadAll();
             } catch (err) {
               Alert.alert("Delete Lead", err instanceof Error ? err.message : "Could not delete the lead(s). Please try again.");
             }
@@ -323,11 +330,12 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
         <DcLeadList
           title={openCategory}
           backLabel="Data Calling"
-          leads={categoryLeads[openCategory] ?? []}
+          fetchPage={fetchDrillPage}
+          listKey={drillKey}
+          resultOptions={drillResultLabels}
+          refreshKey={refreshKey}
           user={user}
-          loading={loading}
-          refreshing={refreshing}
-          onRefresh={() => { setRefreshing(true); load(); }}
+          onRefresh={() => setCardsVersion(v => v + 1)}
           onBack={() => setOpenCategory(null)}
           onOpenLead={onOpenLead}
         />
@@ -394,7 +402,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       // Managers see only that it's an uploaded-data lead, not the batch name.
       case "dataCallSource": return admin ? <CellText>{l.subSource || l.source || "—"}</CellText> : <PlatformLabel text="Data" iconOnly size={16} />; // website <ExcelIcon />
       case "uploadedBy": return <CellText>{l.uploadedByName || "—"}</CellText>;
-      case "usageCount": return <CellText>{l.row?.logs?.length ?? 0}</CellText>;
+      case "usageCount": return <CellText>{l.row?.log_count ?? l.row?.logs?.length ?? 0}</CellText>;
       case "qualifiedLeads": case "unqualifiedLeads": case "cpl": case "qualifiedPercent": return <CellText faint>—</CellText>;
       case "actions": return actionsCell(l);
     }
@@ -452,7 +460,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   ];
 
   const top = (
-    <View style={styles.header} onLayout={e => { headerH.current = e.nativeEvent.layout.height; }}>
+    <View style={styles.header} onLayout={list.onHeaderLayout}>
       {canViewAnalytics && (
         <View style={styles.topRow}>
           <View style={[styles.segment, styles.flex1]}>
@@ -468,12 +476,12 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       <TilesCard
         total={totalTile}
         tiles={tiles}
-        loading={loading && leads.length === 0}
+        loading={cardsLoading}
         range={range}
         customRange={customRange}
         onPresetChange={v => { setRange(v); setCustomRange(null); }}
         onCustomApply={r => { setCustomRange(r); setRange("custom"); }}
-        onOpenTile={setOpenCategory}
+        onOpenTile={label => { if (isCard(label)) setOpenCategory(label); }}
       />
 
       {/* Website toolbar: the list's own date filter + Settings (columns), right-aligned. */}
@@ -518,10 +526,10 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   const table = (
     <WebTable
       columns={columns}
-      rows={pg.pageRows}
+      rows={rows}
       rowKey={l => l.id}
       columnLines
-      loading={loading && leads.length === 0 && !error}
+      loading={list.loading && !list.refreshing && rows.length === 0 && !list.error}
       onRowPress={l => onOpenLead?.(l.id)}
       onRowLongPress={bulk.canSelect ? l => bulk.onLongPress(l)?.() : undefined}
       selection={bulk.canSelect ? {
@@ -531,12 +539,10 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
         allSelected: bulk.allOnPage,
         onToggleAll: bulk.toggleAllOnPage
       } : undefined}
-      empty={error ? <LoadError message={error} onRetry={load} /> : <Text style={styles.empty}>No leads found matching filter.</Text>}
+      empty={list.error ? <LoadError message={list.error} onRetry={reloadAll} /> : <Text style={styles.empty}>No leads found matching filter.</Text>}
       footer={
         <Pager
-          {...pg.pagerProps}
-          onPage={p => { toRows(); pg.setPage(p); }}
-          onPageSize={n => { toRows(); pg.setPageSize(n); }}
+          {...list.pagerProps}
           layout="table"
           rowLabel="Lead"
           countSuffix={dateRangeLabel(range, customRange)}
@@ -548,14 +554,14 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
   return (
     <>
       <FlatList
-        ref={listRef}
+        ref={list.listRef}
         style={styles.list}
         contentContainerStyle={styles.content}
         data={[] as DcLead[]}
         renderItem={() => null}
         ListHeaderComponent={<>{top}{table}</>}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
+        refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={() => { setCardsVersion(v => v + 1); list.refresh(); }} />}
       />
       {bulk.ui}
 
