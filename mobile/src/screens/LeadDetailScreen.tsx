@@ -11,11 +11,14 @@ import { ArrowRight, Check, ChevronDown, Copy, Mail, Phone, X } from "lucide-rea
 import { apiGetLead, apiListAllProperties, apiUpdateLeadNote, ApiLeadRow, ApiPropertyRow } from "../api";
 import { PropertySheet, ReassignSheet, ScheduleCallSheet } from "../components/LeadActionSheets";
 import { displayEmail, displayPhone, formatTaskClock, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
-import { nextCallFor, normalizeCallResult } from "../dataCalling";
+import { canEditCallStatus, DcLead, nextCallFor, normalizeCallResult, toDcLead } from "../dataCalling";
+import type { DcLeadRow } from "../apiDataCalling";
+import UpdateCallStatusSheet from "../components/UpdateCallStatusSheet";
 import { fullName, useDirectory } from "../directory";
 import { changeLeadStatus } from "../leadStatusChange";
 import { CALL_SCHEDULE_STATUSES, canChangeLeadStatus, deriveActivityTimeline, LeadStatus, STATUS_LOCKED_HINT, statusBorder, statusChoices, statusColors, statusOf } from "../leadStatus";
 import StatusChip from "../components/StatusChip";
+import { StatusPill } from "../components/WebTable";
 import { SearchSelect } from "../components/SearchSelect";
 import KeyboardPage from "../components/KeyboardPage";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
@@ -64,6 +67,8 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
   const [lead, setLead] = useState<ApiLeadRow | null>(null);
   const [error, setError] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
+  // Data Calling lead: its call status is changed in the same popup as on the Data Calling list.
+  const [callLead, setCallLead] = useState<DcLead | null>(null);
   // Website "Notes ▾" (note editor under the status row) and "Campaign ▾" (ad details) — both closed at first.
   const [notesOpen, setNotesOpen] = useState(false);
   const [campaignOpen, setCampaignOpen] = useState(false);
@@ -202,6 +207,13 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
   const callResult = normalizeCallResult(lead.call_status, lead.call_sub_status);
   const subStatus = callResult.callStatus === "Connected" && (callResult.callSubStatus === "Qualified" || callResult.callSubStatus === "Unqualified") ? callResult.callSubStatus : null;
   const pill = statusColors(status);
+  // A lead still being worked in Data Calling: its current status is the call
+  // result (RNR, Call Back, ...), the same as on the Data Calling list and the
+  // Dashboard's Data Calling tasks, not the Leads status. Once it's in Leads
+  // (qualified, revived or removed from Data Calling), the Leads status applies.
+  const dcRow = lead as DcLeadRow;
+  const dcLead = !!lead.sub_source && !dcRow.removed_from_data_calling_at && !dcRow.revived_at ? toDcLead(dcRow) : null;
+  const canEditCall = !!dcLead && canEditCallStatus(dcLead, user, users);
 
   const timeline = deriveActivityTimeline(lead.logs || []);
 
@@ -283,7 +295,9 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
                   <Text style={[styles.subText, { color: subStatus === "Qualified" ? "#047857" : "#DC2626" }]}>{subStatus}</Text>
                 </View>
               )}
-              {canEdit ? (
+              {dcLead ? (
+                <StatusPill text={dcLead.callStatus || (canEditCall ? "Not called" : "Not called yet")} editable={canEditCall} onPress={() => setCallLead(dcLead)} />
+              ) : canEdit ? (
                 <SearchSelect
                   label="Change Status"
                   options={statusOptions}
@@ -462,6 +476,7 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
         </View>
       </ScrollView>
 
+      <UpdateCallStatusSheet lead={callLead} users={users} onClose={() => setCallLead(null)} onSaved={afterAction} />
       <ScheduleCallSheet open={scheduleOpen} lead={lead} onClose={() => setScheduleOpen(false)} onSaved={afterAction} />
       <ReassignSheet open={reassignOpen} lead={lead} targets={reassignTargets} onClose={() => setReassignOpen(false)} onSaved={afterAction} />
       <PropertySheet open={propertyOpen} lead={lead} isDataCalling={isDataCallingLead} current={shownProperty}
