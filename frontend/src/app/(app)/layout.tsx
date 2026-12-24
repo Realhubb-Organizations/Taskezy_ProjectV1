@@ -200,6 +200,13 @@ function checkUserAccess(user: { role: string; email?: string; department?: stri
     return hasSalesTrackerAccess(user);
   }
 
+  // HRMS (Dastak) is open to everyone on the HRMS list, whatever their
+  // department: HR and Marketing agents are view-only for the CRM, but that
+  // rule shouldn't hide HRMS from them. Dastak decides what each person sees.
+  if (path.split("?")[0].replace(/\/+$/, "") === HRMS_PAGE) {
+    return hrmsUrlFor(user.email) !== null;
+  }
+
   // This test round is CRM-only — see CRM_ONLY_MODE in AppContext.tsx.
   // Overrides even Admin, so the module disappears from nav and renders
   // Access Denied on a direct URL hit, for everyone, until flipped back.
