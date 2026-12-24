@@ -5,9 +5,9 @@
 //   app/(app)/dashboard/crm/data-calling/page.tsx.
 import { useSyncExternalStore } from "react";
 import type { ApiUserDirectoryEntry } from "./api";
-import type { ApiDeletedDataCallingLead, DcLeadRow } from "./apiDataCalling";
+import type { DcLeadRow } from "./apiDataCalling";
 import { fullName } from "./directory";
-import { CustomRange, SessionUser, toYMD } from "./helpers";
+import { CustomRange, SessionUser } from "./helpers";
 import { statusOf, type LeadStatus } from "./leadStatus";
 
 // ---------- Call results (lib/callSubStatus.ts) ----------
@@ -100,27 +100,6 @@ export function toDcLead(row: DcLeadRow): DcLead {
   };
 }
 
-/** A deleted Data Calling lead, for the analytics only — counted as it was when deleted. */
-export function deletedToDcLead(r: ApiDeletedDataCallingLead): DcLead {
-  return {
-    id: r.id,
-    name: r.name ?? "—",
-    phone: "",
-    email: "",
-    status: statusOf(r.status_code ?? "NEW_LEAD"),
-    isUnassignedInSystem: false,
-    assignedAgent: r.assigned_agent_name ?? undefined,
-    assignedAgentId: r.assigned_agent_id ?? undefined,
-    source: r.source ?? undefined,
-    subSource: r.sub_source ?? undefined,
-    ...normalizeCallResult(r.call_status, r.call_sub_status),
-    callStatusAt: r.call_status_at ?? undefined,
-    createdAt: r.created_at ?? undefined,
-    removedFromDataCalling: false,
-    deletedFromDataCalling: true
-  };
-}
-
 type CallPart = Pick<DcLead, "callStatus" | "callSubStatus">;
 
 export function callSubStatusOf(lead: CallPart): ConnectedSubStatus | null {
@@ -149,53 +128,15 @@ const CALL_RESULT_ORDER = [
   "Connected · Qualified", "Connected · Unqualified", "Connected", "Call Back", "RNR",
   ...NOT_REACHABLE_SUB_STATUS_OPTIONS.map(r => `Not Reachable · ${r}`), "Not Reachable", "—"
 ];
-export function callResultOptionsOf(leads: CallPart[]): string[] {
-  const present = new Set(leads.map(callResultLabel));
+/** Call Result choices (the server's resultLabels) in the lists' usual order. */
+export function orderCallResults(labels: string[]): string[] {
+  const present = new Set(labels);
   return CALL_RESULT_ORDER.filter(r => present.has(r));
 }
 
-// ---------- Date ranges (page.tsx dateInRange) ----------
-
 export type RangeKey = "today" | "yesterday" | "week" | "month" | "all" | "custom";
 
-export function dateInRange(dateStr: string | undefined, range: RangeKey, now: Date, custom: { start: string; end: string } | null): boolean {
-  if (!dateStr) return false;
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return false;
-  if (range === "all") return true;
-  if (range === "custom") {
-    if (!custom) return true;
-    const day = toYMD(d);
-    return day >= custom.start && day <= custom.end;
-  }
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (range === "today") return d.toDateString() === now.toDateString();
-  if (range === "yesterday") {
-    const y = new Date(startOfToday);
-    y.setDate(y.getDate() - 1);
-    return d.toDateString() === y.toDateString();
-  }
-  if (range === "week") {
-    const weekAgo = new Date(startOfToday);
-    weekAgo.setDate(weekAgo.getDate() - 6);
-    return d >= weekAgo;
-  }
-  return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-}
-
-// ---------- Calls Made (call days) ----------
-
-export type CallDay = [string, string, string];
-/** Different leads called per day — a lead called twice on one day counts once. */
-export const countLeadDays = (rows: CallDay[]) => new Set(rows.map(([leadId, , day]) => `${leadId}|${day}`)).size;
-/** Different leads called — each lead once. */
-export const countLeads = (rows: CallDay[]) => new Set(rows.map(([leadId]) => leadId)).size;
-export function calledLeads(rows: CallDay[], from: DcLead[]): DcLead[] {
-  const ids = new Set(rows.map(([leadId]) => leadId));
-  return from.filter(l => ids.has(l.id));
-}
-
-// ---------- Performance rows (lib/dataCallingResults.ts) ----------
+// ---------- Performance rows (counted on the server, reports/data-calling/analytics) ----------
 
 export interface PerformanceRow {
   name: string;
@@ -209,43 +150,6 @@ export interface PerformanceRow {
   siteVisits: number;
   qualificationRate: string;
 }
-
-export const qualificationRate = (qualified: number, uniqueCallsMade: number): string =>
-  uniqueCallsMade > 0 ? `${((qualified / uniqueCallsMade) * 100).toFixed(1)}%` : "0.0%";
-
-export const withCallsMade = (row: PerformanceRow, callsMade: number, uniqueCallsMade: number): PerformanceRow =>
-  ({ ...row, callsMade, uniqueCallsMade, qualificationRate: qualificationRate(row.qualifiedLeads, uniqueCallsMade) });
-
-const isSiteVisit = (l: DcLead) => l.status === "Site Visit Scheduled" || l.status === "Site Visit Done";
-
-export function computePerformanceRows(uploaded: DcLead[], called: DcLead[], groupBy: (l: DcLead) => string | undefined): PerformanceRow[] {
-  const groups = new Map<string, { uploaded: DcLead[]; called: DcLead[] }>();
-  const add = (list: DcLead[], kind: "uploaded" | "called") => list.forEach(l => {
-    const key = groupBy(l);
-    if (!key) return;
-    const g = groups.get(key) ?? { uploaded: [], called: [] };
-    g[kind].push(l);
-    groups.set(key, g);
-  });
-  add(uploaded, "uploaded");
-  add(called, "called");
-  return Array.from(groups.entries()).map(([name, g]) => {
-    const qualifiedLeads = g.called.filter(isQualifiedCall).length;
-    return {
-      name,
-      totalLeads: g.uploaded.length,
-      callsMade: 0,
-      connected: g.called.filter(l => l.callStatus === "Connected").length,
-      qualifiedLeads,
-      unqualifiedLeads: g.called.filter(isCallNotQualified).length,
-      rnr: g.called.filter(l => l.callStatus === "RNR").length,
-      siteVisits: g.uploaded.filter(isSiteVisit).length,
-      qualificationRate: qualificationRate(qualifiedLeads, 0)
-    };
-  }).sort((a, b) => b.totalLeads - a.totalLeads);
-}
-
-export { isSiteVisit };
 
 // ---------- Next Call Date (lib/followups.ts + NextCallCell) ----------
 
@@ -319,12 +223,6 @@ export function isOutsideWorkingHours(time: string): boolean {
   const minutes = Number(m[1]) * 60 + Number(m[2]);
   return minutes < 9 * 60 || minutes >= 21 * 60;
 }
-
-// ---------- Website AppContext `leads` rule (also server ON_LEADS_PAGE_SQL) ----------
-
-/** A Data Calling lead also shows in Leads once revived or Connected · Qualified, and never a Bulk Upload. */
-export const isOnLeadsPage = (l: DcLead) =>
-  l.source !== "Bulk Upload" && (!l.subSource || !!l.revivedAt || (l.callStatus === "Connected" && l.callSubStatus === "Qualified"));
 
 // ---------- One date range for both Data Calling tabs (website appliedCustomRange) ----------
 // The list's toolbar date and the Analytics date are the same value on the

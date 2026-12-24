@@ -8,8 +8,10 @@
 //   - Delete: one lead → the single delete; more → the queued bulk delete.
 //     A lead that's also in Leads is only removed from Data Calling.
 //   - Delete All: only offered once every lead on screen is ticked; deletes
-//     every lead the list currently shows.
+//     every lead in the list's filters and search (all pages), their ids
+//     asked fresh from the server on tap (website openDeleteAll).
 import React, { useState } from "react";
+import { Alert } from "react-native";
 import { apiListAllProperties, ApiPropertyRow, ApiUserDirectoryEntry } from "../api";
 import { apiBulkDeleteLeads, apiBulkSetLeadProperty, apiDeleteLead } from "../apiBulk";
 import { DcLead } from "../dataCalling";
@@ -21,19 +23,21 @@ import { SearchSelect } from "./SearchSelect";
 const PROPERTY_NOT_SET = "Not set";
 const plural = (n: number) => (n === 1 ? "" : "s");
 
-export function useDcBulk({ user, users, shown, pageLeads, onDone }: {
+export function useDcBulk({ user, users, totalCount, fetchAllIds, pageLeads, onDone }: {
   user: SessionUser;
   users: ApiUserDirectoryEntry[];
-  /** Every lead the list currently shows (after search / filters) — Delete All's target. */
-  shown: DcLead[];
-  /** The leads on the current page, if the list is paged — "Select all" ticks these. Defaults to `shown`. */
-  pageLeads?: DcLead[];
+  /** How many leads the list has in its filters and search (all pages) — Delete All's count. */
+  totalCount: number;
+  /** Delete All's target: every lead id in the list's filters and search, asked on tap (empty over the server's limit). */
+  fetchAllIds: () => Promise<{ ids: string[]; totalCount: number }>;
+  /** The leads on the current page — "Select all" ticks these. */
+  pageLeads: DcLead[];
   /** After an action: the website's toast text; the screen shows it and reloads. */
   onDone: (message: string) => void;
 }) {
   const canSelect = isAdmin(user);
   const sel = useSelection<DcLead>();
-  const page = pageLeads ?? shown;
+  const page = pageLeads;
   const picked = Array.from(sel.selected.values());
   const allOnPage = page.length > 0 && page.every(l => sel.has(l.id));
 
@@ -101,11 +105,32 @@ export function useDcBulk({ user, users, shown, pageLeads, onDone }: {
     }
   };
 
+  // Delete All: every lead in this filter, asked fresh from the server (the list only holds one page).
+  const [allLoading, setAllLoading] = useState(false);
+  const openDeleteAll = async () => {
+    if (allLoading) return;
+    setAllLoading(true);
+    try {
+      const r = await fetchAllIds();
+      if (r.totalCount === 0) { Alert.alert("Delete All", "No leads in this filter."); return; }
+      if (r.ids.length < r.totalCount) {
+        Alert.alert("Delete All", `${r.totalCount.toLocaleString("en-IN")} leads are more than one Delete All can take. Narrow the filter first.`);
+        return;
+      }
+      setError("");
+      setDeleteIds({ ids: r.ids, isAll: true });
+    } catch (err) {
+      Alert.alert("Delete All", err instanceof Error ? err.message : "Could not load the leads to delete. Please try again.");
+    } finally {
+      setAllLoading(false);
+    }
+  };
+
   const actions: BulkAction[] = [
     { key: "property", label: "Set Property", onPress: openSetProperty },
     { key: "delete", label: `Delete (${sel.count})`, danger: true, onPress: () => { setError(""); setDeleteIds({ ids: picked.map(l => l.id) }); } },
-    ...(allOnPage && shown.length > 0
-      ? [{ key: "all", label: `Delete All (${shown.length})`, danger: true, onPress: () => { setError(""); setDeleteIds({ ids: shown.map(l => l.id), isAll: true }); } }]
+    ...(allOnPage && totalCount > 0
+      ? [{ key: "all", label: `Delete All (${totalCount})`, danger: true, onPress: openDeleteAll }]
       : [])
   ];
 

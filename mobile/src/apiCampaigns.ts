@@ -1,4 +1,4 @@
-// Campaigns page (Admin only) — the same endpoints the website's
+// Campaigns page (Admin + Marketing) — the same endpoints the website's
 // crm/campaigns/page.tsx calls (frontend/src/lib/apiClient.ts), plus the
 // website's buildCampaignsList (lib/campaignBuilder.ts) so the phone shows
 // the same per-campaign numbers.
@@ -20,22 +20,28 @@ export interface ApiAdSpendRow {
   campaign_status: "ACTIVE" | "INACTIVE" | null;
 }
 
-export interface ApiAdLevelSpendRow {
+export interface ApiAdSpendCampaignRow {
+  account_name: string;
+  platform: "META" | "GOOGLE";
+  campaign_status: "ACTIVE" | "INACTIVE" | null;
+  any_active: boolean | null;
+  last_day: string;
+}
+
+export interface ApiAdLevelTotalRow {
   platform: "META" | "GOOGLE";
   ad_id: string;
   ad_name: string | null;
-  creative_name?: string | null;
-  ad_type?: string | null;
+  creative_name: string | null;
+  ad_type: string | null;
   ad_set_name: string;
-  campaign_id: string;
   campaign_name: string;
-  campaign_status: "ACTIVE" | "INACTIVE";
-  spend_date: string;
-  spend: string;
+  /** Added up on the server the way the website used to, so it matches to the paisa. */
+  spend: number;
   leads_generated: number;
 }
 
-// ---------- Mapped records (AppContext.tsx mapApiAdSpendToFrontend / mapApiAdLevelSpendToFrontend) ----------
+// ---------- Mapped records (website lib/useAdSpend.ts) ----------
 
 export interface AdSpendRecord {
   id: string;
@@ -50,17 +56,26 @@ export interface AdSpendRecord {
   campaignStatus?: "ACTIVE" | "INACTIVE";
 }
 
-export interface AdLevelSpendRecord {
+/** One campaign name with its platform and status (from its oldest row). */
+export interface AdSpendCampaign {
+  name: string;
+  platform: "Meta" | "Google";
+  campaignStatus?: "ACTIVE" | "INACTIVE";
+  /** Any of its rows belongs to an Active campaign. */
+  anyActive: boolean;
+  /** Newest day with data, YYYY-MM-DD. */
+  lastDay: string;
+}
+
+/** One ad's spend and platform-reported leads, added up over all days. */
+export interface AdTotal {
   platform: "Meta" | "Google";
   adId: string;
   adName: string | null;
   creativeName?: string;
   adType?: string;
   adSetName: string;
-  campaignId: string;
   campaignName: string;
-  campaignStatus: "ACTIVE" | "INACTIVE";
-  date: string;
   spend: number;
   leadsGenerated: number;
 }
@@ -78,19 +93,30 @@ const mapAdSpend = (row: ApiAdSpendRow): AdSpendRecord => ({
   campaignStatus: row.campaign_status || undefined
 });
 
-const mapAdLevelSpend = (row: ApiAdLevelSpendRow): AdLevelSpendRecord => ({
+const mapCampaign = (row: ApiAdSpendCampaignRow): AdSpendCampaign => ({
+  name: row.account_name,
+  platform: row.platform === "META" ? "Meta" : "Google",
+  campaignStatus: row.campaign_status || undefined,
+  anyActive: !!row.any_active,
+  lastDay: row.last_day.slice(0, 10)
+});
+
+const mapAdTotal = (row: ApiAdLevelTotalRow): AdTotal => ({
   platform: row.platform === "META" ? "Meta" : "Google",
   adId: row.ad_id,
   adName: row.ad_name,
   creativeName: row.creative_name || undefined,
   adType: row.ad_type || undefined,
   adSetName: row.ad_set_name,
-  campaignId: row.campaign_id,
   campaignName: row.campaign_name,
-  campaignStatus: row.campaign_status,
-  date: row.spend_date.slice(0, 10),
-  spend: Number(row.spend),
+  spend: row.spend,
   leadsGenerated: row.leads_generated
+});
+
+/** A campaign row from the name list, in the shape buildCampaignsList reads (no spend). */
+export const campaignAsRecord = (c: AdSpendCampaign): AdSpendRecord => ({
+  id: c.name, platform: c.platform, accountName: c.name, date: c.lastDay,
+  spend: 0, leadsGenerated: 0, impressions: null, clicks: null, campaignStatus: c.campaignStatus
 });
 
 // ---------- Endpoints ----------
@@ -100,14 +126,19 @@ const qs = (parts: [string, string | undefined][]) => {
   return out ? `?${out}` : "";
 };
 
-/** GET /ad-spend — every campaign-day row (Admin only). */
-export async function apiListAdSpend(): Promise<AdSpendRecord[]> {
-  return (await request<ApiAdSpendRow[]>("/api/v1/ad-spend")).map(mapAdSpend);
+/** GET /ad-spend — campaign-day rows of these days (both inclusive); no dates = every day (Admin + Marketing). */
+export async function apiListAdSpend(range: { dateFrom?: string; dateTo?: string } = {}): Promise<AdSpendRecord[]> {
+  return (await request<ApiAdSpendRow[]>(`/api/v1/ad-spend${qs([["dateFrom", range.dateFrom], ["dateTo", range.dateTo]])}`)).map(mapAdSpend);
 }
 
-/** GET /ad-spend/ad-level — every ad-day row with ad set / creative names. */
-export async function apiListAdLevelSpend(): Promise<AdLevelSpendRecord[]> {
-  return (await request<ApiAdLevelSpendRow[]>("/api/v1/ad-spend/ad-level")).map(mapAdLevelSpend);
+/** GET /ad-spend/campaigns — every campaign name ever synced, one row each, with its platform and status. */
+export async function apiListAdSpendCampaigns(): Promise<AdSpendCampaign[]> {
+  return (await request<ApiAdSpendCampaignRow[]>("/api/v1/ad-spend/campaigns")).map(mapCampaign);
+}
+
+/** GET /ad-spend/ad-level/totals — each ad's all-time totals, one row per ad (Campaign Deep Dive, Ad Set Name column). */
+export async function apiListAdLevelTotals(): Promise<AdTotal[]> {
+  return (await request<ApiAdLevelTotalRow[]>("/api/v1/ad-spend/ad-level/totals")).map(mapAdTotal);
 }
 
 export interface CampaignLeadStats {

@@ -11,10 +11,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { CircleMinus, CirclePlus, Download } from "lucide-react-native";
 import {
-  AgentAnalyticsStats, AnalyticsFilters, apiGetDistinctCampaigns, apiGetLeadAnalyticsPropertyStats, collectPages,
-  apiGetLeadAnalyticsStats, apiGetLeadStats, apiGetRnrCallAverages, apiListLeadsPage, LeadListFilters, PropertyAnalyticsStats,
+  AgentAnalyticsStats, AnalyticsFilters, apiGetDistinctCampaigns, apiGetLeadAnalyticsPropertyStats,
+  apiGetLeadAnalyticsStats, apiGetRnrCallAverages, LeadListFilters, PropertyAnalyticsStats,
   QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER
 } from "../api";
+import { apiGetLeadPageCounts } from "../apiLeadPageCounts";
 import { canViewCampaigns, CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser } from "../helpers";
 import { fullName, useDirectory } from "../directory";
 import DateRangeBar from "../components/DateRangeBar";
@@ -52,26 +53,6 @@ const SCOPE_OF: Partial<Record<ColKey, { scope: string[]; title: string }>> = {
 };
 // No matching member = an id matching nobody, so the list is empty rather than unfiltered (website).
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
-
-/**
- * RNR Analysis "Date": the latest activity among the RNR leads (website
- * rnrMostRecentActivity — newest log, else created). The server has no
- * activity sort, so it reads the RNR leads 500 a page (capped at 10 pages).
- */
-async function latestRnrActivity(f: LeadListFilters): Promise<string | null> {
-  let best = 0;
-  let bestIso: string | null = null;
-  // Same pages (and cap) as one-by-one, fetched a few at a time; checked in page order.
-  const rows = await collectPages(page => apiListLeadsPage(page, 500, { ...f, status: ["RNR"] }), { maxPages: 10 });
-  for (const l of rows) {
-    const stamps = l.logs?.length ? l.logs.map(g => g.timestamp) : [l.created_at];
-    for (const iso of stamps) {
-      const t = new Date(iso).getTime();
-      if (!isNaN(t) && t > best) { best = t; bestIso = iso; }
-    }
-  }
-  return bestIso;
-}
 
 // The website's ANALYTICS_COLUMNS and their defaults (Team Total off).
 type ColKey = "teamTotal" | "total" | "qualified" | "unqualified" | "siteVisits" | "qlPct" | "ql2svPct";
@@ -136,11 +117,13 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
   }, [rnrSearchText]);
   useEffect(() => {
     let cancelled = false;
-    // Same leads as the website's RNR count: every RNR lead in scope, Data Calling left out.
-    const f: LeadListFilters = { excludeBulkUpload: true, search: rnrSearch || undefined };
+    // Counted on the server over this person's own Leads-page RNR leads, like
+    // the website (GET /leads/page-counts?part=rnr): how many, and the latest
+    // activity among them (newest history entry they may see, else created).
     setRnrTotal(null);
-    apiGetLeadStats(f).then(s => { if (!cancelled) setRnrTotal(s.rnr); }).catch(() => {});
-    latestRnrActivity(f).then(d => { if (!cancelled) setRnrDate(d); }).catch(() => { if (!cancelled) setRnrDate(null); });
+    apiGetLeadPageCounts("rnr", rnrSearch || undefined)
+      .then(r => { if (!cancelled) { setRnrTotal(r.total); setRnrDate(r.latestAt); } })
+      .catch(() => { if (!cancelled) setRnrDate(null); });
     return () => { cancelled = true; };
   }, [rnrSearch, refreshKey]);
 

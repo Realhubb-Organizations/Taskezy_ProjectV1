@@ -1,63 +1,93 @@
 // The leads behind a Data Calling number (a tile, or a Performance number):
 // Name, Phone, Call Result, Assigned To — the website's drill-down table, with
 // the same "Search name, phone, agent..." box and the Call Result column filter.
+// A page at a time from the server (search after the website's 350 ms pause).
 // Deleted leads are listed (counted) but can't be opened.
-import React, { useDeferredValue, useMemo, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import { Search, X } from "lucide-react-native";
-import { callResultLabel, callResultOptionsOf, DcLead } from "../dataCalling";
 import { displayPhone, SessionUser } from "../helpers";
 import { SearchMultiSelect } from "./SearchSelect";
 import WebTable, { CellText, WebColumn } from "./WebTable";
 import { BackButton, LeadNameCell } from "./TableCard";
-import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "./Pager";
+import Pager, { DEFAULT_PAGE_SIZE } from "./Pager";
+import LoadError from "./LoadError";
+import { useServerPages } from "./useServerPages";
 import { colors } from "../theme";
 import { useBackHandler } from "../backStack";
 
-export default function DcLeadList({ title, backLabel, leads, user, loading, refreshing, onRefresh, onBack, onOpenLead }: {
+/** One row of the list. `result`: "Connected · Qualified", "RNR", "—". */
+export interface DcListRow {
+  id: string;
+  name: string;
+  phone: string;
+  result: string;
+  agent?: string;
+  /** Deleted lead (Analytics only): listed, can't be opened. */
+  deleted?: boolean;
+}
+
+export interface DcListPage {
+  rows: DcListRow[];
+  totalCount: number;
+  /** The Call Results in the whole list, when the server sends them with each page. */
+  callResultOptions?: string[];
+}
+
+export default function DcLeadList({ title, backLabel, fetchPage, listKey, resultOptions, refreshKey, user, onRefresh, onBack, onOpenLead }: {
   title: string;
   backLabel: string;
-  leads: DcLead[];
+  /** One page of the list with the box's search and the Call Result picks. */
+  fetchPage: (page: number, pageSize: number, search: string, callResults: string[]) => Promise<DcListPage>;
+  /** Which list this is (its card / number and scope) — a change starts again at page 1. */
+  listKey: string;
+  /** The Call Result filter's choices, when not sent with each page. */
+  resultOptions?: string[] | null;
+  /** Change to reload the current page quietly (a lead changed). */
+  refreshKey?: unknown;
   user: SessionUser;
-  loading: boolean;
-  refreshing?: boolean;
+  /** Pull to refresh: reloads this page, then calls this (the screen's own refresh). */
   onRefresh?: () => void;
   onBack: () => void;
   onOpenLead?: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
+  const [pageOptions, setPageOptions] = useState<string[]>([]);
 
   // Android back closes this list first.
   useBackHandler(true, onBack);
 
-  const options = useMemo(() => callResultOptionsOf(leads), [leads]);
-  // Typing stays smooth on long lists: results catch up a moment later (same results).
-  const deferredQuery = useDeferredValue(query);
-  const shown = useMemo(() => {
-    const q = deferredQuery.trim().toLowerCase();
-    return leads.filter(l =>
-      (!q || l.name.toLowerCase().includes(q) || l.phone.includes(q) || (l.assignedAgent || "").toLowerCase().includes(q)) &&
-      (results.length === 0 || results.includes(callResultLabel(l)))
-    );
-  }, [leads, deferredQuery, results]);
+  // Same 350 ms pause as the website before searching.
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(query.trim()), 350);
+    return () => clearTimeout(t);
+  }, [query]);
 
   // Starts at 5 rows (user's choice); options keep the website drill-down's 8.
-  const listRef = useRef<FlatList<DcLead>>(null);
-  const headerH = useRef(0);
-  const pg = usePagination(shown, DEFAULT_PAGE_SIZE, `${query}|${results.join(",")}`);
-  const toRows = () => listRef.current?.scrollToOffset({ offset: headerH.current, animated: false });
-  const pageRows = pg.pageRows;
+  const list = useServerPages<DcListRow>(
+    (p, size) => fetchPage(p, size, search, results).then(r => {
+      if (r.callResultOptions) setPageOptions(r.callResultOptions);
+      return r;
+    }),
+    [listKey, search, results],
+    refreshKey,
+    DEFAULT_PAGE_SIZE,
+    "Could not load these leads."
+  );
+  const options = resultOptions ?? pageOptions;
+  const pageRows = list.error ? [] : list.rows;
 
-  const columns: WebColumn<DcLead>[] = [
+  const columns: WebColumn<DcListRow>[] = [
     {
       key: "name", header: "Name", width: 150,
       render: l => (
         <View>
-          {!l.deletedFromDataCalling && onOpenLead
+          {!l.deleted && onOpenLead
             ? <LeadNameCell name={l.name} onOpen={() => onOpenLead(l.id)} />
             : <LeadNameCell name={l.name} />}
-          {l.deletedFromDataCalling && <Text style={styles.deleted}>Deleted</Text>}
+          {l.deleted && <Text style={styles.deleted}>Deleted</Text>}
         </View>
       )
     },
@@ -65,16 +95,16 @@ export default function DcLeadList({ title, backLabel, leads, user, loading, ref
     {
       key: "result", width: 140,
       header: <SearchMultiSelect variant="header" label="Call Result" options={options} selected={results} onChange={setResults} />,
-      render: l => <CellText>{callResultLabel(l)}</CellText>
+      render: l => <CellText>{l.result}</CellText>
     },
-    { key: "agent", header: "Assigned To", width: 140, render: l => <CellText>{l.assignedAgent || "—"}</CellText> }
+    { key: "agent", header: "Assigned To", width: 140, render: l => <CellText>{l.agent || "—"}</CellText> }
   ];
 
   // Website drill-down card: title (with its count) and ✕, the search box, then the table.
   const toolbar = (
     <>
       <View style={styles.head}>
-        <Text style={styles.title} numberOfLines={2}>{title}<Text style={styles.count}>  ({shown.length})</Text></Text>
+        <Text style={styles.title} numberOfLines={2}>{title}<Text style={styles.count}>  ({list.totalCount})</Text></Text>
         <Pressable onPress={onBack} hitSlop={10} accessibilityLabel="Close"><X size={18} color={colors.textFaint} /></Pressable>
       </View>
       <View style={styles.tools}>
@@ -89,16 +119,16 @@ export default function DcLeadList({ title, backLabel, leads, user, loading, ref
 
   return (
     <FlatList
-      ref={listRef}
+      ref={list.listRef}
       style={styles.list}
       contentContainerStyle={styles.content}
-      data={[] as DcLead[]}
+      data={[] as DcListRow[]}
       renderItem={() => null}
       keyboardShouldPersistTaps="handled"
-      refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}
+      refreshControl={onRefresh ? <RefreshControl refreshing={list.refreshing} onRefresh={() => { list.refresh(); onRefresh(); }} /> : undefined}
       ListHeaderComponent={
         <>
-          <View style={styles.above} onLayout={e => { headerH.current = e.nativeEvent.layout.height; }}>
+          <View style={styles.above} onLayout={list.onHeaderLayout}>
             <BackButton label={`Back to ${backLabel}`} onPress={onBack} />
           </View>
           <WebTable
@@ -106,16 +136,14 @@ export default function DcLeadList({ title, backLabel, leads, user, loading, ref
             rows={pageRows}
             rowKey={l => l.id}
             stickyFirst
-            onRowPress={l => { if (!l.deletedFromDataCalling && onOpenLead) onOpenLead(l.id); }}
-            loading={loading && pageRows.length === 0}
+            onRowPress={l => { if (!l.deleted && onOpenLead) onOpenLead(l.id); }}
+            loading={list.loading && !list.refreshing && pageRows.length === 0 && !list.error}
             toolbar={toolbar}
-            empty={<Text style={styles.empty}>No leads found for this category.</Text>}
+            empty={list.error ? <LoadError message={list.error} onRetry={list.reload} /> : <Text style={styles.empty}>No leads found for this category.</Text>}
             footer={
               <Pager
-                {...pg.pagerProps}
+                {...list.pagerProps}
                 layout="table"
-                onPage={p => { toRows(); pg.setPage(p); }}
-                onPageSize={n => { toRows(); pg.setPageSize(n); }}
                 pageSizeOptions={[5, 8, 10, 25, 50, 100]}
                 rowLabel="Lead"
               />

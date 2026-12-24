@@ -3,8 +3,7 @@
 // GoogleCampaignLinker, SheetSourceLinker, RefreshCampaignsButton and
 // WaitingLeadsPanel, plus the Properties table's Campaigns column.
 import { request } from "./api";
-import { apiListAllLeadRows, clearLeadRowsCache } from "./apiDataCalling";
-import { isQualifiedCall, normalizeCallResult } from "./dataCalling";
+import { apiGetLeadPageCounts } from "./apiLeadPageCounts";
 
 export type LinkKind = "meta" | "google" | "sheet";
 
@@ -68,10 +67,10 @@ export function apiAutoAssignLeadsWaitingForProperty(propertyId: string): Promis
 
 // ---------- Campaigns column (website propertySourcePlatforms) ----------
 // Which ad platform(s) actually sent leads for each property, read from the
-// leads themselves (matched by property name), like the website — which
-// works from the lead list it already holds. The phone has no such list, so
-// it loads it once (Admin only) and keeps it for a few minutes — dropped
-// early by pull-to-refresh or a property change.
+// leads themselves (matched by property name), like the website: the server
+// lists each property's lead sources (GET /leads/page-counts?part=properties).
+// Loaded once (Admin only) and kept for a few minutes — dropped early by
+// pull-to-refresh or a property change.
 
 export type AdPlatform = "Meta" | "Google";
 
@@ -96,10 +95,9 @@ export function resetPropertyPlatformsForSignOut() {
   inFlight = null;
 }
 
-/** Forget the kept list (pull-to-refresh / a live change), so the next load reads the leads again. */
+/** Forget the kept list (pull-to-refresh / a live change), so the next load asks the server again. */
 export function clearPropertyPlatformsCache() {
   cache = null;
-  clearLeadRowsCache();
 }
 
 /** property name → ["Meta", "Google"] (only those with leads). */
@@ -107,18 +105,14 @@ export function loadPropertyPlatforms(force = false): Promise<Map<string, AdPlat
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return Promise.resolve(cache.map);
   if (inFlight) return inFlight;
   const generation = cacheGeneration;
-  const p = apiListAllLeadRows({ force })
+  const p = apiGetLeadPageCounts("properties")
     .then(rows => {
       const sets = new Map<string, Set<AdPlatform>>();
-      for (const l of rows) {
-        // Website `leads` (AppContext): not Bulk Upload, and a Data Calling
-        // lead only once Connected + Qualified or revived.
-        const revived = !!(l as { revived_at?: string | null }).revived_at;
-        if (l.source === "Bulk Upload") continue;
-        if (l.sub_source && !revived && !isQualifiedCall(normalizeCallResult(l.call_status, l.call_sub_status))) continue;
-        const property = l.property_name || l.data_calling_property_name;
-        if (!property) continue;
-        const platform = platformFromText(l.source || l.campaign);
+      // One row per (property, lead source else campaign), over the leads the
+      // Leads page shows (website properties/page.tsx propertySourcePlatforms).
+      for (const row of rows) {
+        const property = row.property;
+        const platform = platformFromText(row.label);
         if (!platform) continue;
         if (!sets.has(property)) sets.set(property, new Set());
         sets.get(property)!.add(platform);

@@ -1,8 +1,6 @@
 // Settings → Connected Apps calls — the same endpoints as the website's
 // apiClient.ts (Meta connect / disconnect / Page states / Sync). Admin only.
 import { request } from "./api";
-import { apiListAllLeadRows } from "./apiDataCalling";
-import { isQualifiedCall, normalizeCallResult } from "./dataCalling";
 
 /** connected = working; connection_lost = Meta no longer accepts it; ready = a saved login manages it but it isn't connected; disconnected = an admin turned it off. */
 export type ApiMetaPageState = "connected" | "connection_lost" | "ready" | "disconnected";
@@ -74,35 +72,14 @@ export function describeSyncResult(r: ApiMetaSyncResult): { kind: "success" | "e
 export const loginErrorsText = (n: number) => `${plural(n, "saved Facebook login")} couldn't be read, so some Pages may be missing here.`;
 
 // ---------- Meta / Google "View Details" numbers ----------
-// The website works these out from the full lead list and ad-spend list it
-// already holds (AppContext: apiListAllLeads + apiListAdSpend). The phone
-// loads the same two lists, only when a details view opens.
+// Same sources as the website, loaded only when a details view opens: Meta's
+// lead numbers from GET /leads/page-counts?part=meta (apiLeadPageCounts.ts),
+// Google's spend from the ad-spend list.
 
 /** The fields of GET /meta/connections the website's details page also reads (the server already sends them). */
 export interface ApiMetaConnectionInfo {
   connected_by?: string | null;
   ad_account_id?: string | null;
-}
-
-/** Just what the Meta details numbers need from each lead (keeps memory small). */
-export interface MetaLeadFact {
-  pageName: string | null;
-  source: string | null;
-  createdAt: string | null;
-}
-
-/**
- * Every lead, paged through /api/v1/leads at the server's max page size (website apiListAllLeads),
- * kept to the website's `leads` list (AppContext) like Settings → Lead Sources: not Bulk Upload,
- * and a Data Calling lead only once revived or Connected + Qualified.
- */
-export async function apiListMetaLeadFacts(): Promise<MetaLeadFact[]> {
-  const rows = await apiListAllLeadRows();
-  return rows
-    .filter(r =>
-      r.source !== "Bulk Upload" &&
-      (!r.sub_source || !!(r as { revived_at?: string | null }).revived_at || isQualifiedCall(normalizeCallResult(r.call_status, r.call_sub_status))))
-    .map(r => ({ pageName: r.meta_page_name || null, source: r.source || null, createdAt: r.created_at || null }));
 }
 
 /** GET /api/v1/ad-spend — the same rows the website's "Spend Synced" adds up. */

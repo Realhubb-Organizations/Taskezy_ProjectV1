@@ -357,6 +357,31 @@ export interface LeadListFilters {
   sourceBucket?: ("META" | "GOOGLE" | "DATA")[];
   /** Only these leads (a notification's alert list) — website LeadListFilters.leadIds. */
   leadIds?: string[];
+  // ---- Data Calling page (website lib/dataCallingFilters.ts) ----
+  /** Only Data Calling leads (sub-source set, not removed from Data Calling). */
+  dataCallingOnly?: boolean;
+  /** Only leads with a salesperson. */
+  assignedOnly?: boolean;
+  subSource?: string[];
+  /** Called with the Call button (any day, or calledFrom..calledTo). */
+  calledAny?: boolean;
+  calledFrom?: string;
+  calledTo?: string;
+  /** The day the call result was given (else the upload day). */
+  resultFrom?: string;
+  resultTo?: string;
+  /** Called, but not Connected + Qualified. */
+  callNotQualified?: boolean;
+  /** Call Result ("RNR", "—"), Qualification ("Qualified", "—"), "Connected · Qualified". */
+  dcCallResult?: string[];
+  dcQualification?: string[];
+  dcResultLabel?: string[];
+  /** Property name ("Not set" = none). */
+  dcProperty?: string[];
+  /** Salesperson name. */
+  agentName?: string[];
+  /** What `search` looks in: the name only, or name + phone + salesperson. */
+  searchIn?: "name" | "nameAgent";
 }
 
 /** Website lib/qualifiedLeads.ts markers: put one in `status`; sent as the server's own flag. */
@@ -364,7 +389,7 @@ export const QUALIFIED_STATUS_FILTER = "@QUALIFIED";
 export const UNQUALIFIED_STATUS_FILTER = "@UNQUALIFIED";
 
 // Same query names as the website's buildLeadFilterParams (leads.schema.ts).
-function buildLeadFilterParams(filters: LeadListFilters): string[] {
+export function buildLeadFilterParams(filters: LeadListFilters): string[] {
   const parts: string[] = [];
   const add = (k: string, v: string) => parts.push(`${k}=${encodeURIComponent(v)}`);
   filters.status?.forEach(s => {
@@ -383,6 +408,21 @@ function buildLeadFilterParams(filters: LeadListFilters): string[] {
   if (filters.sortDir) add("sortDir", filters.sortDir);
   filters.sourceBucket?.forEach(b => add("sourceBucket", b));
   filters.leadIds?.forEach(id => add("leadIds", id));
+  if (filters.dataCallingOnly) add("dataCallingOnly", "true");
+  if (filters.assignedOnly) add("assignedOnly", "true");
+  filters.subSource?.forEach(s => add("subSource", s));
+  if (filters.calledFrom) add("calledFrom", filters.calledFrom);
+  if (filters.calledTo) add("calledTo", filters.calledTo);
+  if (filters.resultFrom) add("resultFrom", filters.resultFrom);
+  if (filters.resultTo) add("resultTo", filters.resultTo);
+  if (filters.callNotQualified) add("callNotQualified", "true");
+  filters.dcCallResult?.forEach(s => add("dcCallResult", s));
+  filters.dcQualification?.forEach(s => add("dcQualification", s));
+  filters.dcResultLabel?.forEach(s => add("dcResultLabel", s));
+  filters.dcProperty?.forEach(s => add("dcProperty", s));
+  filters.agentName?.forEach(s => add("agentName", s));
+  if (filters.search && filters.searchIn) add("searchIn", filters.searchIn);
+  if (filters.calledAny) add("calledAny", "true");
   return parts;
 }
 
@@ -439,6 +479,8 @@ export interface ApiLeadRow {
   /** Reached Followup / Site Visit — RNR, Dead Lead and Call Back are off. */
   reached_followup_or_site_visit?: boolean;
   logs: { message: string; timestamp: string; user: string }[];
+  /** With history=latest: how many history entries the lead has (logs holds only the newest). */
+  log_count?: number;
 }
 
 export interface LeadsPageResult {
@@ -468,9 +510,16 @@ export async function apiExportLeads(filters: LeadListFilters, reason: string, a
   return res.text;
 }
 
-export async function apiListLeadsPage(page: number, pageSize: number, filters: LeadListFilters = {}): Promise<LeadsPageResult> {
+export async function apiListLeadsPage(
+  page: number,
+  pageSize: number,
+  filters: LeadListFilters = {},
+  /** Only each lead's newest history entry plus log_count (website apiListLeadsPage); off = the full history, as before. */
+  latestHistoryOnly = false
+): Promise<LeadsPageResult> {
   const parts = buildLeadFilterParams(filters);
   parts.push(`page=${page}`, `pageSize=${pageSize}`);
+  if (latestHistoryOnly) parts.push("history=latest");
   const { data, meta } = await requestEnvelope<ApiLeadRow[]>(`/api/v1/leads?${parts.join("&")}`);
   return { rows: data, totalCount: meta?.totalCount ?? data.length, totalPages: meta?.totalPages ?? 1 };
 }

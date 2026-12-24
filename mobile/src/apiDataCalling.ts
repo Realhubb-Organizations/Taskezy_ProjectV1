@@ -2,8 +2,9 @@
 // the website's frontend/src/lib/apiClient.ts uses for the Data Calling page,
 // its "Update Call Status" popup and the after-call feedback popup
 // (website CallFeedbackGate). Nothing here needs a server change.
-import { collectPages, forgetInflightGets, onApiMutation, request, requestEnvelope } from "./api";
-import type { ApiLeadRow } from "./api";
+import { buildLeadFilterParams, forgetInflightGets, request } from "./api";
+import type { ApiLeadRow, LeadListFilters } from "./api";
+import type { PerformanceRow } from "./dataCalling";
 
 /** A lead row with the Data Calling fields the server already sends (leads.repository.ts). */
 export interface DcLeadRow extends ApiLeadRow {
@@ -17,93 +18,141 @@ export interface DcLeadRow extends ApiLeadRow {
   revived_at?: string | null;
 }
 
-const MAX_PAGE_SIZE = 500; // the server's cap (leads.schema.ts)
-
-function pageThrough(query: string): Promise<DcLeadRow[]> {
-  return collectPages(async page => {
-    const { data, meta } = await requestEnvelope<DcLeadRow[]>(`/api/v1/leads?${query}${query ? "&" : ""}page=${page}&pageSize=${MAX_PAGE_SIZE}`);
-    return { rows: data, totalPages: meta ? meta.totalPages : null };
-  });
-}
-
-// ---------- Speed: one shared "every lead" download per session ----------
-// Data Calling Analytics, Settings → Leads, Meta details and the Properties
-// icons all read the same full list. It is kept here (per query) so opening
-// another of those screens reuses it, and two screens asking at once share
-// one download. Dropped on any lead change (live update, any save, pull to
-// refresh, sign out) and after KEEP_MS, so nothing shows older data than before.
-const KEEP_MS = 2 * 60 * 1000;
-const rowsCache = new Map<string, { promise: Promise<DcLeadRow[]>; at: number | null }>();
-
-/** Forget the shared lead lists (and GETs on the way), so the next read downloads again. */
+/**
+ * Forget GETs already on their way, so the next read asks the server again
+ * (live update, sign out). No screen keeps a full lead list any more: each
+ * asks the server for just the page and the numbers it shows.
+ */
 export function clearLeadRowsCache(): void {
-  rowsCache.clear();
   forgetInflightGets();
 }
-onApiMutation(() => rowsCache.clear());
 
-function cachedPageThrough(query: string, force: boolean): Promise<DcLeadRow[]> {
-  const hit = rowsCache.get(query);
-  // In flight (at null) or still fresh: share it.
-  if (!force && hit && (hit.at === null || Date.now() - hit.at < KEEP_MS)) return hit.promise.then(rows => rows.slice());
-  const entry: { promise: Promise<DcLeadRow[]>; at: number | null } = { promise: pageThrough(query), at: null };
-  rowsCache.set(query, entry);
-  entry.promise.then(
-    () => { if (rowsCache.get(query) === entry) entry.at = Date.now(); },
-    () => { if (rowsCache.get(query) === entry) rowsCache.delete(query); }
-  );
-  return entry.promise.then(rows => rows.slice());
+// ---------- Counted on the server (website apiClient.ts, same endpoints and params) ----------
+
+/** The Data Calling page's 8 cards (reports/data-calling/summary). */
+export interface DataCallingSummary {
+  totalAssigned: number;
+  callsMade: number;
+  qualifiedLeads: number;
+  callBack: number;
+  rnr: number;
+  notReachable: number;
+  unqualified: number;
+  notQualified: number;
+}
+
+/** dateFrom/dateTo: the cards' Date Range (helpers serverDateBounds); none = All Time. */
+export function apiGetDataCallingSummary(bounds: { dateFrom?: string; dateTo?: string }): Promise<DataCallingSummary> {
+  const parts: string[] = [];
+  if (bounds.dateFrom) parts.push(`dateFrom=${encodeURIComponent(bounds.dateFrom)}`);
+  if (bounds.dateTo) parts.push(`dateTo=${encodeURIComponent(bounds.dateTo)}`);
+  return request<DataCallingSummary>(`/api/v1/reports/data-calling/summary${parts.length ? `?${parts.join("&")}` : ""}`);
+}
+
+export interface DataCallingFilterOptions {
+  callResults: string[];
+  qualifications: string[];
+  resultLabels: string[];
+  agents: string[];
+  properties: string[];
+  subSources: string[];
+}
+
+/** The Data Calling page's filter choices among the leads matching `filters` (unsorted). */
+export function apiGetDataCallingFilterOptions(filters: LeadListFilters): Promise<DataCallingFilterOptions> {
+  return request<DataCallingFilterOptions>(`/api/v1/leads/data-calling/options?${buildLeadFilterParams(filters).join("&")}`);
 }
 
 /**
- * The Data Calling list: leads with a sub-source that weren't removed from
- * Data Calling — exactly the website's `dataCallingLeads`
- * (AppContext: subSource && !removedFromDataCalling). Uses the server's own
- * `dataCallingOnly` filter (same one the website's Team Reports sends) so the
- * phone doesn't download every other lead too.
+ * Delete All: the id of every lead matching `filters`, asked fresh each time.
+ * Over the server's limit (50,000), `ids` is empty and `totalCount` says how many matched.
  */
-export function apiListDataCallingLeads(opts: { force?: boolean } = {}): Promise<DcLeadRow[]> {
-  return cachedPageThrough("dataCallingOnly=true", !!opts.force);
+export function apiListLeadIds(filters: LeadListFilters): Promise<{ ids: string[]; totalCount: number }> {
+  return request<{ ids: string[]; totalCount: number }>(`/api/v1/leads/ids?${buildLeadFilterParams(filters).join("&")}`);
 }
 
-/** Every lead the caller can see — what the website loads (apiListAllLeads) and the Analytics tab counts from. */
-export function apiListAllLeadRows(opts: { force?: boolean } = {}): Promise<DcLeadRow[]> {
-  return cachedPageThrough("", !!opts.force);
+/** Data Calling Analytics' scope: the calendar range and the Sub-Source pick ([] = all). */
+export interface DataCallingAnalyticsScope {
+  dateFrom?: string;
+  dateTo?: string;
+  subSources: string[];
 }
 
-/** Calls Made: [leadId, agentId who called, "YYYY-MM-DD"] per lead called per day (Call button). */
-export function apiGetDataCallingCallDays(): Promise<[string, string, string][]> {
-  return request<[string, string, string][]>("/api/v1/reports/data-calling/call-days");
+export type DataCallingChartMetric = "Qualified" | "RNR" | "Calls Made" | "Total Leads" | "Not Qualified";
+
+/** Everything the Data Calling Analytics tab shows (reports/data-calling/analytics). */
+export interface DataCallingAnalytics {
+  summary: DataCallingSummary;
+  salespersonRows: PerformanceRow[];
+  sourceRows: PerformanceRow[];
+  /** Each sub-source's rows by salesperson (Sub-Source Performance's + rows). */
+  subSourceRows: Record<string, PerformanceRow[]>;
+  chart: { day: string; values: Record<DataCallingChartMetric, number> }[];
+  /** Every sub-source, for the Sub-Source filter. */
+  sources: string[];
 }
 
-/** Each salesperson's own history (server migration 070): [leadId, agentId, assignedAt] and
- *  [leadId, agentId, call_status, call_sub_status, call_status_at, status_code]. */
-export interface DataCallingAgentHistory {
-  assignments: [string, string, string][];
-  results: [string, string, string, string | null, string | null, string | null][];
-}
-export function apiGetDataCallingAgentHistory(): Promise<DataCallingAgentHistory> {
-  return request<DataCallingAgentHistory>("/api/v1/reports/data-calling/agent-history");
+function analyticsScopeParams(scope: DataCallingAnalyticsScope): string[] {
+  const parts: string[] = [];
+  if (scope.dateFrom) parts.push(`dateFrom=${encodeURIComponent(scope.dateFrom)}`);
+  if (scope.dateTo) parts.push(`dateTo=${encodeURIComponent(scope.dateTo)}`);
+  scope.subSources.forEach(s => parts.push(`subSource=${encodeURIComponent(s)}`));
+  return parts;
 }
 
-/** A deleted Data Calling lead as it was when deleted — the analytics keep counting it. */
-export interface ApiDeletedDataCallingLead {
+/** `chartFrom`..`chartTo`: the chart's days (at most 31). */
+export function apiGetDataCallingAnalytics(scope: DataCallingAnalyticsScope, chartFrom: string, chartTo: string): Promise<DataCallingAnalytics> {
+  const parts = [...analyticsScopeParams(scope), `chartFrom=${chartFrom}`, `chartTo=${chartTo}`];
+  return request<DataCallingAnalytics>(`/api/v1/reports/data-calling/analytics?${parts.join("&")}`);
+}
+
+/** Which Analytics number's leads: a card, or a Performance-table number (`agent`: a sub-source row's salesperson). */
+export type DataCallingAnalyticsPick =
+  | { card: string }
+  | { by: "salesperson" | "source"; name: string; metric: string; agent?: string };
+
+/** A lead behind an Analytics number, as that salesperson had it. */
+export interface DataCallingAnalyticsLeadRow {
   id: string;
-  name: string | null;
-  source: string | null;
-  sub_source: string | null;
-  status_code: string | null;
-  call_status: string | null;
-  call_sub_status: string | null;
-  call_status_at: string | null;
-  created_at: string | null;
-  assigned_agent_id: string | null;
-  assigned_agent_name: string | null;
-  deleted_at: string;
+  name: string;
+  phone: string;
+  callStatus: string | null;
+  callSubStatus: string | null;
+  callStatusAt: string | null;
+  callResult: string;
+  statusCode: string;
+  assignedAgent: string | null;
+  assignedAgentId: string | null;
+  deleted: boolean;
 }
 
-export function apiGetDataCallingDeletedLeads(): Promise<ApiDeletedDataCallingLead[]> {
-  return request<ApiDeletedDataCallingLead[]>("/api/v1/reports/data-calling/deleted-leads");
+export interface DataCallingAnalyticsLeadPage {
+  rows: DataCallingAnalyticsLeadRow[];
+  totalCount: number;
+  page: number;
+  /** The Call Results in the whole list (the Call Result filter's choices). */
+  callResultOptions: string[];
+}
+
+export function apiListDataCallingAnalyticsLeads(
+  scope: DataCallingAnalyticsScope,
+  pick: DataCallingAnalyticsPick,
+  list: { search: string; callResults: string[]; page: number; pageSize: number }
+): Promise<DataCallingAnalyticsLeadPage> {
+  const parts = analyticsScopeParams(scope);
+  const add = (k: string, v: string) => parts.push(`${k}=${encodeURIComponent(v)}`);
+  if ("card" in pick) add("card", pick.card);
+  else {
+    add("by", pick.by);
+    add("name", pick.name);
+    add("metric", pick.metric);
+    if (pick.agent !== undefined) add("agent", pick.agent);
+  }
+  if (list.search) add("search", list.search);
+  list.callResults.forEach(r => add("callResult", r));
+  add("page", String(list.page));
+  add("pageSize", String(list.pageSize));
+  return request<DataCallingAnalyticsLeadPage>(`/api/v1/reports/data-calling/analytics/leads?${parts.join("&")}`);
 }
 
 /** Data Calling's own call status. Note required; sub-status for Connected / Not Reachable only. */
