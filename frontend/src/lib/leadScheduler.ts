@@ -39,6 +39,8 @@ interface SchedulableLead {
   phone?: string;
   property?: string;
   assignedAgent?: string;
+  /** The status shown when the change was picked: sent as "what you saw". */
+  status?: LeadStatus;
 }
 
 /**
@@ -49,7 +51,7 @@ interface SchedulableLead {
  * effects — Booked's deal-value prompt, a table's local-row sync — none of
  * that is bypassed, this only decides WHEN commit runs).
  */
-export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStatus) => void | Promise<void>) {
+export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => void | Promise<void>) {
   const { addNotification, addCalendarEvent, addFollowupCall, users } = useApp();
   const { confirm, toast } = useDialog();
   const [pendingSchedule, setPendingSchedule] = useState<PendingLeadSchedule | null>(null);
@@ -60,7 +62,7 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
   // from the lead details panel's Schedule Call ▾ instead.
   // A refusal (not allowed, connection lost) shows as a message; nothing changes.
   const requestChange = (lead: SchedulableLead, status: LeadStatus) => {
-    Promise.resolve(commit(lead.id, status)).catch((err: unknown) =>
+    Promise.resolve(commit(lead.id, status, lead.status)).catch((err: unknown) =>
       toast(err instanceof Error && err.message ? err.message : "Could not change the status. Please try again.", "error"));
   };
 

@@ -61,8 +61,8 @@ const lastActivityTime = (l: Lead): string => formatDateTime(lastActivityIso(l))
 // the agreement value is entered later when the booking is created.
 export function useLeadStatusChange() {
   const { updateLeadStatus } = useApp();
-  return async (leadId: string, status: LeadStatus) => {
-    await updateLeadStatus(leadId, status);
+  return async (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => {
+    await updateLeadStatus(leadId, status, undefined, seenStatus);
   };
 }
 

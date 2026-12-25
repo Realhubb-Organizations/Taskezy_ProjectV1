@@ -6,7 +6,7 @@ import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { PhoneCall, MessageCircle, Check, X } from "lucide-react";
 import { useApp, LeadStatus, Lead, mapApiLeadToFrontendLead } from "@/context/AppContext";
-import { apiUpdateLeadStatus, apiUpdateCallStatus, apiUpdateLeadNote, apiGetLead, apiGetSiteVisitHistory, apiReportCallLeadLoadError, ApiRequestError } from "@/lib/apiClient";
+import { apiUpdateLeadStatus, apiUpdateCallStatus, apiUpdateLeadNote, apiGetLead, apiGetSiteVisitHistory, apiReportCallLeadLoadError, ApiRequestError, isLeadChangedError } from "@/lib/apiClient";
 import { readCallLead } from "@/lib/callLeadCache";
 import { nextStatusOptions, frontendStatusToDbCode, NO_GOING_BACK_STATUSES } from "@/lib/leadStatusMapping";
 import { CALL_STATUS_OPTIONS, CallSubStatus, anySubStatusOf, subStatusOptionsFor } from "@/lib/callSubStatus";
@@ -342,11 +342,12 @@ export default function CallFeedbackGate() {
       }
       // 1. The lead's status (or call status) — must succeed before the app unlocks.
       if (lead && isDataCallingLead && callStatusChanged) {
-        await apiUpdateCallStatus(lead.id, callStatus as (typeof CALL_STATUS_OPTIONS)[number], callSubStatusOptions.length > 0 ? nextCallSubStatus : null, note.trim());
+        await apiUpdateCallStatus(lead.id, callStatus as (typeof CALL_STATUS_OPTIONS)[number], callSubStatusOptions.length > 0 ? nextCallSubStatus : null, note.trim(),
+          { callStatus: lead.callStatus ?? null, callSubStatus: lead.callSubStatus ?? null });
       } else if (lead && statusChanged) {
         const code = frontendStatusToDbCode(status);
         if (!code) throw new Error(`"${status}" can't be set here.`);
-        await apiUpdateLeadStatus(lead.id, code, isWhatsApp);
+        await apiUpdateLeadStatus(lead.id, code, isWhatsApp, frontendStatusToDbCode(lead.status) || undefined);
       }
       // 1b. Regular leads: this note also becomes the lead's actual Notes
       // field (same as the Notes column's pencil-edit), not just a line in
@@ -378,6 +379,12 @@ export default function CallFeedbackGate() {
         isSiteVisitReschedule && scheduledAt ? rescheduleReason.trim() : undefined
       );
     } catch (err) {
+      // Someone else changed the lead meanwhile: nothing was saved. The window
+      // stays open with the message and shows the lead as it is now.
+      if (lead && isLeadChangedError(err)) {
+        const row = await apiGetLead(lead.id).catch(() => null);
+        if (row) setLead(mapApiLeadToFrontendLead(row));
+      }
       setError(err instanceof Error ? err.message : "Could not save. Please try again.");
     } finally {
       setSubmitting(false);

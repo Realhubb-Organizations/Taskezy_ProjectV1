@@ -274,6 +274,8 @@ export interface Lead {
   property?: string;
   // Data Calling's own property tag (separate list, never picks an agent).
   dataCallingPropertyId?: string;
+  /** The main property's id: null = none, undefined = not in this row (then no "what you saw" check is sent). */
+  propertyId?: string | null;
   dataCallingProperty?: string;
   leadScore?: number;
 
@@ -660,7 +662,9 @@ interface AppActions {
   updateLeadStatus: (
     leadId: string,
     status: LeadStatus,
-    kycDocName?: string
+    kycDocName?: string,
+    /** The status the person saw; the server refuses if someone changed it meanwhile. */
+    seenStatus?: LeadStatus
   ) => Promise<void>;
   /** Data Calling's own, independent field (migration 030) — see updateLeadStatus for the main Lead Status. */
   updateCallStatus: (
@@ -669,12 +673,14 @@ interface AppActions {
     /** Required for Connected and Not Reachable; null for Call Back / RNR. */
     callSubStatus: CallSubStatus | null | undefined,
     /** Required — saved as the lead's note with the update. */
-    note: string
+    note: string,
+    /** The call result the person saw; the server refuses if someone changed it meanwhile. */
+    seen?: { callStatus: string | null; callSubStatus: string | null }
   ) => Promise<void>;
   /** `lead` is the lead as the caller shows it — its name goes in the "Lead Reassigned" notice. */
-  reassignLead: (lead: Pick<Lead, "id" | "name" | "assignedAgent">, newAgent: string, note: string) => Promise<void>;
-  /** Saves the lead's current note on the server; resolves with the updated lead. */
-  updateLeadNote: (leadId: string, note: string) => Promise<Lead | null>;
+  reassignLead: (lead: Pick<Lead, "id" | "name" | "assignedAgent" | "assignedAgentId">, newAgent: string, note: string) => Promise<void>;
+  /** Saves the lead's current note on the server; resolves with the updated lead. `seenNote`: the note the person saw. */
+  updateLeadNote: (leadId: string, note: string, seenNote?: string | null) => Promise<Lead | null>;
   connectMeta: () => Promise<void>;
   disconnectMeta: () => void;
 
@@ -789,6 +795,7 @@ export function mapApiLeadToFrontendLead(row: ApiLeadRow): Lead {
     metaAdId: row.meta_ad_id || undefined,
     property: row.property_name || row.data_calling_property_name || undefined,
     dataCallingPropertyId: row.data_calling_property_id || undefined,
+    propertyId: row.property_id,
     dataCallingProperty: row.data_calling_property_name || undefined,
     leadScore: row.lead_score ?? undefined,
     assignedAt: row.assigned_at || undefined,
@@ -2080,12 +2087,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateLeadStatus = async (
     leadId: string,
     targetStatus: LeadStatus,
-    kycDocName?: string
+    kycDocName?: string,
+    seenStatus?: LeadStatus
   ): Promise<void> => {
     if (!isApiSessionActive() || !isRealLeadId(leadId)) throw new Error("Lead not found.");
     const dbCode = frontendStatusToDbCode(targetStatus);
     if (!dbCode) throw new Error(`"${targetStatus}" can't be saved.`);
-    const lead = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode));
+    const seenCode = seenStatus ? frontendStatusToDbCode(seenStatus) || undefined : undefined;
+    const lead = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode, undefined, seenCode));
     refreshOwnTasksSoon();
     // The server deletes this lead's activity alerts on a status update; drop live copies too.
     setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
@@ -2132,12 +2141,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     leadId: string,
     callStatus: CallStatus,
     callSubStatus: CallSubStatus | null | undefined,
-    note: string
+    note: string,
+    seen?: { callStatus: string | null; callSubStatus: string | null }
   ): Promise<void> => {
     // The server finds the lead itself — it needn't be in this page's loaded
     // list (the Dashboard's Data Calling tasks change it from there).
     if (isApiSessionActive() && isRealLeadId(leadId)) {
-      await apiUpdateCallStatus(leadId, callStatus, callSubStatus, note);
+      await apiUpdateCallStatus(leadId, callStatus, callSubStatus, note, seen);
       refreshOwnTasksSoon();
       return;
     }
@@ -2147,11 +2157,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Reassigns a lead to a new agent and restarts its SLA clock (used to correct missed leads)
   // Saved on the server first; the notice is added only once it is saved.
   // Rejects on failure.
-  const reassignLead = async (lead: Pick<Lead, "id" | "name" | "assignedAgent">, newAgent: string, note: string): Promise<void> => {
+  const reassignLead = async (lead: Pick<Lead, "id" | "name" | "assignedAgent" | "assignedAgentId">, newAgent: string, note: string): Promise<void> => {
     if (!isApiSessionActive() || !isRealLeadId(lead.id)) throw new Error("Lead not found.");
     const realAgent = users.find(u => u.name === newAgent);
     if (!realAgent) throw new Error(`No team member named "${newAgent}".`);
-    const saved = mapApiLeadToFrontendLead(await apiReassignLead(lead.id, realAgent.id, note));
+    const saved = mapApiLeadToFrontendLead(await apiReassignLead(lead.id, realAgent.id, note, lead.assignedAgentId));
 
     addNotification({
       system: "CRM",
@@ -2162,9 +2172,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const updateLeadNote = async (leadId: string, note: string): Promise<Lead | null> => {
+  const updateLeadNote = async (leadId: string, note: string, seenNote?: string | null): Promise<Lead | null> => {
     if (!isApiSessionActive() || !isRealLeadId(leadId)) throw new Error("Lead not found.");
-    return mapApiLeadToFrontendLead(await apiUpdateLeadNote(leadId, note));
+    return mapApiLeadToFrontendLead(await apiUpdateLeadNote(leadId, note, seenNote));
   };
 
   const connectMeta = async () => {

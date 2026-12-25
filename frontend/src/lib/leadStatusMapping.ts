@@ -52,6 +52,16 @@ export const DB_CODE_TO_FRONTEND_STATUS: Record<string, LeadStatus> = {
   UNASSIGNED: "New Lead"
 };
 
+// Pending Tasks show the database's own status label; three differ from the
+// names above. Unknown labels give undefined, so no "what you saw" is sent.
+const DB_LABEL_TO_FRONTEND_STATUS: Record<string, LeadStatus> = {
+  "RNR (Ringing, No Response)": "RNR",
+  "EOI Customer": "EOI",
+  Unassigned: "New Lead"
+};
+export const leadStatusFromLabel = (label: string): LeadStatus | undefined =>
+  DB_LABEL_TO_FRONTEND_STATUS[label] ?? (label in FRONTEND_STATUS_TO_DB_CODE ? (label as LeadStatus) : undefined);
+
 // Full set of selectable statuses, in canonical pipeline order — shared by
 // every status dropdown in the app so they all list the same options.
 export const STATUS_OPTIONS: LeadStatus[] = [

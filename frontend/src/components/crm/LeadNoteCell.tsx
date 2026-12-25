@@ -5,6 +5,7 @@ import { FileText, Pencil } from "lucide-react";
 import { Lead, useApp } from "@/context/AppContext";
 import { useDialog } from "@/components/ui/DialogProvider";
 import { canChangeLeadStatus } from "@/lib/leadAssignment";
+import { apiGetLead, isLeadChangedError } from "@/lib/apiClient";
 
 // Notes column cell: the lead's current note (written by a person, never a
 // system event) with a pencil to write or edit it. Only the lead's owner,
@@ -28,24 +29,32 @@ export default function LeadNoteCell({
   const [saving, setSaving] = useState(false);
   const canEdit = canChangeLeadStatus(lead, currentUser, users);
 
-  const edit = async () => {
+  // `seenNote`: the note this person is editing over. After "someone else
+  // changed this note" the box opens again with their typed text kept, the
+  // other person's note shown, and "Save mine anyway".
+  const edit = async (seenNote = lead.notes ?? "", draft = lead.notes ?? "", changedMessage = "") => {
     const note = await prompt({
-      title: lead.notes ? "Edit note" : "Add note",
-      message: lead.name,
+      title: changedMessage ? "Someone else changed this note" : lead.notes ? "Edit note" : "Add note",
+      message: changedMessage ? `${changedMessage}\n\nTheir note:\n${seenNote || "(no note)"}` : lead.name,
       label: "Note",
       placeholder: "e.g. Wants a 3BHK under 1.5 Cr, call after 6 pm",
-      defaultValue: lead.notes ?? "",
-      confirmLabel: "Save note",
+      defaultValue: draft,
+      confirmLabel: changedMessage ? "Save mine anyway" : "Save note",
       multiline: true,
       validate: (v) => (!v ? "Please write a note." : v.length > 2000 ? "Notes are limited to 2,000 characters." : null)
     });
-    if (note === null || note === lead.notes) return;
+    if (note === null || note === seenNote) return;
     setSaving(true);
     try {
-      const updated = await updateLeadNote(lead.id, note);
+      const updated = await updateLeadNote(lead.id, note, seenNote);
       onSaved?.(lead.id, note, updated);
       toast("Note saved.", "success");
     } catch (err) {
+      const latest = isLeadChangedError(err) ? await apiGetLead(lead.id).catch(() => null) : null;
+      if (latest) {
+        setSaving(false);
+        return edit(latest.notes ?? "", note, err instanceof Error ? err.message : "");
+      }
       toast(err instanceof Error ? err.message : "Could not save the note. Please try again.", "error");
     } finally {
       setSaving(false);
@@ -64,7 +73,7 @@ export default function LeadNoteCell({
     return canEdit ? (
       <button
         type="button"
-        onClick={edit}
+        onClick={() => edit()}
         disabled={saving}
         title={lead.notes ? "Edit note" : "Add note"}
         className="flex items-start gap-1.5 min-w-0 w-full rounded-md hover:bg-slate-50 disabled:opacity-40"
@@ -86,7 +95,7 @@ export default function LeadNoteCell({
       {canEdit && (
         <button
           type="button"
-          onClick={edit}
+          onClick={() => edit()}
           disabled={saving}
           className="shrink-0 inline-flex items-center justify-center h-8 w-8 sm:h-6 sm:w-6 -mt-0.5 rounded-md text-slate-400 hover:text-[#0B1E6E] hover:bg-slate-100 disabled:opacity-40 transition-colors"
           title={lead.notes ? "Edit note" : "Add note"}

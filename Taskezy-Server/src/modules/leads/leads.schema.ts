@@ -226,7 +226,9 @@ export const updateLeadStatusSchema = z.object({
   statusCode: z.enum(LEAD_STATUS_CODES),
   // After a WhatsApp message: keep the lead's already-scheduled call (see
   // leads.service.ts updateLeadStatus).
-  keepSchedule: z.boolean().optional()
+  keepSchedule: z.boolean().optional(),
+  // What the person saw (leadConflict.ts). Older apps don't send these.
+  expectedStatus: z.string().max(40).optional()
 });
 
 // Data Calling's own, independent field (see migration 030) — separate
@@ -240,7 +242,9 @@ export const updateCallStatusSchema = z
   .object({
     callStatus: z.enum(CALL_STATUSES),
     callSubStatus: z.enum(ALL_CALL_SUB_STATUSES).nullable().optional(),
-    note: z.string().trim().min(1, "Please write a note").max(2000, "Notes are limited to 2,000 characters")
+    note: z.string().trim().min(1, "Please write a note").max(2000, "Notes are limited to 2,000 characters"),
+    expectedCallStatus: z.string().max(40).nullable().optional(),
+    expectedCallSubStatus: z.string().max(60).nullable().optional()
   })
   .superRefine((d, ctx) => {
     const problem = callSubStatusProblem(d.callStatus, d.callSubStatus ?? null);
@@ -261,7 +265,8 @@ const noteText = z.string().trim().min(1, "Please write a note").max(2000, "Note
 
 export const reassignLeadSchema = z.object({
   newAgentId: z.string().uuid(),
-  note: noteText
+  note: noteText,
+  expectedAgentId: z.string().uuid().nullable().optional()
 });
 
 // Which of the lead's two property fields — the main Properties list, or
@@ -270,11 +275,13 @@ const leadPropertyKind = z.enum(["MAIN", "DATA_CALLING"]).default("MAIN");
 
 export const setLeadPropertySchema = z.object({
   propertyId: z.string().uuid().nullable(),
-  kind: leadPropertyKind
+  kind: leadPropertyKind,
+  expectedPropertyId: z.string().uuid().nullable().optional()
 });
 
 export const updateLeadNoteSchema = z.object({
-  note: noteText
+  note: noteText,
+  expectedNote: z.string().max(10000).nullable().optional()
 });
 
 export const bulkDeleteLeadsSchema = z.object({

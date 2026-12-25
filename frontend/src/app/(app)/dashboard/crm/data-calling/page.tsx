@@ -2152,8 +2152,8 @@ function DataCallingPageContent() {
         lead={selectedLead}
         isOpen={selectedLead !== null}
         onClose={() => setSelectedLead(null)}
-        onUpdateStatus={async (leadId, status, kycDocName) => {
-          await updateLeadStatus(leadId, status, kycDocName);
+        onUpdateStatus={async (leadId, status, seenStatus) => {
+          await updateLeadStatus(leadId, status, undefined, seenStatus);
           reloadTable();
         }}
         onReassigned={reloadTable}

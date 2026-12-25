@@ -116,16 +116,20 @@ export async function createLeadHandler(req: Request, res: Response): Promise<vo
 }
 
 export async function updateLeadStatusHandler(req: Request, res: Response): Promise<void> {
-  const { statusCode, keepSchedule } = req.body;
+  const { statusCode, keepSchedule, expectedStatus } = req.body;
   await assertNoPendingFeedback(req.user!.sub, req.params.id);
-  const lead = await leadsService.updateLeadStatus(req.user!, req.params.id, statusCode, keepSchedule);
+  const lead = await leadsService.updateLeadStatus(req.user!, req.params.id, statusCode, keepSchedule, expectedStatus);
   sendOk(res, leadForCaller(req.user!, lead));
 }
 
 export async function updateCallStatusHandler(req: Request, res: Response): Promise<void> {
-  const { callStatus, callSubStatus, note } = req.body;
+  const { callStatus, callSubStatus, note, expectedCallStatus, expectedCallSubStatus } = req.body;
   await assertNoPendingFeedback(req.user!.sub, req.params.id);
-  const lead = await leadsService.updateCallStatus(req.user!, req.params.id, callStatus, callSubStatus, note);
+  // Sent by newer apps only (leadConflict.ts).
+  const expected = expectedCallStatus !== undefined
+    ? { callStatus: expectedCallStatus ?? null, callSubStatus: expectedCallSubStatus ?? null }
+    : undefined;
+  const lead = await leadsService.updateCallStatus(req.user!, req.params.id, callStatus, callSubStatus, note, expected);
   sendOk(res, leadForCaller(req.user!, lead));
 }
 
@@ -170,18 +174,18 @@ export async function getBulkImportStatusHandler(req: Request, res: Response): P
 }
 
 export async function reassignLeadHandler(req: Request, res: Response): Promise<void> {
-  const lead = await leadsService.reassignLead(req.user!, req.params.id, req.body.newAgentId, req.body.note);
+  const lead = await leadsService.reassignLead(req.user!, req.params.id, req.body.newAgentId, req.body.note, req.body.expectedAgentId);
   sendOk(res, leadForCaller(req.user!, lead));
 }
 
 export async function updateLeadNoteHandler(req: Request, res: Response): Promise<void> {
   await assertNoPendingFeedback(req.user!.sub, req.params.id);
-  const lead = await leadsService.updateLeadNote(req.user!, req.params.id, req.body.note);
+  const lead = await leadsService.updateLeadNote(req.user!, req.params.id, req.body.note, req.body.expectedNote);
   sendOk(res, leadForCaller(req.user!, lead));
 }
 
 export async function setLeadPropertyHandler(req: Request, res: Response): Promise<void> {
-  const lead = await leadsService.setLeadProperty(req.user!, req.params.id, req.body.propertyId, undefined, req.body.kind);
+  const lead = await leadsService.setLeadProperty(req.user!, req.params.id, req.body.propertyId, undefined, req.body.kind, req.body.expectedPropertyId);
   sendOk(res, leadForCaller(req.user!, lead));
 }
 

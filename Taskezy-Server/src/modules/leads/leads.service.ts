@@ -19,7 +19,8 @@ import { canSeeMissedTaskCount, HANDOVER_NOTE_PREFIX } from "./leads.handover";
 import { normalizeTypedLeadPhone } from "../../utils/validation";
 import { logger } from "../../utils/logger";
 import { SALES_TRACKER_EMAILS } from "../../config/salesTracker";
-import { assertTransitionAllowed, LeadStatusCode, REVIVED_CODE } from "./leadStatusTransitions";
+import { assertTransitionAllowed, LeadStatusCode, REVIVED_CODE, statusLabel } from "./leadStatusTransitions";
+import { claimLead, compareWithSeen, leadChangedError, saveWithRetry } from "./leadConflict";
 
 /**
  * Mirrors the frontend's role-based lead-scoping convention (see the
@@ -1057,16 +1058,35 @@ async function assertStatusChangeAllowed(caller: AccessTokenPayload, assignedAge
   throw ApiError.forbidden(`Only the lead's owner, their manager or an admin can ${action}.`);
 }
 
+// `expectedStatus`: the status the person saw (newer apps send it). If
+// someone else changed it meanwhile, the save is refused instead of silently
+// replacing their change (leadConflict.ts).
 export async function updateLeadStatus(
   caller: AccessTokenPayload,
   leadId: string,
   statusCode: LeadStatusCode,
-  keepSchedule = false
+  keepSchedule = false,
+  expectedStatus?: string
+) {
+  return saveWithRetry(() => updateLeadStatusOnce(caller, leadId, statusCode, keepSchedule, expectedStatus));
+}
+
+async function updateLeadStatusOnce(
+  caller: AccessTokenPayload,
+  leadId: string,
+  statusCode: LeadStatusCode,
+  keepSchedule: boolean,
+  expectedStatus: string | undefined
 ) {
   const scopedToAgentIds = await scopeForCaller(caller);
   const existing = await repo.findById(leadId, scopedToAgentIds);
   if (!existing) throw ApiError.notFound("Lead not found");
   await assertStatusChangeAllowed(caller, existing.assigned_agent_id);
+  // Compared as people see it: an UNASSIGNED lead shows as New Lead everywhere.
+  const shownStatus = existing.status_code === "UNASSIGNED" ? "NEW_LEAD" : existing.status_code;
+  const seen = compareWithSeen(expectedStatus, shownStatus, statusCode);
+  if (seen === "changed") throw await leadChangedError(leadId, `changed to ${statusLabel(existing.status_code)}`);
+  if (seen === "already-done") return existing;
   // The one and only enforcement point for the Lead Status transition
   // matrix — every other code path that writes status_code is either
   // system-driven (markLeadNewIfUnassigned) or an initial INSERT, neither
@@ -1079,6 +1099,8 @@ export async function updateLeadStatus(
 
   try {
     await withTransaction(async (client) => {
+      // Still the status (and owner) the checks above were made against.
+      await claimLead(client, leadId, { status_code: existing.status_code, assigned_agent_id: existing.assigned_agent_id });
       await repo.updateStatus(client, leadId, statusCode, stampFirstResponse);
       await repo.insertLeadLog(client, leadId, caller.sub, caller.name, `Status changed to "${statusCode}"`);
       // The agent responded in time — this is what the follow-up SLA
@@ -1173,7 +1195,23 @@ export async function updateCallStatus(
   // none for Call Back / RNR (callResults.ts, migration 068).
   callSubStatus?: string | null,
   // Required by the API (updateCallStatusSchema) — saved as the lead's note.
-  note?: string
+  note?: string,
+  // The call result the person saw (newer apps send it) — see updateLeadStatus.
+  expected?: { callStatus: string | null; callSubStatus: string | null }
+) {
+  return saveWithRetry(() => updateCallStatusOnce(caller, leadId, callStatus, callSubStatus, note, expected));
+}
+
+const callResultText = (status: string | null | undefined, sub: string | null | undefined) =>
+  status ? `${status}${sub ? ` (${sub})` : ""}` : "";
+
+async function updateCallStatusOnce(
+  caller: AccessTokenPayload,
+  leadId: string,
+  callStatus: string,
+  callSubStatus: string | null | undefined,
+  note: string | undefined,
+  expected: { callStatus: string | null; callSubStatus: string | null } | undefined
 ) {
   if (!VALID_CALL_STATUSES.has(callStatus)) {
     throw ApiError.badRequest(`"${callStatus}" is not a recognized call status.`);
@@ -1186,6 +1224,11 @@ export async function updateCallStatus(
   await assertStatusChangeAllowed(caller, existing.assigned_agent_id, "change its call status");
 
   const nextSubStatus = callSubStatus ?? null;
+  const current = callResultText(existing.call_status, existing.call_sub_status);
+  // Same result already set by someone else still saves: this save carries its own note.
+  if (expected && compareWithSeen(callResultText(expected.callStatus, expected.callSubStatus), current, callResultText(callStatus, nextSubStatus)) === "changed") {
+    throw await leadChangedError(leadId, current ? `marked ${current}` : "changed");
+  }
 
   const promotion =
     callStatus === "Connected" && nextSubStatus === "Qualified" && existing.source === "Bulk Upload"
@@ -1203,6 +1246,11 @@ export async function updateCallStatus(
   const subStatusChanged = (existing.call_sub_status ?? null) !== nextSubStatus;
 
   await withTransaction(async (client) => {
+    // Still the result, source (it decides promotion) and owner the checks above were made against.
+    await claimLead(client, leadId, {
+      call_status: existing.call_status, call_sub_status: existing.call_sub_status,
+      source: existing.source, assigned_agent_id: existing.assigned_agent_id
+    });
     await repo.updateCallStatus(client, leadId, callStatus, nextSubStatus, promotion, demote);
     if (statusChanged || !subStatusChanged) {
       await repo.insertLeadLog(client, leadId, caller.sub, caller.name, `Call status changed to "${callStatus}"`);
@@ -1308,12 +1356,21 @@ async function assertReassignAllowed(caller: AccessTokenPayload, newAgentId: str
 // Deletion is ADMIN-only — enforced by requireRole at the route level (see
 // leads.routes.ts).
 /** Sets the lead's current note (owner, their manager or an admin) and records it in Activity History. */
-export async function updateLeadNote(caller: AccessTokenPayload, leadId: string, note: string) {
+// `expectedNote`: the note the person saw (newer apps send it) — see updateLeadStatus.
+export async function updateLeadNote(caller: AccessTokenPayload, leadId: string, note: string, expectedNote?: string | null) {
+  return saveWithRetry(() => updateLeadNoteOnce(caller, leadId, note, expectedNote));
+}
+
+async function updateLeadNoteOnce(caller: AccessTokenPayload, leadId: string, note: string, expectedNote: string | null | undefined) {
   const scopedToAgentIds = await scopeForCaller(caller);
   const existing = await repo.findById(leadId, scopedToAgentIds);
   if (!existing) throw ApiError.notFound("Lead not found");
   await assertStatusChangeAllowed(caller, existing.assigned_agent_id, "edit its notes");
+  const seen = compareWithSeen(expectedNote, existing.notes, note);
+  if (seen === "changed") throw await leadChangedError(leadId, "given a new note");
+  if (seen === "already-done") return existing;
   await withTransaction(async (client) => {
+    await claimLead(client, leadId, { notes: existing.notes, assigned_agent_id: existing.assigned_agent_id });
     await repo.setNote(client, leadId, note, caller.sub);
     await repo.insertLeadLog(client, leadId, caller.sub, caller.name, `Note: ${note}`);
   });
@@ -1354,7 +1411,18 @@ async function assertLeadPropertyChangeAllowed(caller: AccessTokenPayload, kind:
 
 // `kind` picks which of the lead's two property fields changes (see
 // repo.LEAD_PROPERTY_FIELDS).
-export async function setLeadProperty(caller: AccessTokenPayload, leadId: string, propertyId: string | null, note?: string, kind: repo.LeadPropertyKind = "MAIN") {
+// `expectedPropertyId`: the property the person saw (newer apps send it) — see updateLeadStatus.
+export async function setLeadProperty(
+  caller: AccessTokenPayload, leadId: string, propertyId: string | null, note?: string,
+  kind: repo.LeadPropertyKind = "MAIN", expectedPropertyId?: string | null
+) {
+  return saveWithRetry(() => setLeadPropertyOnce(caller, leadId, propertyId, note, kind, expectedPropertyId));
+}
+
+async function setLeadPropertyOnce(
+  caller: AccessTokenPayload, leadId: string, propertyId: string | null, note: string | undefined,
+  kind: repo.LeadPropertyKind, expectedPropertyId: string | null | undefined
+) {
   await assertLeadPropertyChangeAllowed(caller, kind);
   const scopedToAgentIds = await scopeForCaller(caller);
   const existing = await repo.findById(leadId, scopedToAgentIds);
@@ -1362,6 +1430,9 @@ export async function setLeadProperty(caller: AccessTokenPayload, leadId: string
   const current = kind === "DATA_CALLING"
     ? { id: existing.data_calling_property_id, name: existing.data_calling_property_name }
     : { id: existing.property_id, name: existing.property_name };
+  if (compareWithSeen(expectedPropertyId, current.id, propertyId) === "changed") {
+    throw await leadChangedError(leadId, current.name ? `moved to ${current.name}` : "taken off its property");
+  }
   if ((current.id ?? null) === propertyId) return existing;
 
   const nextName = propertyId ? await findPropertyName(propertyId, kind) : undefined;
@@ -1375,6 +1446,10 @@ export async function setLeadProperty(caller: AccessTokenPayload, leadId: string
       : `${label} set to "${nextName}"`;
 
   await withTransaction(async (client) => {
+    await claimLead(client, leadId, {
+      [kind === "DATA_CALLING" ? "data_calling_property_id" : "property_id"]: current.id,
+      assigned_agent_id: existing.assigned_agent_id
+    });
     await repo.setPropertyId(client, leadId, propertyId, kind);
     // A Data Calling property change keeps the lead's own note; the note goes in its history only.
     if (note && kind !== "DATA_CALLING") await repo.setNote(client, leadId, note, caller.sub);
@@ -1461,10 +1536,15 @@ function closeFeedbackPopups(closed: repo.ClosedCallAttempt[]): void {
 const closedFollowupsLog = (n: number) =>
   `${n} open follow-up${n === 1 ? "" : "s"} from the previous agent closed on reassignment.`;
 
-export async function reassignLead(caller: AccessTokenPayload, leadId: string, newAgentId: string, note?: string) {
+// `expectedAgentId`: the owner the person saw (newer apps send it) — see updateLeadStatus.
+export async function reassignLead(caller: AccessTokenPayload, leadId: string, newAgentId: string, note?: string, expectedAgentId?: string | null) {
+  return saveWithRetry(() => reassignLeadOnce(caller, leadId, newAgentId, note, expectedAgentId));
+}
+
+async function reassignLeadOnce(caller: AccessTokenPayload, leadId: string, newAgentId: string, note: string | undefined, expectedAgentId: string | null | undefined) {
   const previousAgentId = await repo.getAssignedAgentId(leadId);
   if (!previousAgentId) throw ApiError.notFound("Lead not found");
-  if (previousAgentId === newAgentId) {
+  if (previousAgentId === newAgentId && expectedAgentId === undefined) {
     throw ApiError.badRequest("Lead is already assigned to this agent.");
   }
   // Only the lead owner's own manager (or an admin or Marketing) may move it: a
@@ -1472,6 +1552,15 @@ export async function reassignLead(caller: AccessTokenPayload, leadId: string, n
   if (!canReassignAnyLead(caller)) {
     const myTeam = await scopeForCaller(caller);
     if (!myTeam?.includes(previousAgentId)) throw ApiError.forbidden("You can only reassign your own team's leads.");
+  }
+  const seen = compareWithSeen(expectedAgentId, previousAgentId, newAgentId);
+  if (seen === "already-done") return repo.findById(leadId);
+  if (seen === "changed") {
+    const owner = (await repo.findById(leadId))?.assigned_agent_name;
+    throw await leadChangedError(leadId, owner ? `reassigned to ${owner}` : "reassigned");
+  }
+  if (previousAgentId === newAgentId) {
+    throw ApiError.badRequest("Lead is already assigned to this agent.");
   }
   await assertReassignAllowed(caller, newAgentId);
 
@@ -1487,6 +1576,8 @@ export async function reassignLead(caller: AccessTokenPayload, leadId: string, n
   let closedAttempts: repo.ClosedCallAttempt[] = [];
   try {
     await withTransaction(async (client) => {
+      // Still the owner the checks above were made against.
+      await claimLead(client, leadId, { assigned_agent_id: previousAgentId });
       const result = await repo.reassign(client, leadId, previousAgentId, newAgentId);
       closedAttempts = result.closedAttempts;
       if (note) await repo.setNote(client, leadId, note, caller.sub);
