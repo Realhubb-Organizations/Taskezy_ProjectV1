@@ -83,9 +83,9 @@ export default function PendingTasksList({
       setOpening(null);
     }
   };
-  const saveStatus = async (next: LeadStatus) => {
+  const saveStatus = async (next: LeadStatus, seen: ApiLeadRow) => {
     if (!statusLead) return;
-    await changeLeadStatus(statusLead, next);
+    await changeLeadStatus(seen, next);
     setMessage(`Status updated to: ${next}`);
     onStatusChanged?.();
   };

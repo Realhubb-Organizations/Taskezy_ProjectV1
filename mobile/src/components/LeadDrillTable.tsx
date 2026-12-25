@@ -124,9 +124,9 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
     [users]
   );
 
-  const saveStatus = async (next: LeadStatus) => {
+  const saveStatus = async (next: LeadStatus, seen: ApiLeadRow) => {
     if (!statusLead) return;
-    await changeLeadStatus(statusLead, next);
+    await changeLeadStatus(seen, next);
     setMessage(`Status updated to: ${next}`);
     setRowVersion(v => v + 1);
     onLeadsChanged?.();

@@ -58,19 +58,24 @@ export function apiSubmitCallFeedback(id: string, input: { outcome: string; note
 }
 
 /** Status change from the feedback form. After a WhatsApp message the lead keeps its scheduled call. */
-export function apiUpdateLeadStatusFromFeedback(leadId: string, statusCode: string, keepSchedule: boolean): Promise<ApiLeadRow> {
+export function apiUpdateLeadStatusFromFeedback(leadId: string, statusCode: string, keepSchedule: boolean, expectedStatus?: string): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/status`, {
     method: "PATCH",
-    body: JSON.stringify({ statusCode, ...(keepSchedule ? { keepSchedule: true } : {}) })
+    body: JSON.stringify({ statusCode, expectedStatus, ...(keepSchedule ? { keepSchedule: true } : {}) })
   });
 }
 
 export type CallStatus = "Connected" | "Call Back" | "RNR" | "Not Reachable";
 
 /** Data Calling leads: their own Call Status (+ sub-status) and note. */
-export function apiUpdateCallStatus(leadId: string, callStatus: CallStatus, callSubStatus: string | null | undefined, note: string): Promise<ApiLeadRow> {
+/** `seen`: the call result shown before this change (website apiUpdateCallStatus). */
+export function apiUpdateCallStatus(leadId: string, callStatus: CallStatus, callSubStatus: string | null | undefined, note: string, seen?: SeenCallResult): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}/call-status`, {
     method: "PATCH",
-    body: JSON.stringify(callSubStatus !== undefined ? { callStatus, callSubStatus, note } : { callStatus, note })
+    body: JSON.stringify({ ...(callSubStatus !== undefined ? { callStatus, callSubStatus, note } : { callStatus, note }), ...seenCallBody(seen) })
   });
 }
+
+export interface SeenCallResult { callStatus: string | null; callSubStatus: string | null }
+export const seenCallBody = (seen?: SeenCallResult) =>
+  seen ? { expectedCallStatus: seen.callStatus, expectedCallSubStatus: seen.callSubStatus } : {};

@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, X } from "lucide-react-native";
 import {
   apiCreateCalendarEvent, apiCreateFollowup, apiGetSiteVisitHistory, apiListFollowupsPage,
-  apiReassignLead, apiSetLeadProperty, ApiLeadRow
+  apiGetLead, apiReassignLead, apiSetLeadProperty, ApiLeadRow, isLeadChangedError
 } from "../api";
 import { toYMD } from "../helpers";
 import { statusOf } from "../leadStatus";
@@ -163,14 +163,18 @@ export function ScheduleCallSheet({ open, lead, onClose, onSaved }: { open: bool
 }
 
 // ---------- Reassign ----------
-export function ReassignSheet({ open, lead, targets, onClose, onSaved }: {
-  open: boolean; lead: ApiLeadRow; targets: { id: string; name: string }[]; onClose: () => void; onSaved: (msg: string) => void;
+/** `onChangedMeanwhile`: someone else changed the lead first; the page behind can show it as it is now. */
+export function ReassignSheet({ open, lead, targets, onClose, onSaved, onChangedMeanwhile }: {
+  open: boolean; lead: ApiLeadRow; targets: { id: string; name: string }[]; onClose: () => void; onSaved: (msg: string) => void; onChangedMeanwhile?: () => void;
 }) {
   const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { if (open) { setTarget(null); setNote(""); setError(""); } }, [open]);
+  // The owner as it is now, after someone else reassigned it meanwhile.
+  const [latest, setLatest] = useState<ApiLeadRow | null>(null);
+  useEffect(() => { if (open) { setTarget(null); setNote(""); setError(""); setLatest(null); } }, [open]);
+  const shown = latest && latest.id === lead.id ? latest : lead;
 
   const save = async () => {
     if (!target) return;
@@ -179,11 +183,15 @@ export function ReassignSheet({ open, lead, targets, onClose, onSaved }: {
     setSaving(true);
     setError("");
     try {
-      await apiReassignLead(lead.id, target.id, note.trim());
+      await apiReassignLead(lead.id, target.id, note.trim(), shown.assigned_agent_id ?? null);
       onSaved(`Lead reassigned to ${target.name}.`);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reassign this lead. Please try again.");
+      if (isLeadChangedError(err)) {
+        apiGetLead(lead.id).then(setLatest).catch(() => { /* the message still says what changed */ });
+        onChangedMeanwhile?.();
+      }
     } finally {
       setSaving(false);
     }
@@ -216,23 +224,34 @@ export function ReassignSheet({ open, lead, targets, onClose, onSaved }: {
 // ---------- Property ----------
 /** `options` null = the list is still loading (spinner, nothing to pick yet);
  *  `loadFailed` + `onRetry` = it couldn't be loaded. */
-export function PropertySheet({ open, lead, options, isDataCalling, current, onClose, onSaved, loadFailed, onRetry }: {
+export function PropertySheet({ open, lead, options, isDataCalling, current: currentProp, onClose, onSaved, loadFailed, onRetry, onChangedMeanwhile }: {
   open: boolean; lead: ApiLeadRow; options: { id: string; name: string }[] | null; isDataCalling: boolean; current: string | null;
-  onClose: () => void; onSaved: (msg: string) => void; loadFailed?: boolean; onRetry?: () => void;
+  onClose: () => void; onSaved: (msg: string) => void; loadFailed?: boolean; onRetry?: () => void; onChangedMeanwhile?: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { if (open) setError(""); }, [open]);
+  // The lead as it is now, after someone else changed its property meanwhile.
+  const [latest, setLatest] = useState<ApiLeadRow | null>(null);
+  useEffect(() => { if (open) { setError(""); setLatest(null); } }, [open]);
+  const shown = latest && latest.id === lead.id ? latest : lead;
+  // Ticked name: the caller's (Data Calling: its property, else the main one) until refreshed here.
+  const current = shown === lead ? currentProp : isDataCalling ? (shown.data_calling_property_name || shown.property_name) : shown.property_name;
   const choose = async (id: string | null, name: string) => {
     if (saving || name === (current || "Not set")) return onClose();
     setSaving(true);
     setError("");
     try {
-      await apiSetLeadProperty(lead.id, id, isDataCalling ? "DATA_CALLING" : "MAIN");
+      // "What you saw": the field this changes (undefined = an older row without it, not checked).
+      const seenId = isDataCalling ? shown.data_calling_property_id : shown.property_id;
+      await apiSetLeadProperty(lead.id, id, isDataCalling ? "DATA_CALLING" : "MAIN", seenId);
       onSaved(id ? `Property set to ${name}.` : "Property removed.");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the property. Please try again.");
+      if (isLeadChangedError(err)) {
+        apiGetLead(lead.id).then(setLatest).catch(() => { /* the message still says what changed */ });
+        onChangedMeanwhile?.();
+      }
     } finally {
       setSaving(false);
     }

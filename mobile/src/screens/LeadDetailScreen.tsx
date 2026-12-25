@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Image, Keyboard, Modal, Pressable, ScrollView
 import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowRight, Check, ChevronDown, Copy, Mail, Phone, X } from "lucide-react-native";
-import { apiGetLead, apiListAllProperties, apiUpdateLeadNote, ApiLeadRow, ApiPropertyRow } from "../api";
+import { apiGetLead, apiListAllProperties, apiUpdateLeadNote, ApiLeadRow, ApiPropertyRow, isLeadChangedError } from "../api";
 import { PropertySheet, ReassignSheet, ScheduleCallSheet } from "../components/LeadActionSheets";
 import { displayEmail, displayPhone, formatTaskClock, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
 import { canEditCallStatus, DcLead, nextCallFor, normalizeCallResult, toDcLead } from "../dataCalling";
@@ -157,6 +157,8 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
       onChanged();
     } catch (err) {
       Alert.alert("Status not changed", err instanceof Error ? err.message : "Could not change the status. Please try again.");
+      // Someone else changed it meanwhile: show the lead as it is now.
+      if (isLeadChangedError(err)) load();
     } finally {
       setSavingStatus(false);
     }
@@ -179,18 +181,31 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
 
   // ---- Notes ▾ — website handleSaveNote ----
   const noteChanged = !!noteDraft.trim() && noteDraft.trim() !== savedNote;
-  const saveNote = async () => {
+  // `seenNote`: the note this one replaces, sent as "what you saw" (website handleSaveNote).
+  const saveNote = async (seenNote: string = savedNote) => {
     const note = noteDraft.trim();
     if (!note || note === savedNote || savingNote) return;
     setSavingNote(true);
     try {
-      await apiUpdateLeadNote(lead.id, note);
+      await apiUpdateLeadNote(lead.id, note, seenNote);
       setNotesOpen(false);
       Keyboard.dismiss();
       setMessage("Note saved.");
       load();
       onChanged();
     } catch (err) {
+      if (isLeadChangedError(err)) {
+        // Someone else changed the note meanwhile. The typed text stays in the
+        // box; their note is shown, and saving over it is one tap.
+        const fresh = await apiGetLead(lead.id).catch(() => null);
+        if (fresh) { setDraftFor(fresh.notes ?? ""); setLead(fresh); }
+        const theirs = fresh?.notes ?? "";
+        Alert.alert("Someone else changed this note", `${err.message}\n\nTheir note:\n${theirs || "(empty)"}`, [
+          { text: "Not now", style: "cancel" },
+          ...(fresh ? [{ text: "Save mine anyway", onPress: () => { saveNote(theirs); } }] : [])
+        ]);
+        return;
+      }
       Alert.alert("Note not saved", err instanceof Error ? err.message : "Could not save the note. Please try again.");
     } finally {
       setSavingNote(false);
@@ -348,7 +363,7 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
                 <Text style={styles.noteMeta} numberOfLines={2}>
                   {lead.notes_updated_by_name ? `Last edited by ${lead.notes_updated_by_name}` : ""}
                 </Text>
-                <Pressable onPress={saveNote} disabled={!noteChanged || savingNote} style={[styles.noteBtn, !noteChanged && styles.noteBtnOff, savingNote && styles.dim]} accessibilityRole="button">
+                <Pressable onPress={() => saveNote()} disabled={!noteChanged || savingNote} style={[styles.noteBtn, !noteChanged && styles.noteBtnOff, savingNote && styles.dim]} accessibilityRole="button">
                   <Text style={[styles.noteBtnText, !noteChanged && styles.noteBtnTextOff]}>{savingNote ? "Saving..." : savedNote ? "Update note" : "Save note"}</Text>
                 </Pressable>
               </View>
@@ -478,11 +493,11 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
 
       <UpdateCallStatusSheet lead={callLead} users={users} onClose={() => setCallLead(null)} onSaved={afterAction} />
       <ScheduleCallSheet open={scheduleOpen} lead={lead} onClose={() => setScheduleOpen(false)} onSaved={afterAction} />
-      <ReassignSheet open={reassignOpen} lead={lead} targets={reassignTargets} onClose={() => setReassignOpen(false)} onSaved={afterAction} />
+      <ReassignSheet open={reassignOpen} lead={lead} targets={reassignTargets} onClose={() => setReassignOpen(false)} onSaved={afterAction} onChangedMeanwhile={load} />
       <PropertySheet open={propertyOpen} lead={lead} isDataCalling={isDataCallingLead} current={shownProperty}
         options={(isDataCallingLead ? dcProperties : directoryReady ? properties : null)?.map(p => ({ id: p.id, name: p.name })) ?? null}
         loadFailed={isDataCallingLead && dcPropertiesFailed} onRetry={loadDcProperties}
-        onClose={() => setPropertyOpen(false)} onSaved={afterAction} />
+        onClose={() => setPropertyOpen(false)} onSaved={afterAction} onChangedMeanwhile={load} />
     </KeyboardPage>
   );
 }
@@ -538,29 +553,38 @@ function Sheet({ open, title, subtitle, onClose, children }: { open: boolean; ti
   );
 }
 
-export function StatusSheet({ open, lead, isAdmin: admin, onClose, onSave }: { open: boolean; lead: ApiLeadRow; isAdmin: boolean; onClose: () => void; onSave: (s: LeadStatus) => Promise<void> }) {
+/** `onSave` gets the lead as shown, whose status is sent as "what you saw" (changeLeadStatus). */
+export function StatusSheet({ open, lead, isAdmin: admin, onClose, onSave }: { open: boolean; lead: ApiLeadRow; isAdmin: boolean; onClose: () => void; onSave: (s: LeadStatus, seen: ApiLeadRow) => Promise<void> }) {
   const [picked, setPicked] = useState<LeadStatus | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { if (open) { setPicked(null); setError(""); } }, [open]);
-  const choices = statusChoices(lead, admin);
+  // Changed by someone else meanwhile: the lead as it is now, so "now …", the
+  // choices and the next save all use the latest status.
+  const [latest, setLatest] = useState<ApiLeadRow | null>(null);
+  useEffect(() => { if (open) { setPicked(null); setError(""); setLatest(null); } }, [open]);
+  const shown = latest && latest.id === lead.id ? latest : lead;
+  const choices = statusChoices(shown, admin);
 
   const save = async () => {
     if (!picked) return;
     setSaving(true);
     setError("");
     try {
-      await onSave(picked);
+      await onSave(picked, shown);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the status.");
+      if (isLeadChangedError(err)) {
+        setPicked(null);
+        apiGetLead(lead.id).then(setLatest).catch(() => { /* the message still says what changed */ });
+      }
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Sheet open={open} title="Change Status" subtitle={`${lead.name} · now ${statusOf(lead.status_code)}`} onClose={onClose}>
+    <Sheet open={open} title="Change Status" subtitle={`${lead.name} · now ${statusOf(shown.status_code)}`} onClose={onClose}>
       <ScrollView style={styles.sheetList} contentContainerStyle={styles.sheetListContent}>
         {choices.length === 0 && <Text style={styles.meta}>This status is final — it can't be changed.</Text>}
         {choices.map(c => {

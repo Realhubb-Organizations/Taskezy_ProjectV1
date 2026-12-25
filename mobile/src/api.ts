@@ -64,6 +64,12 @@ export class ApiRequestError extends Error {
   }
 }
 
+/**
+ * Someone else changed this lead after it was shown here, so the save was
+ * not applied (server leadConflict.ts). The message says what changed and who.
+ */
+export const isLeadChangedError = (err: unknown): err is ApiRequestError => err instanceof ApiRequestError && err.code === "LEAD_CHANGED";
+
 /** Server refused an action because the agent owes call feedback on that lead (website apiClient.ts). */
 export const FEEDBACK_PENDING_CODE = "FEEDBACK_PENDING";
 // Website fires a window event here; the app's feedback form (CallFeedbackSheet)
@@ -633,12 +639,14 @@ export function apiGetLead(leadId: string): Promise<ApiLeadRow> {
   return request<ApiLeadRow>(`/api/v1/leads/${leadId}`);
 }
 
-export function apiUpdateLeadStatus(leadId: string, statusCode: string): Promise<ApiLeadRow> {
-  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/status`, { method: "PATCH", body: JSON.stringify({ statusCode }) });
+// The optional "expected…" values are what the person saw; left out, the
+// server saves without checking (website apiClient.ts, same names).
+export function apiUpdateLeadStatus(leadId: string, statusCode: string, expectedStatus?: string): Promise<ApiLeadRow> {
+  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/status`, { method: "PATCH", body: JSON.stringify({ statusCode, expectedStatus }) });
 }
 
-export function apiUpdateLeadNote(leadId: string, note: string): Promise<ApiLeadRow> {
-  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/notes`, { method: "PATCH", body: JSON.stringify({ note }) });
+export function apiUpdateLeadNote(leadId: string, note: string, expectedNote?: string | null): Promise<ApiLeadRow> {
+  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/notes`, { method: "PATCH", body: JSON.stringify({ note, expectedNote }) });
 }
 
 export function apiGetDistinctCampaigns(filters: LeadListFilters = {}): Promise<string[]> {
@@ -858,10 +866,10 @@ export function apiGetSiteVisitHistory(leadId: string): Promise<{ hadSiteVisit: 
   return request<{ hadSiteVisit: boolean }>(`/api/v1/followups/lead/${leadId}/site-visit-history`);
 }
 
-export function apiReassignLead(leadId: string, newAgentId: string, note: string): Promise<ApiLeadRow> {
-  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/reassign`, { method: "PATCH", body: JSON.stringify({ newAgentId, note }) });
+export function apiReassignLead(leadId: string, newAgentId: string, note: string, expectedAgentId?: string | null): Promise<ApiLeadRow> {
+  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/reassign`, { method: "PATCH", body: JSON.stringify({ newAgentId, note, expectedAgentId }) });
 }
 
-export function apiSetLeadProperty(leadId: string, propertyId: string | null, kind: "MAIN" | "DATA_CALLING" = "MAIN"): Promise<ApiLeadRow> {
-  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/property`, { method: "PATCH", body: JSON.stringify({ propertyId, kind }) });
+export function apiSetLeadProperty(leadId: string, propertyId: string | null, kind: "MAIN" | "DATA_CALLING" = "MAIN", expectedPropertyId?: string | null): Promise<ApiLeadRow> {
+  return request<ApiLeadRow>(`/api/v1/leads/${leadId}/property`, { method: "PATCH", body: JSON.stringify({ propertyId, kind, expectedPropertyId }) });
 }

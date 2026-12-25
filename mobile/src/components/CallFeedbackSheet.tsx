@@ -23,7 +23,8 @@ import { ActivityIndicator, Animated, AppState, Image, Linking, Modal, Pressable
 import * as SecureStore from "expo-secure-store";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, Phone } from "lucide-react-native";
-import { apiGetLead, apiListFollowupsPage, apiGetSiteVisitHistory, apiUpdateLeadNote, ApiLeadRow, ApiRequestError, setFeedbackPendingHandler } from "../api";
+import { apiGetLead, apiListFollowupsPage, apiGetSiteVisitHistory, apiUpdateLeadNote, ApiLeadRow, ApiRequestError, isLeadChangedError, setFeedbackPendingHandler } from "../api";
+import { shownStatusCode } from "../leadStatusChange";
 import {
   apiCreateCallAttempt, apiGetPendingCallAttempt, apiListHeldCallFeedback, apiReportCallLeadLoadError, apiResumeCallAttempt,
   apiSubmitCallFeedback, apiUpdateCallStatus, apiUpdateLeadStatusFromFeedback, ApiCallAttemptRow, CallStatus, HeldCallFeedback
@@ -529,13 +530,14 @@ function FeedbackForm({ attempt, user }: { attempt: ApiCallAttemptRow; user: Ses
         const sub = callSubStatusOptions.length > 0 ? nextCallSubStatus : null;
         const key = JSON.stringify(["dc", callStatus, sub, note.trim()]);
         if (savedSteps.current.status !== key) {
-          await apiUpdateCallStatus(lead.id, callStatus as CallStatus, sub, note.trim());
+          // "What you saw": the call result as loaded (website CallFeedbackGate).
+          await apiUpdateCallStatus(lead.id, callStatus as CallStatus, sub, note.trim(), { callStatus: lead.call_status ?? null, callSubStatus: lead.call_sub_status ?? null });
           savedSteps.current.status = key;
         }
       } else if (lead && statusChanged) {
         const key = JSON.stringify(["lead", status]);
         if (savedSteps.current.status !== key) {
-          await apiUpdateLeadStatusFromFeedback(lead.id, STATUS_TO_CODE[status], isWhatsApp);
+          await apiUpdateLeadStatusFromFeedback(lead.id, STATUS_TO_CODE[status], isWhatsApp, shownStatusCode(lead.status_code));
           savedSteps.current.status = key;
         }
       }
@@ -567,6 +569,11 @@ function FeedbackForm({ attempt, user }: { attempt: ApiCallAttemptRow; user: Ses
       doneHandler?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save. Please try again.");
+      // Someone else changed this lead meanwhile: show it as it is now. The
+      // form only resets for another lead, so the choices and note are kept.
+      if (isLeadChangedError(err) && lead) {
+        apiGetLead(lead.id).then(row => setLead(row as LeadWithSub)).catch(() => { /* the message still says what changed */ });
+      }
     } finally {
       setSubmitting(false);
     }
