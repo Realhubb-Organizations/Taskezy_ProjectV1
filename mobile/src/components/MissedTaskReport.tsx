@@ -133,9 +133,9 @@ export default function MissedTaskReport({ filters, baseDrill, refreshKey, user,
     if (r.lead) { setStatusLead(r.lead); return; }
     apiGetLead(r.leadId).then(setStatusLead).catch(err => setStatusError(err instanceof Error ? err.message : "Could not open the lead."));
   };
-  const saveStatus = async (next: LeadStatus) => {
+  const saveStatus = async (next: LeadStatus, seen: ApiLeadRow) => {
     if (!statusLead) return;
-    await changeLeadStatus(statusLead, next);
+    await changeLeadStatus(seen, next);
     // The page reloads everything (this list included); on its own, just this list.
     if (onChanged) onChanged(); else setReload(x => x + 1);
   };

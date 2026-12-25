@@ -196,9 +196,9 @@ export default function LeadsScreen({
   // Kept as its own object so the note sheet isn't reset while it's open.
   const [noteLead, setNoteLead] = useState<{ id: string; name: string; notes?: string } | null>(null);
   const [propertyLead, setPropertyLead] = useState<ApiLeadRow | null>(null);
-  const saveStatus = async (next: LeadStatus) => {
+  const saveStatus = async (next: LeadStatus, seen: ApiLeadRow) => {
     if (!statusLead) return;
-    await changeLeadStatus(statusLead, next);
+    await changeLeadStatus(seen, next);
     changed(`Status updated to: ${next}`);
   };
   // Property cell: the Super Admin and any manager (website canAssignProperty).

@@ -8,7 +8,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Check } from "lucide-react-native";
-import { apiCreateFollowup, apiListFollowupsPage, ApiUserDirectoryEntry } from "../api";
+import { apiCreateFollowup, apiGetLead, apiListFollowupsPage, ApiUserDirectoryEntry, isLeadChangedError } from "../api";
+import type { SeenCallResult } from "../apiCalls";
 import { apiUpdateCallStatus } from "../apiDataCalling";
 import { anySubStatusOf, CALL_STATUS_OPTIONS, CallStatus, CallSubStatus, DcLead, subStatusOptionsFor } from "../dataCalling";
 import { fullName } from "../directory";
@@ -87,6 +88,9 @@ export default function UpdateCallStatusSheet({ lead, users, onClose, onSaved }:
   // The status + note already saved in this attempt (e.g. the next call then
   // failed): Save again skips them unless they were changed, so no repeat note.
   const savedStatusRef = useRef<string | null>(null);
+  // Someone else set a call result after this opened: that result, sent as
+  // "what you saw" next time (the form and note are kept).
+  const [latestSeen, setLatestSeen] = useState<SeenCallResult | null>(null);
   // Typing the note: keep it and Save above the keyboard.
   const scrollRef = useScrollToEndOnKeyboard(!!lead && !!callStatus);
 
@@ -94,6 +98,7 @@ export default function UpdateCallStatusSheet({ lead, users, onClose, onSaved }:
     if (!lead) return;
     setCallStatus(null); setSubStatus(null); setDate(""); setTime("10:00"); setNote(""); setError("");
     savedStatusRef.current = null;
+    setLatestSeen(null);
   }, [lead]);
 
   if (!lead) return null;
@@ -133,7 +138,8 @@ export default function UpdateCallStatusSheet({ lead, users, onClose, onSaved }:
       const sub = subOptions.length > 0 ? subStatus : null;
       const statusKey = JSON.stringify([lead.id, callStatus, sub, text]);
       if (savedStatusRef.current !== statusKey) {
-        await apiUpdateCallStatus(lead.id, callStatus, sub, text);
+        const seen = latestSeen ?? { callStatus: lead.callStatus ?? null, callSubStatus: lead.callSubStatus ?? null };
+        await apiUpdateCallStatus(lead.id, callStatus, sub, text, seen);
         savedStatusRef.current = statusKey;
       }
       let nextCallFailed = false;
@@ -166,6 +172,11 @@ export default function UpdateCallStatusSheet({ lead, users, onClose, onSaved }:
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save. Please try again.");
+      if (isLeadChangedError(err)) {
+        apiGetLead(lead.id)
+          .then(row => setLatestSeen({ callStatus: row.call_status ?? null, callSubStatus: row.call_sub_status ?? null }))
+          .catch(() => { /* the message still says what changed */ });
+      }
     } finally {
       setSaving(false);
     }

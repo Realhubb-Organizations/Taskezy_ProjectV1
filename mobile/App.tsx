@@ -46,6 +46,7 @@ import { useUpdatePrompt } from "./src/useUpdatePrompt";
 import AlertLeadsScreen from "./src/screens/AlertLeadsScreen";
 import type { AlertLeadsDetail, NotificationTarget } from "./src/notificationTarget";
 import { subscribeToStream } from "./src/notificationStream";
+import { ALL_TOPICS, bumpTopics, createLiveBatcher, DataTopic, EMPTY_LIVE, liveKeyOf, LiveVersion, topicsOf } from "./src/liveUpdates";
 import TopBar from "./src/components/TopBar";
 import SideMenu from "./src/components/SideMenu";
 import BottomBar from "./src/components/BottomBar";
@@ -86,10 +87,17 @@ type Inner =
 // Sections built so far; the rest show "coming soon".
 const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Calendar", "Reports", "Organization", "Team Activity", "Sales PNL"];
 
-// Live refresh (website AppContext data-changed / leads-changed + useLiveRefresh):
-// server changes arriving close together become one reload ~2s later.
-const LIVE_REFRESH_DELAY_MS = 2000;
-const LIVE_EVENTS = new Set(["data-changed", "leads-changed", "call-attempt-resolved"]);
+// Live refresh (website useLiveRefresh): each page reloads only for the areas
+// it shows, the same areas as its website page (src/liveUpdates.ts).
+const DASHBOARD_TOPICS: DataTopic[] = ["leads", "tasks", "followups"];
+const SECTION_TOPICS: Partial<Record<NavName, DataTopic[]>> = {
+  Leads: ["leads"],
+  "Data Calling": ["leads"],
+  Campaigns: ["leads", "adspend"],
+  "Call Log": ["calllog"],
+  Calendar: ["calendar", "followups"],
+  Reports: ["leads", "followups"]
+};
 // Back in the app after this long: reload, so "today" and the numbers are current.
 const FOREGROUND_REFRESH_MS = 30_000;
 const DIRECTORY_REFRESH_MS = 60_000;
@@ -138,11 +146,13 @@ export default function App() {
   const [section, setSection] = useState<NavName>("Dashboard");
   const [inner, setInner] = useState<Inner[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Bumped whenever a lead changes, so lists and counts reload.
-  const [leadsVersion, setLeadsVersion] = useState(0);
-  // Drop the shared "every lead" download first, so the screens that reload
-  // for this bump read fresh data.
-  const bumpLeadsVersion = useCallback(() => { clearLeadRowsCache(); setLeadsVersion(v => v + 1); }, []);
+  // One counter per area; bumped when that area changes, so the pages that
+  // show it reload. GETs already on their way are forgotten first, so the
+  // reload reads fresh data.
+  const [live, setLive] = useState<LiveVersion>(EMPTY_LIVE);
+  const bumpLive = useCallback((topics: readonly DataTopic[]) => { clearLeadRowsCache(); setLive(v => bumpTopics(v, topics)); }, []);
+  // A save made on this phone: the page on screen reloads at once, as before.
+  const bumpLeadsVersion = useCallback(() => bumpLive(ALL_TOPICS), [bumpLive]);
   const [usersVersion, setUsersVersion] = useState(0);
   const [settingsMessage, setSettingsMessage] = useState("");
   const [propertiesVersion, setPropertiesVersion] = useState(0);
@@ -293,8 +303,8 @@ export default function App() {
     : "Lead";
   const bumpLeads = bumpLeadsVersion;
   // Only the page on screen reloads at once on a live change; hidden ones on return.
-  const dashboardKey = useShownKey(leadsVersion, section === "Dashboard" && !top);
-  const sectionKey = useShownKey(leadsVersion, !top);
+  const dashboardKey = useShownKey(liveKeyOf(live, DASHBOARD_TOPICS), section === "Dashboard" && !top);
+  const sectionKey = useShownKey(liveKeyOf(live, SECTION_TOPICS[section] ?? []), !top);
   const openLead = (id: string) => push({ name: "leadDetail", id });
   // Website: a notification's lead / alert list opens over the CRM Dashboard,
   // so Back returns to the Dashboard (its ?from=notifications rule).
@@ -313,22 +323,20 @@ export default function App() {
   };
   const openNotificationRef = useRef(openNotification);
   openNotificationRef.current = openNotification;
-  // Live refresh: lead / data changes on the server (and a reconnect after a
-  // drop, which may have missed some) bump leadsVersion once per burst, so
-  // open pages refetch quietly. Coming back to the app after 30s does the
-  // same, so date-based pages work out "today" again.
+  // Live refresh: the areas named by the server's data-changed events (every
+  // area after a reconnect, which may have missed some) reach the pages on
+  // the 0.5 s / 3 s timing, so open pages refetch quietly. Coming back to the
+  // app after 30s reloads at once, so date-based pages work out "today" again.
   const signedInId = user?.id;
   useEffect(() => {
     if (!signedInId) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const bump = () => {
-      if (timer) return;
-      timer = setTimeout(() => { timer = null; bumpLeadsVersion(); }, LIVE_REFRESH_DELAY_MS);
-    };
+    const batcher = createLiveBatcher(bumpLive);
     let opened = false;
-    const unsubscribe = subscribeToStream(event => {
-      if (LIVE_EVENTS.has(event)) bump();
-      else if (event === "open") { if (opened) bump(); opened = true; }
+    // leads-changed and call-attempt-resolved always come with a data-changed
+    // naming their areas (leads.realtime.ts), so that one event is enough.
+    const unsubscribe = subscribeToStream((event, data) => {
+      if (event === "data-changed") batcher.add(topicsOf(data));
+      else if (event === "open") { if (opened) batcher.add(ALL_TOPICS); opened = true; }
     });
     let leftAt: number | null = AppState.currentState === "active" ? null : Date.now();
     const appState = AppState.addEventListener("change", state => {
@@ -344,9 +352,9 @@ export default function App() {
     return () => {
       unsubscribe();
       appState.remove();
-      if (timer) clearTimeout(timer);
+      batcher.cancel();
     };
-  }, [signedInId, bumpLeadsVersion]);
+  }, [signedInId, bumpLeadsVersion, bumpLive]);
 
   // "Active" in Team Activity while signed in and the app is open (website usePresenceHeartbeat).
   useEffect(() => {

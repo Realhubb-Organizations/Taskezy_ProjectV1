@@ -3,6 +3,7 @@
 // its "Update Call Status" popup and the after-call feedback popup
 // (website CallFeedbackGate). Nothing here needs a server change.
 import { buildLeadFilterParams, forgetInflightGets, request } from "./api";
+import { seenCallBody, type SeenCallResult } from "./apiCalls";
 import type { ApiLeadRow, LeadListFilters } from "./api";
 import type { PerformanceRow } from "./dataCalling";
 
@@ -160,11 +161,12 @@ export function apiUpdateCallStatus(
   leadId: string,
   callStatus: "Connected" | "Call Back" | "RNR" | "Not Reachable",
   callSubStatus: string | null | undefined,
-  note: string
+  note: string,
+  seen?: SeenCallResult
 ): Promise<DcLeadRow> {
   return request<DcLeadRow>(`/api/v1/leads/${leadId}/call-status`, {
     method: "PATCH",
-    body: JSON.stringify(callSubStatus !== undefined ? { callStatus, callSubStatus, note } : { callStatus, note })
+    body: JSON.stringify({ ...(callSubStatus !== undefined ? { callStatus, callSubStatus, note } : { callStatus, note }), ...seenCallBody(seen) })
   });
 }
 
