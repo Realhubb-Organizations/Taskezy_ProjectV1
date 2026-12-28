@@ -94,7 +94,7 @@ export default function HomePage() {
   // Admin is untouched: scopedAgentIds stays undefined and GET /leads/stats
   // falls through to the full, unscoped count exactly as before.
   const isAdmin = currentUser?.role === "ADMIN";
-  const hrmsUrl = hrmsUrlFor(currentUser?.email);
+  const hrmsUrl = hrmsUrlFor(currentUser);
   const scopedAgentIds = useMemo(() => {
     if (isAdmin || !currentUser || isViewOnly(currentUser)) return undefined;
     const ids = new Set([currentUser.id]);

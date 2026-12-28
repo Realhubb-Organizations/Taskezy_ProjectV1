@@ -167,7 +167,7 @@ function ComingSoonNavRow({ label, icon: Icon, collapsed = false }: { label: str
   );
 }
 
-// HRMS for the accounts in NEXT_PUBLIC_HRMS_EMAILS (lib/hrms.ts): opens
+// HRMS for the accounts the server allows (lib/hrms.ts): opens
 // Taskezy's /hrms page, which shows Dastak inside this layout, styled like the
 // other module rows.
 function HrmsLinkRow({ icon: Icon, collapsed = false, active = false }: { icon: React.ElementType; collapsed?: boolean; active?: boolean }) {
@@ -188,7 +188,7 @@ function HrmsLinkRow({ icon: Icon, collapsed = false, active = false }: { icon: 
   );
 }
 
-function checkUserAccess(user: { role: string; email?: string; department?: string; role_type?: string } | null, path: string): boolean {
+function checkUserAccess(user: { role: string; email?: string; department?: string; role_type?: string; canOpenHrms?: boolean } | null, path: string): boolean {
   if (!user) return false;
 
   // Finance is only the Sales Tracker, open to its named accounts and HR
@@ -201,7 +201,7 @@ function checkUserAccess(user: { role: string; email?: string; department?: stri
   // department: HR and Marketing agents are view-only for the CRM, but that
   // rule shouldn't hide HRMS from them. Dastak decides what each person sees.
   if (path.split("?")[0].replace(/\/+$/, "") === HRMS_PAGE) {
-    return hrmsUrlFor(user.email) !== null;
+    return hrmsUrlFor(user) !== null;
   }
 
   // This test round is CRM-only — see CRM_ONLY_MODE in AppContext.tsx.
@@ -537,7 +537,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
   // Admins still see HRMS / Finance (as "Soon" rows) while CRM-only mode hides them.
   const showComingSoonModules = CRM_ONLY_MODE && currentUser?.role === "ADMIN";
-  const hrmsUrl = hrmsUrlFor(currentUser?.email);
+  const hrmsUrl = hrmsUrlFor(currentUser);
   // ...except Finance for the Sales Tracker accounts, who get the real group.
   const showFinanceComingSoon = showComingSoonModules && !sidebarGroups.some(g => g.key === "FINANCE");
 
@@ -580,7 +580,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     // HRMS users sign out of HRMS too (lib/hrms.ts). Taskezy's own sign-out
     // finishes first, so leaving the page can't cut it off. Not in the phone
     // app, which never opens HRMS in its own window.
-    const hrmsSignOut = Capacitor.isNativePlatform() ? null : hrmsSignOutUrl(currentUser?.email);
+    const hrmsSignOut = Capacitor.isNativePlatform() ? null : hrmsSignOutUrl(currentUser);
     if (hrmsSignOut) {
       await apiLogout().catch(() => {});
       logout();

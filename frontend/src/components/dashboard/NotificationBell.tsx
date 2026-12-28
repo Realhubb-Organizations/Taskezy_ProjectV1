@@ -73,7 +73,7 @@ export default function NotificationBell() {
   // HRMS scope too, next to CRM (Dastak ADR 0050).
   const availableScopes = useMemo(() => {
     const scopes = getAvailableSystems(currentUser).filter((s): s is Exclude<SystemType, "ADMIN"> => s !== "ADMIN");
-    const opensHrms = !!hrmsUrlFor(currentUser?.email);
+    const opensHrms = !!hrmsUrlFor(currentUser);
     return opensHrms && !scopes.includes("HRMS") ? [...scopes, "HRMS" as const] : scopes;
   }, [currentUser]);
   const showScopePicker = availableScopes.length > 1;

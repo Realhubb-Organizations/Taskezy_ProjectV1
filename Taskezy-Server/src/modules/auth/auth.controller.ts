@@ -6,7 +6,6 @@ import { refreshTokenMaxAgeMs } from "../../utils/tokens";
 import * as loginOtp from "./loginOtp";
 import { TRUSTED_DEVICE_DAYS } from "./loginOtp";
 import * as authService from "./auth.service";
-import { hasHrmsAccess } from "../hrms/hrms.service";
 
 const REFRESH_COOKIE_NAME = "taskezy_refresh_token";
 // "Trust this device" after an email OTP login — same cookie rules as the
@@ -87,9 +86,7 @@ export async function logoutHandler(req: Request, res: Response): Promise<void> 
 
 export async function meHandler(req: Request, res: Response): Promise<void> {
   const profile = await authService.getProfile(req.user!.sub);
-  // The server decides who sees HRMS (Dastak), so the apps don't each keep a
-  // list of emails: the beta app shows its HRMS menu row from this.
-  sendOk(res, { ...profile, can_open_hrms: hasHrmsAccess(profile.email) });
+  sendOk(res, profile);
 }
 
 export async function changePasswordHandler(req: Request, res: Response): Promise<void> {

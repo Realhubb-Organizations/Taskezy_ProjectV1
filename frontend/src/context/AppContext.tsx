@@ -185,6 +185,8 @@ export interface User {
   // filters, Campaign columns, Active Campaigns. Comes from the server's
   // fixed list (Taskezy-Server/src/config/campaignAccess.ts).
   canViewCampaigns?: boolean;
+  /** May open HRMS (Dastak): the server's answer at sign-in (can_open_hrms). */
+  canOpenHrms?: boolean;
 }
 
 // The 14-value Lead Status list (main Leads page only) — replaced the old
@@ -723,7 +725,8 @@ function mapApiUserToFrontendUser(apiUser: ApiUser): User {
     role_type: isViewOnly(apiUser) ? undefined : apiUser.role_type === "MANAGER" ? "Manager" : apiUser.role_type === "MEMBER" ? "Member" : undefined,
     department: (apiUser.department as User["department"]) || undefined,
     status: "ACTIVE",
-    canViewCampaigns: apiUser.can_view_campaigns ?? false
+    canViewCampaigns: apiUser.can_view_campaigns ?? false,
+    canOpenHrms: apiUser.can_open_hrms ?? false
   };
 }
 

@@ -12,6 +12,7 @@ import {
 } from "../../utils/tokens";
 import * as loginOtp from "./loginOtp";
 import { CAN_VIEW_CAMPAIGNS_SQL } from "../../config/campaignAccess";
+import { hasHrmsAccess } from "../hrms/hrms.service";
 
 interface UserRow {
   id: string;
@@ -29,15 +30,24 @@ interface UserRow {
   can_view_campaigns: boolean;
 }
 
+/** The signed-in person as every sign-in answer and /auth/me send it. */
+export type PublicUser = Omit<UserRow, "password_hash"> & {
+  /**
+   * May open HRMS (Dastak): the server's own list (HRMS_EMAILS), so the
+   * website and the apps never carry a list of emails themselves.
+   */
+  can_open_hrms: boolean;
+};
+
 export interface AuthResult {
   accessToken: string;
   refreshToken: string;
-  user: Omit<UserRow, "password_hash">;
+  user: PublicUser;
 }
 
-function stripPasswordHash(user: UserRow): Omit<UserRow, "password_hash"> {
+function stripPasswordHash(user: UserRow): PublicUser {
   const { password_hash: _password_hash, ...rest } = user;
-  return rest;
+  return { ...rest, can_open_hrms: hasHrmsAccess(rest.email) };
 }
 
 // familyId links every refresh token descended from one login together —
@@ -393,7 +403,7 @@ export async function changePassword(
   return issueTokenPair({ ...user, must_reset_password: false });
 }
 
-export async function getProfile(userId: string): Promise<Omit<UserRow, "password_hash">> {
+export async function getProfile(userId: string): Promise<PublicUser> {
   const { rows } = await query<UserRow>(
     `SELECT id, first_name, last_name, email, role, department, role_type, designation, status, password_hash, must_reset_password, ${CAN_VIEW_CAMPAIGNS_SQL}
      FROM users WHERE id = $1`,

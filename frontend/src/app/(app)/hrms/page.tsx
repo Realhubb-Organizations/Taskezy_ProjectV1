@@ -10,7 +10,7 @@ import { hrmsFrameSrc, hrmsUrlFor } from "@/lib/hrms";
 // check-in; downloads (payslips, reports) open as usual.
 export default function HrmsPage() {
   const { currentUser } = useApp();
-  const hrmsUrl = hrmsUrlFor(currentUser?.email);
+  const hrmsUrl = hrmsUrlFor(currentUser);
   const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {

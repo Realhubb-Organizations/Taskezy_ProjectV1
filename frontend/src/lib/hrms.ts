@@ -2,19 +2,16 @@ import { apiGetHrmsPass } from "@/lib/apiClient";
 
 // HRMS is Dastak, a separate app at its own address (hrms.taskezy.in), shown
 // inside Taskezy's own page at /hrms so people find it next to everything else
-// (Dastak ADR 0046). Only the accounts in NEXT_PUBLIC_HRMS_EMAILS see the link;
-// with either setting empty nobody does, and the sidebar and Home stay exactly
-// as before. Dastak checks its own accounts too, so this list only decides who
+// (Dastak ADR 0046). Who sees the link is the server's answer on sign-in
+// (can_open_hrms, from its own HRMS_EMAILS), so no list of emails is built
+// into the website where anyone could read it. With NEXT_PUBLIC_HRMS_URL empty
+// nobody sees it. Dastak checks its own accounts too, so this only decides who
 // sees the link, not who can get in.
 const HRMS_URL = (process.env.NEXT_PUBLIC_HRMS_URL ?? "").trim().replace(/\/+$/, "");
-const HRMS_EMAILS = (process.env.NEXT_PUBLIC_HRMS_EMAILS ?? "")
-  .split(",")
-  .map(email => email.trim().toLowerCase())
-  .filter(Boolean);
 
-export function hrmsUrlFor(email?: string | null): string | null {
-  if (!HRMS_URL || !email) return null;
-  return HRMS_EMAILS.includes(email.trim().toLowerCase()) ? HRMS_URL : null;
+/** HRMS's address for this person, or null when the server says they may not open it. */
+export function hrmsUrlFor(user?: { canOpenHrms?: boolean } | null): string | null {
+  return HRMS_URL && user?.canOpenHrms ? HRMS_URL : null;
 }
 
 // Taskezy's page that shows HRMS inside its own layout.
@@ -36,7 +33,7 @@ export async function hrmsFrameSrc(url: string): Promise<string> {
 
 // Signing out of Taskezy passes through HRMS, which ends its own session in
 // this browser and sends the person back to Taskezy's sign-in page.
-export function hrmsSignOutUrl(email?: string | null): string | null {
-  const url = hrmsUrlFor(email);
+export function hrmsSignOutUrl(user?: { canOpenHrms?: boolean } | null): string | null {
+  const url = hrmsUrlFor(user);
   return url ? `${url}/#taskezy-signout` : null;
 }
