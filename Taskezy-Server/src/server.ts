@@ -9,7 +9,6 @@ import { startNotificationCleanupScheduler } from "./jobs/notificationCleanupSch
 import { startCampaignListSync } from "./jobs/campaignListSync";
 import { startWaitingLeadsMorningReminder } from "./jobs/waitingLeadsMorningReminder";
 import { startDataRetentionJob } from "./jobs/dataRetentionJob";
-import { startStuckCallScheduler } from "./jobs/stuckCallScheduler";
 import { boss, startQueue, stopQueue } from "./jobs/queue";
 import { startAdSpendSyncSchedule } from "./jobs/adSpendSyncSchedule";
 
@@ -32,7 +31,6 @@ async function main(): Promise<void> {
   startCampaignListSync();
   startWaitingLeadsMorningReminder();
   startDataRetentionJob();
-  startStuckCallScheduler();
   // The pgboss schema must already exist (migrations-archive/031_pgboss_grants.sql's
   // header) — until the one-time `pg-boss migrate` CLI step has been run in
   // this environment, this throws. Caught locally (not left to crash the

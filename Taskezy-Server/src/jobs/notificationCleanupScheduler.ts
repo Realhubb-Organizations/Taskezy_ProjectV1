@@ -1,22 +1,18 @@
 import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
+import { FINISHED_NOTIFICATION_SQL } from "../modules/notifications/notificationLifetime";
 
 const POLL_INTERVAL_MS = 60 * 60_000; // hourly — this is storage cleanup, not a live-facing alert
-const RETENTION_HOURS = 48;
 
 /**
- * A read notification stays visible for 48h (notifications.routes.ts's
- * VISIBLE_SQL hides it from GET "/"/"/counts" once that window passes) —
- * this is what actually reclaims the row afterward. Before read_at existed,
- * an informational notification was deleted the instant it was read, so
- * this table was self-cleaning; this scheduler is what keeps it that way
- * now that reads no longer delete immediately.
+ * Deletes the alerts nobody can see any more: past their time limit, or
+ * opened (see notificationLifetime.ts). The bell already hides them, so this
+ * only frees the space, at most an hour later.
  */
-async function cleanupReadNotifications(): Promise<void> {
-  const { rowCount } = await pool.query(
-    `DELETE FROM notifications WHERE read = true AND read_at IS NOT NULL AND read_at < now() - interval '${RETENTION_HOURS} hours'`
-  );
-  if (rowCount) logger.info({ deleted: rowCount }, "Cleaned up expired read notifications");
+export async function deleteFinishedNotifications(): Promise<number> {
+  const { rowCount } = await pool.query(`DELETE FROM notifications WHERE ${FINISHED_NOTIFICATION_SQL}`);
+  if (rowCount) logger.info({ deleted: rowCount }, "Deleted finished notifications");
+  return rowCount ?? 0;
 }
 
 export function startNotificationCleanupScheduler(): void {
@@ -25,11 +21,11 @@ export function startNotificationCleanupScheduler(): void {
     if (running) return;
     running = true;
     try {
-      await cleanupReadNotifications().catch((err) => logger.error({ err }, "Notification cleanup poll failed"));
+      await deleteFinishedNotifications().catch((err) => logger.error({ err }, "Notification cleanup poll failed"));
     } finally {
       running = false;
     }
   };
   setInterval(tick, POLL_INTERVAL_MS).unref();
-  logger.info(`Notification cleanup scheduler started (poll every ${POLL_INTERVAL_MS / 1000}s, ${RETENTION_HOURS}h retention after read)`);
+  logger.info(`Notification cleanup scheduler started (poll every ${POLL_INTERVAL_MS / 1000}s)`);
 }

@@ -7,7 +7,7 @@ import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { ApiError } from "../../utils/ApiError";
 import { pool, query } from "../../db/pool";
 import { createNotification } from "./notifications.service";
-import { visibleNotificationSql } from "./notificationLifetime";
+import { DELETE_ONCE_OPENED_SQL, visibleNotificationSql } from "./notificationLifetime";
 import { consumeTicket, issueTicket } from "../../utils/sseTickets";
 import { subscribe } from "../../utils/sseHub";
 import { describeDevice } from "../auth/loginOtp";
@@ -215,18 +215,22 @@ notificationsRouter.get(
   })
 );
 
-// A notification can only be marked read by its recipient, or by anyone for a
-// broadcast row (recipient_user_id IS NULL) — same visibility rule as GET.
-// Stays visible after this, as long as notificationLifetime.ts allows,
-// instead of disappearing immediately.
+// Opening an alert deletes it (see DELETE_ONCE_OPENED_SQL for the two kinds
+// that are only marked read). Only its recipient can, or anyone for a
+// broadcast row (recipient_user_id IS NULL) — same recipient rule as GET.
 notificationsRouter.patch(
   "/:id/read",
   validate({ params: idParamSchema }),
   asyncHandler(async (req, res) => {
     const { rows } = await pool.query(
-      `UPDATE notifications SET read = true, read_at = now()
-       WHERE id = $1 AND (recipient_user_id IS NULL OR recipient_user_id = $2)
-       RETURNING id`,
+      `WITH opened AS (
+         DELETE FROM notifications WHERE id = $1 AND recipient_user_id = $2 AND ${DELETE_ONCE_OPENED_SQL} RETURNING id
+       ), kept AS (
+         UPDATE notifications SET read = true, read_at = now()
+         WHERE id = $1 AND (recipient_user_id IS NULL OR recipient_user_id = $2) AND NOT ${DELETE_ONCE_OPENED_SQL}
+         RETURNING id
+       )
+       SELECT id FROM opened UNION ALL SELECT id FROM kept`,
       [req.params.id, req.user!.sub]
     );
     if (rows.length === 0) throw ApiError.notFound("Notification not found");

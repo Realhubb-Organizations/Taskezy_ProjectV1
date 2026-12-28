@@ -3,6 +3,7 @@ import { logger } from "../../utils/logger";
 import { BUSINESS_TIMEZONE, businessDateOffset } from "../../utils/businessDate";
 import { listActiveAdminAndMarketingIds } from "../users/users.repository";
 import { createNotification } from "../notifications/notifications.service";
+import { META_WARNING } from "../notifications/notificationLifetime";
 import { getManagedPageList, getCampaignAdPageIds, getCampaignObjective, isTokenValid } from "./meta-client";
 import { listPageConnectionStates, getActiveConnectionByPageId } from "./meta.repository";
 
@@ -154,7 +155,7 @@ export async function alertUnconnectedPages(
     try {
       await notifyAdminsAndMarketing(
         `page-unconnected:${page.id}`,
-        `Facebook Page not connected: ${page.name}`,
+        `${META_WARNING.pageNotConnected}${page.name}`,
         `Leads from the Facebook Page "${page.name}" don't reach Taskezy because it isn't connected. ` +
         `If this Page runs lead ads, go to Settings → Integrations → Meta, reconnect and tick it.`,
         INTEGRATIONS_LINK
@@ -188,7 +189,7 @@ export async function alertDeadPageConnections(pageIds: Iterable<string>): Promi
       const name = conn.pageName.trim();
       await notifyAdminsAndMarketing(
         `page-dead:${pageId}`,
-        `Facebook Page connection stopped working: ${name}`,
+        `${META_WARNING.pageStopped}${name}`,
         `Taskezy can't read leads from the Facebook Page "${name}" any more: Meta no longer accepts its saved connection ` +
         `(the Page may have been deleted or unpublished, or the person who connected it lost access). Any leads from it are lost. ` +
         `Go to Settings → Integrations → Meta and reconnect with a Facebook account that manages this Page, or disconnect it if it's no longer used.`,
@@ -258,7 +259,7 @@ export async function alertLeadCampaignsOnUnconnectedPages(
       const pages = missing.map(id => `"${pageNames.get(id) ?? `Page ID ${id}`}"`).join(", ");
       await notifyAdminsAndMarketing(
         `campaign-unconnected-page:${c.id}`,
-        `Campaign on an unconnected Page: ${c.name}`,
+        `${META_WARNING.campaignPage}${c.name}`,
         `The campaign "${c.name}" runs ads on ${pages}, which ${missing.length === 1 ? "isn't" : "aren't"} connected to Taskezy, ` +
         `so its leads are being lost. Go to Settings → Integrations → Meta, reconnect and tick ${missing.length === 1 ? "that Page" : "those Pages"}.`,
         INTEGRATIONS_LINK
@@ -320,7 +321,7 @@ export async function alertMissingMetaLeads(tokenByAccount: Map<string, string> 
       if (!lead) { fine.push(r.cid); continue; }
       await notifyAdminsAndMarketing(
         `leads-missing:${r.cid}`,
-        `Meta leads missing: ${r.campaign}`,
+        `${META_WARNING.leadsMissing}${r.campaign}`,
         `Last ${WINDOW_DAYS} days: Meta reports ${r.meta_leads} leads for "${r.campaign}", but Taskezy received ${r.taskezy_leads}. ` +
         `Check that the campaign's Facebook Page is connected in Settings → Integrations → Meta.`,
         "/dashboard/crm/campaigns"

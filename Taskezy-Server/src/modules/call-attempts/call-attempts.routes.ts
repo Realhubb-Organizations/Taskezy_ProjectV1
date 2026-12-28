@@ -14,6 +14,7 @@ import { logger } from "../../utils/logger";
 import { assertNoScheduleConflict } from "../followups/scheduleConflict";
 import { publishToUser } from "../../utils/sseHub";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
+import { deleteLeadActivityNotifications } from "../notifications/notifications.service";
 import { FEEDBACK_PENDING_LOG_PREFIX, FEEDBACK_PENDING_OUTCOME, FEEDBACK_REOPENED_OUTCOME, findHeldAttempt, isHeldSql } from "./feedbackLock";
 
 export const callAttemptsRouter = Router();
@@ -61,6 +62,11 @@ callAttemptsRouter.post(
   validate({ body: createCallAttemptSchema }),
   asyncHandler(async (req, res) => {
     await assertCanLogCallFor(req.user!, req.body.leadId);
+    // The lead has been called, answered or not: its New Lead alert is done for
+    // everyone who got it. A WhatsApp message is not a call.
+    const finishNewLeadAlert = async () => {
+      if (req.body.channel === "CALL") await deleteLeadActivityNotifications(req.body.leadId, ["NEW_LEAD"]);
+    };
     // Starting, holding or resuming a call changes Calls Made and Pending
     // Tasks, not the lead itself: screens refresh, nobody re-downloads the lead.
     // Feedback for an earlier call on this lead is still held (feedbackLock.ts):
@@ -68,6 +74,7 @@ callAttemptsRouter.post(
     const held = await findHeldAttempt(req.user!.sub, req.body.leadId);
     if (held) {
       await pool.query(`UPDATE call_attempts SET outcome = $2 WHERE id = $1`, [held.id, FEEDBACK_REOPENED_OUTCOME]);
+      await finishNewLeadAlert();
       broadcastLeadChanged(req.body.leadId, { alsoTell: [req.user!.sub], patchLeads: false });
       const { rows: resumed } = await query(`${SELECT} WHERE id = $1`, [held.id]);
       sendOk(res, resumed[0]);
@@ -88,6 +95,7 @@ callAttemptsRouter.post(
       }
       throw err;
     }
+    await finishNewLeadAlert();
     broadcastLeadChanged(req.body.leadId, { alsoTell: [req.user!.sub], patchLeads: false }); // Calls Made
     const { rows: created } = await query(`${SELECT} WHERE id = $1`, [insertedId]);
     sendOk(res, created[0], 201);

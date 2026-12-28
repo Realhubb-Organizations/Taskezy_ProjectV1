@@ -253,7 +253,7 @@ export default function NotificationBell() {
   const liveNewItems = useMemo(() => {
     if (page !== 1 || !activeGroup) return [];
     const existingIds = new Set(serverRows.map(r => r.id));
-    return activeGroup.items.filter(n => !existingIds.has(n.id) && !knownAtFetch.has(n.id));
+    return activeGroup.items.filter(n => !n.read && !existingIds.has(n.id) && !knownAtFetch.has(n.id));
   }, [activeGroup, serverRows, page, knownAtFetch]);
 
   const pagedItems = [...liveNewItems, ...serverRows];

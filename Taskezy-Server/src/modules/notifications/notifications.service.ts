@@ -45,7 +45,8 @@ export async function createNotification(input: CreateNotificationInput): Promis
 }
 
 // Lead-linked alerts that are finished once someone acts on the lead (a status
-// update) — deleteLeadActivityNotifications below clears these. Until then,
+// update) — deleteLeadActivityNotifications below clears these. A call clears
+// only NEW_LEAD (call-attempts.routes.ts). Until then,
 // notificationLifetime.ts decides how long each kind stays visible.
 export const LEAD_ACTIVITY_CATEGORIES = ["NEW_LEAD", "REMINDER", "MISSED_SLA", "GENERAL", "REASSIGNMENT", "KYC"] as const;
 

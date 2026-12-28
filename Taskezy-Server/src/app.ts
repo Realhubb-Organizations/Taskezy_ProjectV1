@@ -115,7 +115,7 @@ export function createApp(): Express {
   app.use("/api/v1/notifications", notificationsRouter);
   app.use("/api/v1/presence", presenceRouter);
   app.use("/api/v1/devices", devicesRouter);
-  app.use("/api/v1/calendar-events", broadcastOnWrite("calendar"), calendarEventsRouter);
+  app.use("/api/v1/calendar-events", calendarEventsRouter);
   app.use("/api/v1/ad-spend", adSpendRouter);
   app.use("/api/v1/reports", teamReportRouter);
   app.use("/api/v1/reports", reportExportsRouter);

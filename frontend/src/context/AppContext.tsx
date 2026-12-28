@@ -474,9 +474,8 @@ export interface Notification {
   link?: string; // HRMS/Finance: route to navigate to
 }
 
-// Mirrors the server (notifications.service.ts): lead-linked alerts in these
-// categories stay until the lead is acted on; every other notification is
-// informational and is deleted once read.
+// Lead-linked alerts in these categories are finished once the lead is acted
+// on (notifications.service.ts). The server deletes any alert once opened.
 const LEAD_ACTIVITY_CATEGORIES: NotificationCategory[] = ["REMINDER", "MISSED_SLA", "GENERAL", "REASSIGNMENT", "KYC"];
 const isLeadActivity = (n: Notification) => !!n.leadId && LEAD_ACTIVITY_CATEGORIES.includes(n.category);
 
