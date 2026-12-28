@@ -24,7 +24,6 @@ export interface PendingLeadSchedule {
   leadId: string;
   leadName: string;
   phone?: string;
-  property?: string;
   assignedAgent?: string;
   status: LeadStatus;
   /** false for SCHEDULER_OPTIONAL_STATUSES — date/time can be left blank. */
@@ -37,7 +36,6 @@ interface SchedulableLead {
   id: string;
   name: string;
   phone?: string;
-  property?: string;
   assignedAgent?: string;
   /** The status shown when the change was picked: sent as "what you saw". */
   status?: LeadStatus;
@@ -52,7 +50,7 @@ interface SchedulableLead {
  * that is bypassed, this only decides WHEN commit runs).
  */
 export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStatus, seenStatus?: LeadStatus) => void | Promise<void>) {
-  const { addNotification, addCalendarEvent, addFollowupCall, users } = useApp();
+  const { addNotification, addFollowupCall, users } = useApp();
   const { confirm, toast } = useDialog();
   const [pendingSchedule, setPendingSchedule] = useState<PendingLeadSchedule | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -115,7 +113,7 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
       // replace) — saved whenever something was typed, independent of
       // whether a reminder was also scheduled below. Previously this note
       // was only ever used as decoration inside the reminder notification's
-      // message and the calendar event's description, never actually
+      // message, never actually
       // persisted onto the lead itself — so the status changed but the
       // agent's comment never showed up anywhere a user would look for it.
       if (note.trim()) {
@@ -127,8 +125,8 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
         // An agent or their manager working the same lead again shouldn't
         // silently stack up a second reminder on top of one that's already
         // open — today, tomorrow, next week, any date — ask first. "Keep
-        // Existing" discards this pick entirely (no notification/calendar
-        // event/follow-up created, the original stays untouched); the
+        // Existing" discards this pick entirely (no notification
+        // or follow-up created, the original stays untouched); the
         // status change and note above have already been saved either way.
         // Schedule Call ▾ is itself the deliberate change of an existing
         // booking, so it skips this ask (the new time replaces the old one).
@@ -153,7 +151,7 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
           }
         }
         const isSiteVisit = target.status === "Site Visit Scheduled";
-        // Saved first — if it fails, no reminder or calendar entry is left behind.
+        // Saved first — if it fails, no reminder is left behind.
         await addFollowupCall({
           scheduledAt: scheduledAtIso,
           leadId: target.leadId,
@@ -169,15 +167,6 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
           category: "REMINDER",
           title: `${target.status} Reminder Set`,
           message: `${target.leadName} • ${date} at ${time}${note.trim() ? ` — ${note.trim()}` : ""}`,
-          leadId: target.leadId
-        });
-        addCalendarEvent({
-          system: "CRM",
-          type: isSiteVisit ? "SITE_VISIT" : "FOLLOWUP",
-          title: `${target.status} — ${target.leadName}`,
-          date,
-          time,
-          description: note.trim() || target.property || "Property",
           leadId: target.leadId
         });
       }
@@ -199,7 +188,7 @@ export function useLeadStatusScheduler(commit: (leadId: string, status: LeadStat
   const scheduleCall = (lead: SchedulableLead, status: LeadStatus, at: { date: string; time: string; rescheduleReason?: string }) => {
     setError("");
     return runSchedule(
-      { leadId: lead.id, leadName: lead.name, phone: lead.phone, property: lead.property, assignedAgent: lead.assignedAgent, status, required: true, scheduleOnly: true },
+      { leadId: lead.id, leadName: lead.name, phone: lead.phone, assignedAgent: lead.assignedAgent, status, required: true, scheduleOnly: true },
       { ...at, note: "" }
     );
   };

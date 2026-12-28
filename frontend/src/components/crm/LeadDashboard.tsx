@@ -11,7 +11,7 @@ import { Sliders, Sparkles, Plus, Check, ChevronDown, ChevronRight, Search, X, M
 import { STATUS_OPTIONS, PICKABLE_STATUS_OPTIONS, frontendStatusToDbCode, withDeadLeadGate, nextStatusOptions } from "@/lib/leadStatusMapping";
 import { type LeadSummaryStats } from "@/lib/leadSummaryStats";
 import { FROM_NOTIFICATIONS_PARAM, FROM_NOTIFICATIONS_VALUE } from "@/lib/reportDetail";
-import { apiListLeadsPage, apiExportLeads, apiGetLead, apiGetLeadStats, apiGetLeadAnalyticsStats, apiGetDistinctCampaigns, apiDeleteLead, apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiSetLeadProperty, apiSearchLeadsByPhones, apiGetLeadAnalyticsPropertyStats, apiGetRnrCallAverages, type LeadListFilters, type AgentAnalyticsStats, type PropertyAnalyticsStats } from "@/lib/apiClient";
+import { apiListLeadsPage, apiExportLeads, apiGetLead, apiGetLeadStats, apiGetLeadAnalyticsStats, apiGetDistinctCampaigns, apiDeleteLead, apiBulkDeleteLeads, apiBulkReassignLeads, apiBulkSetLeadProperty, apiSetLeadProperty, apiSearchLeadsByPhones, apiGetLeadAnalyticsPropertyStats, type LeadListFilters, type AgentAnalyticsStats, type PropertyAnalyticsStats } from "@/lib/apiClient";
 import { useServerLeadList } from "@/lib/useServerLeadList";
 import { PlatformLabel } from "@/components/icons/ContactIcons";
 import { CollapsibleCell } from "@/components/ui/ExpandChevron";
@@ -39,8 +39,6 @@ import LeadRowActionsMenu from "./LeadRowActionsMenu";
 import { maskPhone, maskEmail } from "@/lib/maskPII";
 import { DateSortButton, type SortDir } from "@/components/ui/DateSortButton";
 import { useLiveRefresh } from "@/lib/useLiveRefresh";
-import { useLeadPageCounts } from "@/lib/useLeadPageCounts";
-import { useDebounced } from "@/components/finance/stShared";
 import { useBackgroundRefresh } from "@/lib/liveRefresh";
 import MissedCountBadge from "@/components/crm/MissedCountBadge";
 import { QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER } from "@/lib/qualifiedLeads";
@@ -655,7 +653,6 @@ export default function LeadDashboard() {
 
   const [analyticsPage, setAnalyticsPage] = useState(1);
   const [analyticsRowsPerPage, setAnalyticsRowsPerPage] = useState(100);
-  const [rnrSearch, setRnrSearch] = useState("");
   const [expandedManagers, setExpandedManagers] = useState<Set<string>>(new Set());
 
   const toggleManagerExpand = (agentName: string) => {
@@ -929,13 +926,6 @@ export default function LeadDashboard() {
     { value: "month", label: "This Month" },
     { value: "all", label: "All Time" }
   ];
-
-  const adminFormatDateTime = (iso: string | undefined): string => {
-    if (!iso) return "—";
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    return d.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-  };
 
   // Real counts from the server (same filters as the table itself), not a
   // computation over the full in-memory array — see the serverStats fetch
@@ -1375,14 +1365,12 @@ export default function LeadDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adminTab, analyticsPropertyFilter, analyticsCampaignFilter, analyticsDateRange, analyticsCustomRange, properties, leadsLive]);
 
-  // Property card + RNR Analysis averages — same filters, plus the Member filter (server-side here).
+  // Property card — same filters, plus the Member filter (server-side here).
   const [propertyStats, setPropertyStats] = useState<PropertyAnalyticsStats[]>([]);
   const [propertySearch, setPropertySearch] = useState("");
-  const [rnrSearchOpen, setRnrSearchOpen] = useState(false);
   const [propertySearchOpen, setPropertySearchOpen] = useState(false);
   const [propertyPage, setPropertyPage] = useState(1);
   const [propertyRowsPerPage, setPropertyRowsPerPage] = useState(100);
-  const [rnrAverages, setRnrAverages] = useState<{ callsPerLeadPerDay: number | null; callsBeforeDead: number | null }>({ callsPerLeadPerDay: null, callsBeforeDead: null });
   const [propertyReady, setPropertyReady] = useState(false);
   useEffect(() => {
     if (adminTab !== "analytics") return;
@@ -1401,9 +1389,6 @@ export default function LeadDashboard() {
       .then(result => { if (!cancelled) setPropertyStats(result); })
       .catch(() => { /* keep the previous numbers on a transient failure */ })
       .finally(() => { if (!cancelled) setPropertyReady(true); });
-    apiGetRnrCallAverages(filters)
-      .then(result => { if (!cancelled) setRnrAverages(result); })
-      .catch(() => { /* keep the previous numbers on a transient failure */ });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adminTab, analyticsPropertyFilter, analyticsCampaignFilter, analyticsMemberFilter, analyticsDateRange, analyticsCustomRange, properties, users, leadsLive]);
@@ -1538,22 +1523,6 @@ export default function LeadDashboard() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
-
-  // RNR Analysis — only "Total Leads" and "Date" are backed by real data
-  // (leads currently in RNR status, most recent activity among them). The
-  // per-day call-attempt average, average-calls-before-dead, and AI Notes
-  // have no source anywhere in this app yet: there's no call-attempt log
-  // (followupCalls only tracks scheduled callbacks, not attempts made) and
-  // no AI-analysis pipeline, so those three cells stay honest "—" rather
-  // than invented numbers/text.
-  // Counted on the server (leadPageCounts.ts) over this person's own leads,
-  // the name search applied once typing stops.
-  const rnrSearchApplied = useDebounced(rnrSearch);
-  const rnrCounts = useLeadPageCounts("rnr", { search: rnrSearchApplied, enabled: adminTab === "analytics" });
-  const rnrMostRecentActivity = rnrCounts.data?.latestAt ?? undefined;
-
-  // RNR Analysis averages: whole numbers stay whole, otherwise one decimal.
-  const formatAverage = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
   // Shared toolbar: the main analytics view (with Member) and the lead-list page (without).
   const renderAnalyticsToolbar = (showMember: boolean) => (
@@ -2934,67 +2903,6 @@ export default function LeadDashboard() {
               />
             </div>
 
-            {/* RNR Analysis — Total Leads and Date are real; the two call-attempt
-                averages and AI Notes have no data source anywhere in this app
-                yet (see comment on rnrCounts above), so they honestly show "—". */}
-            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-clip p-6">
-              <div className="mobile-sticky-head -mx-6 px-6 -mt-6 pt-6 pb-3 mb-1 rounded-t-2xl flex flex-wrap items-center justify-between gap-3">
-                <h3 className="ui-section-title">RNR Analysis</h3>
-                {rnrSearchOpen ? (
-                  <div className="flex items-center gap-1">
-                    <input
-                      autoFocus
-                      value={rnrSearch}
-                      onChange={(e) => setRnrSearch(e.target.value)}
-                      onBlur={() => { if (!rnrSearch) setRnrSearchOpen(false); }}
-                      placeholder="Search lead name..."
-                      className="w-40 bg-white border border-brand-400 rounded-md px-1.5 py-1 text-[11px] font-normal focus:outline-none"
-                    />
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => { setRnrSearch(""); setRnrSearchOpen(false); }}
-                      className="text-slate-400 hover:text-slate-700 shrink-0"
-                      title="Close search"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" onClick={() => setRnrSearchOpen(true)} className="flex items-center gap-1.5 text-xs font-bold text-slate-800 hover:text-brand-700" title="Search">
-                    Lead Name <Search className="h-3.5 w-3.5 text-slate-400" />
-                  </button>
-                )}
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse table-fixed min-w-[750px]">
-                  <colgroup>
-                    <col />
-                    <col />
-                    <col />
-                    <col />
-                    <col />
-                  </colgroup>
-                  <thead>
-                    <tr className="border-b border-slate-200 text-left text-xs font-bold text-slate-800">
-                      <th className="px-4 py-3 whitespace-nowrap">Total Leads</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Avg Call Back Initiation<br />Per Lead / Day</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Avg Calling Per Lead<br />before dead</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Date</th>
-                      <th className="px-4 py-3 whitespace-nowrap">AI Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    <tr>
-                      <td className="px-4 py-3 font-bold">{rnrCounts.loading ? <LineSkeleton width={24} height={14} /> : rnrCounts.data ? rnrCounts.data.total : "—"}</td>
-                      <td className="px-4 py-3" title="Calls made with the Call button per RNR lead, per day it was called">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsPerLeadPerDay == null ? "—" : formatAverage(rnrAverages.callsPerLeadPerDay)}</td>
-                      <td className="px-4 py-3" title="Calls made with the Call button per Dead Lead, before it was marked dead">{!propertyReady ? <LineSkeleton width={24} height={14} /> : rnrAverages.callsBeforeDead == null ? "—" : formatAverage(rnrAverages.callsBeforeDead)}</td>
-                      <td className="px-4 py-3">{rnrMostRecentActivity ? adminFormatDateTime(rnrMostRecentActivity) : "—"}</td>
-                      <td className="px-4 py-3 text-slate-400 italic" title="Needs an AI-analysis pipeline — not built yet">—</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
             </>
             )}
           </div>

@@ -3,7 +3,7 @@
 //   Admin   — one row per manager with their team's totals (⊕ opens the
 //             Team Member table under it), plus "No manager assigned".
 //   Manager — their own team as a flat Team Member table.
-// Then the Property Name table and RNR Analysis. Data Calling (bulk) leads
+// Then the Property Name table. Data Calling (bulk) leads
 // are left out, like the website. Default range: This Month.
 // Toolbar (website renderAnalyticsToolbar): download (off, like the
 // website), Settings (columns), date, Member, Property, Campaigns (campaign access only).
@@ -12,10 +12,9 @@ import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native"
 import { CircleMinus, CirclePlus, Download } from "lucide-react-native";
 import {
   AgentAnalyticsStats, AnalyticsFilters, apiGetDistinctCampaigns, apiGetLeadAnalyticsPropertyStats,
-  apiGetLeadAnalyticsStats, apiGetRnrCallAverages, LeadListFilters, PropertyAnalyticsStats,
+  apiGetLeadAnalyticsStats, LeadListFilters, PropertyAnalyticsStats,
   QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER
 } from "../api";
-import { apiGetLeadPageCounts } from "../apiLeadPageCounts";
 import { canViewCampaigns, CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser } from "../helpers";
 import { fullName, useDirectory } from "../directory";
 import DateRangeBar from "../components/DateRangeBar";
@@ -35,10 +34,6 @@ const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` 
 const sum = (rows: Stats[]): Stats => rows.reduce((acc, r) => ({
   total: acc.total + r.total, qualified: acc.qualified + r.qualified, unqualified: acc.unqualified + r.unqualified, siteVisits: acc.siteVisits + r.siteVisits
 }), ZERO);
-// RNR averages: whole numbers stay whole, otherwise one decimal (website formatAverage).
-const formatAverage = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-// Website adminFormatDateTime.
-const formatDateTime = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 // What each number's drill-down shows (website openAnalyticsDrilldown statusScope).
 const QUALIFIED_SCOPE = [QUALIFIED_STATUS_FILTER];
@@ -97,7 +92,6 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
   const [campaignOptions, setCampaignOptions] = useState<string[]>([]);
   const [agentStats, setAgentStats] = useState<AgentAnalyticsStats[]>([]);
   const [propertyStats, setPropertyStats] = useState<PropertyAnalyticsStats[]>([]);
-  const [rnr, setRnr] = useState<{ callsPerLeadPerDay: number | null; callsBeforeDead: number | null } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -106,27 +100,6 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");
   const [propertySearch, setPropertySearch] = useState("");
-  // RNR Analysis: Lead Name 🔍 + its Total Leads / Date (website rnrLeads).
-  const [rnrSearchText, setRnrSearchText] = useState("");
-  const [rnrSearch, setRnrSearch] = useState("");
-  const [rnrTotal, setRnrTotal] = useState<number | null>(null);
-  const [rnrDate, setRnrDate] = useState<string | null>(null);
-  useEffect(() => {
-    const t = setTimeout(() => setRnrSearch(rnrSearchText.trim()), 350);
-    return () => clearTimeout(t);
-  }, [rnrSearchText]);
-  useEffect(() => {
-    let cancelled = false;
-    // Counted on the server over this person's own Leads-page RNR leads, like
-    // the website (GET /leads/page-counts?part=rnr): how many, and the latest
-    // activity among them (newest history entry they may see, else created).
-    setRnrTotal(null);
-    apiGetLeadPageCounts("rnr", rnrSearch || undefined)
-      .then(r => { if (!cancelled) { setRnrTotal(r.total); setRnrDate(r.latestAt); } })
-      .catch(() => { if (!cancelled) setRnrDate(null); });
-    return () => { cancelled = true; };
-  }, [rnrSearch, refreshKey]);
-
   const bounds = useMemo(() => serverDateBounds(range, customRange), [range, customRange]);
   const salesTeam = useMemo(() => users.filter(u => u.department === "SALES" && u.status !== "INACTIVE"), [users]);
   const idByName = useMemo(() => new Map(users.map(u => [fullName(u), u.id])), [users]);
@@ -148,8 +121,8 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
     const memberIds = members.map(n => idByName.get(n)).filter((x): x is string => !!x);
     const withMembers = { ...base, assignedAgentId: memberIds.length ? memberIds : undefined };
     setLoadError("");
-    Promise.all([apiGetLeadAnalyticsStats(base), apiGetLeadAnalyticsPropertyStats(withMembers), apiGetRnrCallAverages(withMembers)])
-      .then(([a, p, r]) => { if (!cancelled) { setAgentStats(a); setPropertyStats(p); setRnr(r); } })
+    Promise.all([apiGetLeadAnalyticsStats(base), apiGetLeadAnalyticsPropertyStats(withMembers)])
+      .then(([a, p]) => { if (!cancelled) { setAgentStats(a); setPropertyStats(p); } })
       .catch(err => { if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load the analytics."); })
       .finally(() => { if (!cancelled) setRefreshing(false); });
     return () => { cancelled = true; };
@@ -315,22 +288,6 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
     ...numCols<(typeof propertyRows)[number]>(memberKeys, (k, p) => openCell(k, p.name, null, p.propertyId))
   ];
 
-  // RNR Analysis — the website's one-row table, with its Lead Name 🔍.
-  type RnrRow = { id: string };
-  const rnrToolbar = (
-    <View style={styles.rnrHead}>
-      <Text style={styles.rnrTitle}>RNR Analysis</Text>
-      <HeaderSearch label="Lead Name" value={rnrSearchText} onChange={setRnrSearchText} placeholder="Search lead name..." />
-    </View>
-  );
-  const rnrColumns: WebColumn<RnrRow>[] = [
-    { key: "total", width: 110, header: "Total Leads", render: () => <CellText strong>{rnrTotal ?? "—"}</CellText> },
-    { key: "perDay", width: 170, header: "Avg Call Back Initiation Per Lead / Day", render: () => <CellText>{rnr?.callsPerLeadPerDay == null ? "—" : formatAverage(rnr.callsPerLeadPerDay)}</CellText> },
-    { key: "beforeDead", width: 160, header: "Avg Calling Per Lead before dead", render: () => <CellText>{rnr?.callsBeforeDead == null ? "—" : formatAverage(rnr.callsBeforeDead)}</CellText> },
-    { key: "date", width: 150, header: "Date", render: () => (rnrDate ? <CellText>{formatDateTime(rnrDate)}</CellText> : <CellText faint>—</CellText>) },
-    { key: "ai", width: 110, header: "AI Notes", render: () => <CellText faint>—</CellText> }
-  ];
-
   return (
     <>
       <StickyScrollView
@@ -379,7 +336,6 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
           footer={<Pager {...propPg.pagerProps} layout="table" />}
         />
 
-        <WebTable toolbar={rnrToolbar} columns={rnrColumns} rows={[{ id: "rnr" }]} rowKey={r => r.id} />
         <Text style={styles.foot}>{`${rangeLabel} · Data Calling leads aren't counted here, same as the website.`}</Text>
       </StickyScrollView>
 
@@ -442,7 +398,5 @@ const styles = StyleSheet.create({
   emptyBox: { alignItems: "center", gap: 4 },
   emptyTitle: { fontSize: 14, fontWeight: "600", color: colors.textMid },
   muted: { fontSize: 12, color: colors.textFaint, textAlign: "center" },
-  rnrHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#F1F5F9" },
-  rnrTitle: { fontSize: 15, fontWeight: "700", color: colors.text },
   foot: { fontSize: 11.5, color: colors.textFaint, textAlign: "center", marginTop: 2 }
 });

@@ -8,6 +8,7 @@ const NAVY = "#1E2A5A"; // website menu icon colour
 
 const EXTRA = {
   agent: require("../../assets/icons/agent-avatar.png"),
+  calendar: require("../../assets/nav/calendar.png"),
   notes: require("../../assets/icons/notes-add.png")
 };
 
@@ -20,7 +21,7 @@ export default function WebIcon({ name, size = 14, color, style }: { name: WebIc
   }
   const src = name === "notes" ? EXTRA.notes
     : name === "properties" ? NAV_ICONS.Properties
-    : name === "calendar" ? NAV_ICONS.Calendar
+    : name === "calendar" ? EXTRA.calendar
     : name === "campaigns" ? NAV_ICONS.Campaigns
     : NAV_ICONS["Call Log"];
   return <Image source={src} style={[{ width: size, height: size, tintColor: color ?? NAVY }, style]} resizeMode="contain" />;

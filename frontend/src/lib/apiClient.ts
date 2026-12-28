@@ -709,11 +709,9 @@ export function apiGetDistinctCampaigns(filters: LeadListFilters = {}): Promise<
 }
 
 // Numbers a few pages used to count from the full lead list (leadPageCounts.ts),
-// over the caller's own Leads-page leads. `search`: RNR Analysis' name search.
-export function apiGetLeadPageCounts<P extends LeadPageCountsPart>(part: P, search?: string): Promise<LeadPageCounts[P]> {
-  const params = new URLSearchParams({ part });
-  if (search) params.set("search", search);
-  const path = `/api/v1/leads/page-counts?${params.toString()}`;
+// over the caller's own Leads-page leads.
+export function apiGetLeadPageCounts<P extends LeadPageCountsPart>(part: P): Promise<LeadPageCounts[P]> {
+  const path = `/api/v1/leads/page-counts?part=${part}`;
   return cachedRead(path, LEAD_AREAS, () => request<LeadPageCounts[P]>(path));
 }
 
@@ -777,11 +775,6 @@ function analyticsParams(filters: LeadAnalyticsStatsFilters & { assignedAgentId?
 
 export function apiGetLeadAnalyticsPropertyStats(filters: LeadAnalyticsStatsFilters & { assignedAgentId?: string[] } = {}): Promise<PropertyAnalyticsStats[]> {
   return request<PropertyAnalyticsStats[]>(`/api/v1/leads/analytics-stats-by-property${analyticsParams(filters)}`);
-}
-
-/** RNR Analysis averages from the Call button's records (null = nothing to average yet). */
-export function apiGetRnrCallAverages(filters: LeadAnalyticsStatsFilters & { assignedAgentId?: string[] } = {}): Promise<{ callsPerLeadPerDay: number | null; callsBeforeDead: number | null }> {
-  return request(`/api/v1/leads/rnr-call-averages${analyticsParams(filters)}`);
 }
 
 export interface AgentReportStats {
@@ -2098,86 +2091,6 @@ export function apiCreateNotificationStreamTicket(): Promise<{ ticket: string }>
 export function buildNotificationStreamUrl(ticket: string, deviceLabel?: string): string {
   const base = `${API_BASE_URL}/api/v1/notifications/stream?ticket=${encodeURIComponent(ticket)}`;
   return deviceLabel ? `${base}&deviceLabel=${encodeURIComponent(deviceLabel)}` : base;
-}
-
-// --- Calendar events ---
-export interface ApiCalendarEventRow {
-  id: string;
-  system: "CRM" | "HRMS" | "FINANCE" | "ADMIN";
-  event_type: string;
-  title: string;
-  event_date: string;
-  event_time: string | null;
-  description: string | null;
-  lead_id: string | null;
-  created_by_id: string | null;
-  created_by_name: string | null;
-  amount: string | null;
-  attendee_names: string[];
-}
-export function apiListCalendarEvents(): Promise<ApiCalendarEventRow[]> {
-  return request<ApiCalendarEventRow[]>("/api/v1/calendar-events");
-}
-
-// Real server-side range fetch for the CRM/Admin calendar pages' own month
-// grid — a calendar UI naturally scopes by "the range currently on screen"
-// rather than a generic page/pageSize, so dateFrom/dateTo (plain YYYY-MM-DD,
-// same convention as leads) is the primary filter here; page/pageSize is
-// just the backend's secondary safety cap (see calendar-events.routes.ts).
-// AppContext's own bulk apiListCalendarEvents() above is untouched — every
-// other consumer (HRMS/Finance calendars, dashboards) keeps reading the full
-// array from context.
-export interface CalendarEventListFilters {
-  dateFrom?: string;
-  dateTo?: string;
-}
-
-export interface CalendarEventsPageResult {
-  rows: ApiCalendarEventRow[];
-  page: number;
-  pageSize: number;
-  totalCount: number;
-  totalPages: number;
-}
-
-export async function apiListCalendarEventsPage(
-  page: number,
-  pageSize: number,
-  filters: CalendarEventListFilters = {}
-): Promise<CalendarEventsPageResult> {
-  const params = new URLSearchParams();
-  params.set("page", String(page));
-  params.set("pageSize", String(pageSize));
-  if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
-  if (filters.dateTo) params.set("dateTo", filters.dateTo);
-  const { data, meta } = await requestWithMeta<ApiCalendarEventRow>(`/api/v1/calendar-events?${params.toString()}`);
-  return {
-    rows: data,
-    page: meta?.page ?? page,
-    pageSize: meta?.pageSize ?? pageSize,
-    totalCount: meta?.totalCount ?? data.length,
-    totalPages: meta?.totalPages ?? 1
-  };
-}
-
-export interface CreateCalendarEventApiInput {
-  system: "CRM" | "HRMS" | "FINANCE" | "ADMIN";
-  eventType: "SITE_VISIT" | "FOLLOWUP" | "BOOKING" | "EOI" | "HOLIDAY" | "ABSENCE" | "ADMIN_EVENT" | "PAYMENT_REMINDER" | "TASK";
-  title: string;
-  date: string;
-  time?: string;
-  description?: string;
-  leadId?: string;
-  amount?: number;
-  attendeeUserIds?: string[];
-}
-
-export function apiCreateCalendarEvent(input: CreateCalendarEventApiInput): Promise<ApiCalendarEventRow> {
-  return request<ApiCalendarEventRow>("/api/v1/calendar-events", { method: "POST", body: JSON.stringify(input) });
-}
-
-export function apiDeleteCalendarEvent(eventId: string): Promise<{ deleted: boolean }> {
-  return request<{ deleted: boolean }>(`/api/v1/calendar-events/${eventId}`, { method: "DELETE" });
 }
 
 // --- Ad spend ---

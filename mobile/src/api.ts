@@ -696,20 +696,6 @@ export async function apiListAllProperties(kind: "LEADS" | "DATA_CALLING" = "LEA
   });
 }
 
-export interface CreateCalendarEventInput {
-  system: "CRM";
-  eventType: "SITE_VISIT" | "FOLLOWUP" | "BOOKING" | "EOI";
-  title: string;
-  date: string;
-  time?: string;
-  description?: string;
-  leadId?: string;
-}
-
-export function apiCreateCalendarEvent(input: CreateCalendarEventInput): Promise<unknown> {
-  return request("/api/v1/calendar-events", { method: "POST", body: JSON.stringify(input) });
-}
-
 export interface CreateLeadInput {
   name: string;
   phone: string;
@@ -756,9 +742,6 @@ export function apiGetLeadAnalyticsStats(f: AnalyticsFilters): Promise<AgentAnal
 }
 export function apiGetLeadAnalyticsPropertyStats(f: AnalyticsFilters): Promise<PropertyAnalyticsStats[]> {
   return request<PropertyAnalyticsStats[]>(`/api/v1/leads/analytics-stats-by-property${analyticsQuery(f)}`);
-}
-export function apiGetRnrCallAverages(f: AnalyticsFilters): Promise<{ callsPerLeadPerDay: number | null; callsBeforeDead: number | null }> {
-  return request(`/api/v1/leads/rnr-call-averages${analyticsQuery(f)}`);
 }
 
 // ---------- Settings (website settings/page.tsx; Admin only) ----------

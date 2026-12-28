@@ -48,7 +48,7 @@ export default function SalesPendingTasksTable({
   onViewLead: (leadId: string) => void;
   // Passes the full task row (not just leadId) — the caller's scheduler
   // popup (RNR/Call Back/Followup/Site Visit Scheduled) needs the lead's
-  // name/phone to build its notification/calendar event.
+  // name/phone to build its notification.
   onStatusChange: (task: PendingTask, status: LeadStatus) => void;
   isLoading?: boolean;
   title?: string;

@@ -31,7 +31,6 @@ import PropertyDetailScreen from "./src/screens/PropertyDetailScreen";
 import PropertyFormScreen from "./src/screens/PropertyFormScreen";
 import type { PropertyKind } from "./src/apiProperties";
 import CallLogScreen from "./src/screens/CallLogScreen";
-import CalendarScreen from "./src/screens/CalendarScreen";
 import ReportsScreen, { ReportsTab } from "./src/screens/ReportsScreen";
 import ReportDetailScreen from "./src/screens/ReportDetailScreen";
 import type { ReportDetail } from "./src/reportDetail";
@@ -85,7 +84,7 @@ type Inner =
   | { name: "stAddPayment"; preset?: StBrokerageRow };
 
 // Sections built so far; the rest show "coming soon".
-const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Calendar", "Reports", "Organization", "Team Activity", "Sales PNL"];
+const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Reports", "Organization", "Team Activity", "Sales PNL"];
 
 // Live refresh (website useLiveRefresh): each page reloads only for the areas
 // it shows, the same areas as its website page (src/liveUpdates.ts).
@@ -95,7 +94,6 @@ const SECTION_TOPICS: Partial<Record<NavName, DataTopic[]>> = {
   "Data Calling": ["leads"],
   Campaigns: ["leads", "adspend"],
   "Call Log": ["calllog"],
-  Calendar: ["calendar", "followups"],
   Reports: ["leads", "followups"]
 };
 // Back in the app after this long: reload, so "today" and the numbers are current.
@@ -448,7 +446,6 @@ export default function App() {
               </Page>
             )}
             {section === "Call Log" && <Page hidden={!!top}><CallLogScreen user={user} refreshKey={sectionKey} onOpenLead={openLead} /></Page>}
-            {section === "Calendar" && <Page hidden={!!top}><CalendarScreen user={user} refreshKey={sectionKey} onOpenLead={openLead} /></Page>}
             {section === "Reports" && (
               <Page hidden={!!top}>
                 <ReportsScreen
