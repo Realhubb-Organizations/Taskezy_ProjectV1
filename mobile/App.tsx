@@ -3,6 +3,7 @@
 // website already uses.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, StyleSheet, Text, View } from "react-native";
+import { openHrms } from "./src/hrms";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { apiGetLeadStats, apiGetMe, apiGetPendingTasks, apiLogout, ApiFullUser, ApiRequestError, ApiUser, clearSession, LeadListFilters, loadAccessToken, refreshAccessToken, setSessionExpiredHandler } from "./src/api";
@@ -178,6 +179,10 @@ export default function App() {
     setInner([]);
     setSection("Dashboard");
     setUser(toSessionUser(apiUser));
+    // Sign-in answers don't say whether HRMS is open to this person; /auth/me does.
+    if (apiUser.can_open_hrms === undefined) {
+      apiGetMe().then(me => setUser(prev => (prev && prev.id === me.id ? toSessionUser(me) : prev))).catch(() => {});
+    }
   }, []);
 
   // Restore the session on launch: a saved token, or the refresh cookie.
@@ -308,6 +313,7 @@ export default function App() {
   // so Back returns to the Dashboard (its ?from=notifications rule).
   const openNotification = (t: NotificationTarget) => {
     setMenuOpen(false);
+    if (t.kind === "hrms") { openHrms(); return; }
     if (user && !hasCrmAccess(user)) return;
     if (t.kind === "lead") { setSection("Dashboard"); setInner([{ name: "leadDetail", id: t.leadId }]); }
     else if (t.kind === "alertLeads") { setSection("Dashboard"); setInner([{ name: "alertLeads", detail: t.detail }]); }

@@ -37,7 +37,8 @@
           "sounds": [
             "./assets/sounds/leads.mp3",
             "./assets/sounds/reminder.mp3",
-            "./assets/sounds/activity.mp3"
+            "./assets/sounds/activity.mp3",
+            "./assets/sounds/hrms.mp3"
           ]
         }
       ]

@@ -15,6 +15,8 @@ export interface SessionUser {
   department: string | null;
   /** May see campaign information on Leads and Reports — the server's fixed list (config/campaignAccess.ts). */
   canViewCampaigns: boolean;
+  /** May open HRMS (Dastak): the server's answer on /auth/me. */
+  canOpenHrms: boolean;
 }
 
 export function toSessionUser(u: ApiUser): SessionUser {
@@ -25,7 +27,8 @@ export function toSessionUser(u: ApiUser): SessionUser {
     role: u.role,
     roleType: u.role_type === "MANAGER" ? "Manager" : u.role_type === "MEMBER" ? "Member" : undefined,
     department: u.department,
-    canViewCampaigns: u.can_view_campaigns ?? false
+    canViewCampaigns: u.can_view_campaigns ?? false,
+    canOpenHrms: u.can_open_hrms ?? false
   };
 }
 

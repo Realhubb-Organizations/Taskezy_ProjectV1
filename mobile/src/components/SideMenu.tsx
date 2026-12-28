@@ -3,13 +3,14 @@
 import React from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { IndianRupee, LogOut, X } from "lucide-react-native";
+import { IndianRupee, LogOut, Target, X } from "lucide-react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import AnimatedLogo from "./AnimatedLogo";
 import { useNetworkState } from "expo-network";
 import { SessionUser } from "../helpers";
 import { crmMenuItems, financeMenuItems, NAV_ICONS, NavName, STATIC_NAV_ICONS, staticMenuItems } from "../nav";
 import { colors } from "../theme";
+import { openHrms } from "../hrms";
 
 export default function SideMenu({
   open,
@@ -59,6 +60,13 @@ export default function SideMenu({
           </View>
 
           <ScrollView style={styles.nav}>
+            {/* Website's HRMS row above the groups: Dastak, opened signed in, for whom the server allows. */}
+            {user.canOpenHrms && (
+              <Pressable onPress={() => { onClose(); openHrms(); }} style={[styles.item, styles.hrmsItem]} accessibilityLabel="Open HRMS">
+                <Target size={17} color={colors.navIcon} />
+                <Text style={styles.itemText}>HRMS</Text>
+              </Pressable>
+            )}
             {crmMenuItems(user).length > 0 && <Text style={styles.groupLabel}>CRM</Text>}
             {crmMenuItems(user).map(name => {
               const isActive = name === active;
@@ -109,6 +117,7 @@ export default function SideMenu({
 }
 
 const styles = StyleSheet.create({
+  hrmsItem: { marginBottom: 8 },
   wrap: { flex: 1, flexDirection: "row" },
   drawer: { width: "82%", maxWidth: 288, backgroundColor: colors.white, padding: 20 },
   backdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.4)" },

@@ -9,12 +9,14 @@ import { request } from "./api";
 import { apiGetNotification } from "./apiNotifications";
 import { notificationTarget, NotificationTarget } from "./notificationTarget";
 
-// Same channel ids the server picks per category (push.service.ts). CRM only,
-// so the HRMS / Finance channels aren't created here.
+// Same channel ids the server picks per category (push.service.ts). HRMS
+// carries Dastak's alerts (leave decided, payslip sent…, Dastak ADR 0050): a
+// push for a channel that doesn't exist may never show. No Finance channel yet.
 const CHANNELS = [
   { id: "leads", name: "New Leads", sound: "leads.mp3" },
   { id: "reminder", name: "Reminders", sound: "reminder.mp3" },
-  { id: "activity", name: "Activity Alerts", sound: "activity.mp3" }
+  { id: "activity", name: "Activity Alerts", sound: "activity.mp3" },
+  { id: "hrms", name: "HRMS", sound: "hrms.mp3" }
 ];
 
 let pushToken: string | null = null;
@@ -55,10 +57,16 @@ export function startPush(onOpen: (t: NotificationTarget) => void): () => void {
       if (status !== "granted") status = (await Notifications.requestPermissionsAsync()).status;
       if (status !== "granted") return;
       for (const ch of CHANNELS) {
-        await Notifications.setNotificationChannelAsync(ch.id, {
-          name: ch.name, sound: ch.sound, importance: Notifications.AndroidImportance.HIGH,
+        const channel = {
+          name: ch.name, importance: Notifications.AndroidImportance.HIGH,
           lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC
-        }).catch(() => {});
+        };
+        // A build whose native project predates a sound (app.json "sounds",
+        // copied in by expo prebuild) still gets the channel, with the phone's
+        // default sound: a push for a missing channel may never show.
+        await Notifications.setNotificationChannelAsync(ch.id, { ...channel, sound: ch.sound })
+          .catch(() => Notifications.setNotificationChannelAsync(ch.id, channel))
+          .catch(() => {});
       }
       const { data } = await Notifications.getDevicePushTokenAsync();
       if (session !== pushSession) return; // signed out meanwhile

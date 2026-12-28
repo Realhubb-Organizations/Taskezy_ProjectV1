@@ -22,7 +22,7 @@ import { colors } from "../theme";
 // refreshes, like the website's 30s visibility safety net.
 const STALE_AFTER_MS = 30_000;
 
-type GroupKey = "new-leads" | "reminders" | "activity";
+type GroupKey = "new-leads" | "reminders" | "activity" | "hrms";
 const GROUPS: {
   key: GroupKey;
   label: string;
@@ -33,8 +33,13 @@ const GROUPS: {
 }[] = [
   { key: "new-leads", label: "New Leads", emptyText: "No new leads right now.", filters: { system: "CRM", category: ["NEW_LEAD"] }, matches: n => n.system === "CRM" && n.category === "NEW_LEAD", count: g => g.newLeads },
   { key: "reminders", label: "Reminder Alerts", emptyText: "No reminders scheduled.", filters: { system: "CRM", category: ["REMINDER"] }, matches: n => n.system === "CRM" && n.category === "REMINDER", count: g => g.reminders },
-  { key: "activity", label: "Activity Alerts", emptyText: "No other alerts.", filters: { system: "CRM", excludeCategory: ["NEW_LEAD", "REMINDER"] }, matches: n => n.system === "CRM" && n.category !== "NEW_LEAD" && n.category !== "REMINDER", count: g => g.activity }
+  { key: "activity", label: "Activity Alerts", emptyText: "No other alerts.", filters: { system: "CRM", excludeCategory: ["NEW_LEAD", "REMINDER"] }, matches: n => n.system === "CRM" && n.category !== "NEW_LEAD" && n.category !== "REMINDER", count: g => g.activity },
+  // Dastak's alerts (Dastak ADR 0050). Shown only when there are some, so CRM-only people see no empty tab.
+  { key: "hrms", label: "HRMS", emptyText: "No HRMS notifications.", filters: { system: "HRMS" }, matches: n => n.system === "HRMS", count: g => g.hrms }
 ];
+
+/** Systems whose unread alerts count on the bell's badge. */
+const BADGE_SYSTEMS = ["CRM", "HRMS"] as const;
 
 export function categoryIcon(category: string) {
   switch (category) {
@@ -97,8 +102,9 @@ export default function NotificationBell({ onOpenLead, onNavigate }: {
     if (event === "local-read") {
       // Opened here or from the pop-up banner.
       const row = data as ApiNotificationRow;
-      if (!row.read && row.system === "CRM") {
-        setCounts(prev => prev && { ...prev, unreadBySystem: { ...prev.unreadBySystem, CRM: Math.max(0, prev.unreadBySystem.CRM - 1) } });
+      if (!row.read && (row.system === "CRM" || row.system === "HRMS")) {
+        const system = row.system;
+        setCounts(prev => prev && { ...prev, unreadBySystem: { ...prev.unreadBySystem, [system]: Math.max(0, prev.unreadBySystem[system] - 1) } });
       }
       setRows(prev => prev.map(r => (r.id === row.id ? { ...r, read: true } : r)));
       return;
@@ -166,7 +172,9 @@ export default function NotificationBell({ onOpenLead, onNavigate }: {
   };
 
   const confirmClearAll = () => {
-    Alert.alert("Clear Notifications", "Clear all your CRM notifications? This cannot be undone.", [
+    // Clears the system of the tab that is open: CRM, or HRMS on the HRMS tab.
+    const system = group.filters.system ?? "CRM";
+    Alert.alert("Clear Notifications", `Clear all your ${system} notifications? This cannot be undone.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Clear all",
@@ -175,7 +183,7 @@ export default function NotificationBell({ onOpenLead, onNavigate }: {
           setClearing(true);
           setClearError("");
           try {
-            await apiClearNotifications("CRM");
+            await apiClearNotifications(system);
             setRows([]);
             setTotalCount(0);
             setPage(1);
@@ -190,7 +198,8 @@ export default function NotificationBell({ onOpenLead, onNavigate }: {
     ]);
   };
 
-  const unread = counts?.unreadBySystem.CRM ?? 0;
+  const unread = counts ? BADGE_SYSTEMS.reduce((sum, system) => sum + counts.unreadBySystem[system], 0) : 0;
+  const shownGroups = GROUPS.filter(g => g.key !== "hrms" || groupKey === "hrms" || (counts?.groups.hrms ?? 0) > 0);
 
   return (
     <>
@@ -214,7 +223,7 @@ export default function NotificationBell({ onOpenLead, onNavigate }: {
 
           <View style={styles.tabsWrap}>
             <View style={styles.tabs}>
-              {GROUPS.map(g => {
+              {shownGroups.map(g => {
                 const count = counts ? g.count(counts.groups) : 0;
                 const active = g.key === groupKey;
                 return (
