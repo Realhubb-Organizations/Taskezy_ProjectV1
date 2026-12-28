@@ -3,7 +3,7 @@
 // the same leads. The server sends raw counts; what each page shows is
 // worked out here, the same way the page used to.
 
-export type LeadPageCountsPart = "sources" | "meta" | "properties" | "rnr" | "agents";
+export type LeadPageCountsPart = "sources" | "meta" | "properties" | "agents";
 
 /** Leads per source (else campaign); `first` = where it first shows in the lead list. */
 export interface LeadSourceCount { label: string | null; count: number; first: number }
@@ -16,8 +16,6 @@ export interface LeadPageCounts {
   meta: { pages: MetaPageCount[]; days: LeadDayCount[] };
   /** Each property's lead sources (else campaigns). */
   properties: { property: string; label: string }[];
-  /** RNR leads and the latest activity among them. */
-  rnr: { total: number; latestAt: string | null };
   /** Everyone holding leads. */
   agents: string[];
 }

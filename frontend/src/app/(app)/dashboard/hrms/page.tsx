@@ -1,12 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useApp, AttendanceRecord, TimesheetLog, CalendarEventType, mapApiTimesheetToFrontend, mapApiAttendanceToFrontend } from "@/context/AppContext";
+import { useApp, AttendanceRecord, TimesheetLog, mapApiTimesheetToFrontend, mapApiAttendanceToFrontend } from "@/context/AppContext";
 import { apiListTimesheetsPage, apiListAttendancePage } from "@/lib/apiClient";
 import { useSearchParams } from "next/navigation";
 import { useDialog } from "@/components/ui/DialogProvider";
-import MonthCalendar from "@/components/calendar/MonthCalendar";
-import AddCalendarEventModal from "@/components/calendar/AddCalendarEventModal";
 import TablePagination from "@/components/ui/TablePagination";
 import { LineSkeleton, TableRowsSkeleton, CardListSkeleton } from "@/components/ui/Skeletons";
 import {
@@ -24,8 +22,7 @@ import {
   Filter,
   CheckCircle,
   MapPin,
-  ShieldCheck,
-  CalendarDays
+  ShieldCheck
 } from "lucide-react";
 import { todayIso } from "@/components/ui/DateRangePicker";
 
@@ -41,8 +38,6 @@ export default function HRMSPage() {
     submitRegularization,
     approveRegularization,
     rejectRegularization,
-    calendarEvents,
-    addCalendarEvent,
     isDataLoading,
     manualRefreshSignal
   } = useApp();
@@ -69,13 +64,6 @@ export default function HRMSPage() {
   const [regReason, setRegReason] = useState("");
   
   const [successMsg, setSuccessMsg] = useState("");
-
-  // Calendar tab state
-  const todayStr0 = todayIso();
-  const [selectedCalDate, setSelectedCalDate] = useState<string>(todayStr0);
-  const [isAddEventOpen, setIsAddEventOpen] = useState(false);
-  const hrmsEvents = calendarEvents.filter(e => e.system === "HRMS");
-  const dayHrmsEvents = hrmsEvents.filter(e => e.date === selectedCalDate);
 
   const handleAddMember = (e: React.FormEvent) => {
     e.preventDefault();
@@ -327,15 +315,6 @@ export default function HRMSPage() {
           </button>
         )}
 
-        {isAdmin && activeTabParam === "calendar" && (
-          <button
-            onClick={() => setIsAddEventOpen(true)}
-            className="inline-flex items-center gap-1.5 bg-[#0B1E6E] hover:bg-[#081650] text-white px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-md"
-          >
-            <Plus className="h-[12.5px] w-[12.5px]" />
-            Add Event
-          </button>
-        )}
       </div>
 
       {successMsg && (
@@ -839,79 +818,6 @@ export default function HRMSPage() {
         </div>
       )}
 
-      {/* HRMS Calendar tab view */}
-      {activeTabParam === "calendar" && (
-        <div className="space-y-6 animate-fade-in">
-          <div className="flex flex-wrap gap-3">
-            {[
-              { label: "Holiday", color: "bg-rose-500" },
-              { label: "Absence", color: "bg-amber-500" },
-              { label: "Team Event", color: "bg-indigo-500" }
-            ].map(item => (
-              <div key={item.label} className="flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
-                <span className={`h-2 w-2 rounded-full ${item.color}`} />
-                {item.label}
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8">
-              <MonthCalendar
-                events={hrmsEvents}
-                selectedDate={selectedCalDate}
-                onSelectDate={setSelectedCalDate}
-                colorForEvent={(e) =>
-                  e.type === "HOLIDAY" ? "bg-rose-500" : e.type === "ABSENCE" ? "bg-amber-500" : "bg-indigo-500"
-                }
-              />
-            </div>
-
-            <div className="lg:col-span-4 glass-card p-5 rounded-2xl space-y-3">
-              <h3 className="text-xs font-bold text-slate-700 border-b border-slate-100 pb-2">
-                {new Date(selectedCalDate + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-              </h3>
-              {dayHrmsEvents.length === 0 ? (
-                <p className="text-[11px] text-slate-400 italic py-4 text-center">No holidays, absences, or events on this date.</p>
-              ) : (
-                <div className="space-y-2 max-h-[26rem] overflow-y-auto pr-1">
-                  {dayHrmsEvents.map(e => (
-                    <div key={e.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-800">{e.title}</p>
-                        <span
-                          className={`text-[8px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                            e.type === "HOLIDAY"
-                              ? "bg-rose-50 text-rose-700 border border-rose-100"
-                              : e.type === "ABSENCE"
-                              ? "bg-amber-50 text-amber-700 border border-amber-100"
-                              : "bg-indigo-50 text-indigo-700 border border-indigo-100"
-                          }`}
-                        >
-                          {e.type === "ADMIN_EVENT" ? "EVENT" : e.type}
-                        </span>
-                      </div>
-                      {e.time && <p className="text-[10px] text-slate-500 font-mono mt-1">{e.time}</p>}
-                      {e.description && <p className="text-[10px] text-slate-500 mt-1">{e.description}</p>}
-                      {e.type === "ABSENCE" && e.employeeNames && e.employeeNames.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {e.employeeNames.map((name, i) => (
-                            <span key={i} className="text-[9px] font-bold bg-white border border-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
-                              {name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {e.createdBy && <p className="text-[9px] text-slate-400 mt-1.5">Scheduled by {e.createdBy}</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 3. HR Dashboard tab view */}
       {activeTabParam === "dashboard" && (
         <div className="space-y-6 animate-fade-in">
@@ -1113,30 +1019,6 @@ export default function HRMSPage() {
         </>
       )}
 
-      {/* Add HRMS Calendar Event Modal */}
-      <AddCalendarEventModal
-        isOpen={isAddEventOpen}
-        onClose={() => setIsAddEventOpen(false)}
-        heading="Add HRMS Calendar Event"
-        typeOptions={[
-          { value: "ADMIN_EVENT" as CalendarEventType, label: "Team Event" },
-          { value: "HOLIDAY" as CalendarEventType, label: "Company Holiday" }
-        ]}
-        onSubmit={(data) => {
-          addCalendarEvent({
-            system: "HRMS",
-            type: data.type,
-            title: data.title,
-            date: data.date,
-            time: data.time,
-            description: data.description,
-            createdBy: currentUser?.name
-          });
-          setIsAddEventOpen(false);
-          setSuccessMsg("Event added to the company HRMS calendar for all members.");
-          setTimeout(() => setSuccessMsg(""), 5000);
-        }}
-      />
     </div>
   );
 }

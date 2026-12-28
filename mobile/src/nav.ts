@@ -7,7 +7,7 @@ import { hasSalesTrackerAccess } from "./salesTracker";
 
 export type CrmNavName =
   | "Dashboard" | "Properties" | "Leads" | "Campaigns" | "Data Calling"
-  | "Call Log" | "Calendar" | "Settings" | "Reports";
+  | "Call Log" | "Settings" | "Reports";
 // The website's static sidebar links below the groups (layout.tsx staticBottomLinks).
 export type StaticNavName = "Organization" | "Team Activity";
 // Finance group: only the Sales Tracker, for its named accounts (salesTracker.ts).
@@ -21,7 +21,6 @@ export const NAV_ICONS: Record<CrmNavName, ImageSourcePropType> = {
   Campaigns: require("../assets/nav/campaigns.png"),
   "Data Calling": require("../assets/nav/data-calling.png"),
   "Call Log": require("../assets/nav/call-log.png"),
-  Calendar: require("../assets/nav/calendar.png"),
   Settings: require("../assets/nav/settings.png"),
   Reports: require("../assets/nav/reports.png")
 };
@@ -32,7 +31,7 @@ export const STATIC_NAV_ICONS: Record<StaticNavName, LucideIcon> = {
   "Team Activity": Radio
 };
 
-const CRM_ITEMS: CrmNavName[] = ["Dashboard", "Properties", "Leads", "Campaigns", "Data Calling", "Call Log", "Calendar", "Settings", "Reports"];
+const CRM_ITEMS: CrmNavName[] = ["Dashboard", "Properties", "Leads", "Campaigns", "Data Calling", "Call Log", "Settings", "Reports"];
 
 // Website checkUserAccess on the CRM group's base link: the whole CRM group
 // (Properties and Reports too) is for Admin or the SALES department only.
@@ -66,8 +65,8 @@ export function staticMenuItems(user: SessionUser): StaticNavName[] {
   return items.filter(n => n !== "Team Activity" || isAdmin(user));
 }
 
-// Bottom bar: 2 left, Dashboard in the middle, 2 right. Properties and
-// Calendar stay in the ☰ menu only. Campaigns is Admin-only, so everyone
+// Bottom bar: 2 left, Dashboard in the middle, 2 right. Properties
+// stays in the ☰ menu only. Campaigns is Admin-only, so everyone
 // else gets Call Log in that slot.
 export function bottomBarItems(user: SessionUser): { left: CrmNavName[]; right: CrmNavName[] } {
   const allowed = new Set(crmMenuItems(user));

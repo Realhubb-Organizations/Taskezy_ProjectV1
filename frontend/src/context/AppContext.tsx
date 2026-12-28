@@ -52,9 +52,6 @@ import {
   apiMarkNotificationRead,
   apiMarkAllNotificationsRead,
   apiClearNotifications,
-  apiListCalendarEvents,
-  apiCreateCalendarEvent,
-  apiDeleteCalendarEvent,
   apiTriggerAdSpendSync,
   ApiAdSpendSyncTriggerResult,
   apiListMetaConnections,
@@ -79,7 +76,6 @@ import {
   ApiReimbursementRow,
   ApiInvoiceRow,
   ApiNotificationRow,
-  ApiCalendarEventRow,
   ApiTimesheetRow,
   ApiTenantSettings,
   ApiRequestError,
@@ -482,31 +478,6 @@ export interface Notification {
 const LEAD_ACTIVITY_CATEGORIES: NotificationCategory[] = ["REMINDER", "MISSED_SLA", "GENERAL", "REASSIGNMENT", "KYC"];
 const isLeadActivity = (n: Notification) => !!n.leadId && LEAD_ACTIVITY_CATEGORIES.includes(n.category);
 
-export type CalendarEventType =
-  | "SITE_VISIT"
-  | "FOLLOWUP"
-  | "BOOKING"
-  | "EOI"
-  | "HOLIDAY"
-  | "ABSENCE"
-  | "ADMIN_EVENT"
-  | "PAYMENT_REMINDER"
-  | "TASK";
-
-export interface CalendarEvent {
-  id: string;
-  system: SystemType; // CRM | HRMS | FINANCE (ADMIN aggregates, never a creation target)
-  type: CalendarEventType;
-  title: string;
-  date: string; // YYYY-MM-DD
-  time?: string; // HH:mm optional
-  description?: string;
-  leadId?: string; // CRM: opens the Lead Detail Drawer directly
-  employeeNames?: string[]; // HRMS ABSENCE: which employees were out that day
-  createdBy?: string; // HRMS ADMIN_EVENT: who scheduled it
-  amount?: number; // FINANCE: reminder/task amount
-}
-
 interface AppState {
   // Subscription Settings
   adminSeats: number;
@@ -566,7 +537,6 @@ interface AppState {
   timesheets: TimesheetLog[];
   invoices: Invoice[];
   notifications: Notification[];
-  calendarEvents: CalendarEvent[];
   // Set once the native call-state plugin reports a call ended (and
   // restored on session start if one was left unresolved by a force-quit)
   // — non-null blocks the whole app behind CallFeedbackGate until
@@ -728,10 +698,7 @@ interface AppActions {
   markAllNotificationsRead: (system?: SystemType) => void;
   clearNotifications: (system?: SystemType) => Promise<void>;
 
-  // Calendar actions
-  addCalendarEvent: (event: Omit<CalendarEvent, "id">) => void;
   addFollowupCall: (input: { scheduledAt: string; leadId?: string; leadName: string; phone?: string; callType: "CALLBACK" | "MEETING" | "SITE_VISIT"; assignedToName: string; rescheduleReason?: string; logActivity?: boolean }) => Promise<void>;
-  deleteCalendarEvent: (id: string) => void;
 }
 
 const AppContext = createContext<(AppState & AppActions) | undefined>(undefined);
@@ -810,7 +777,7 @@ export function mapApiLeadToFrontendLead(row: ApiLeadRow): Lead {
 
 // Exported so the Settings "Manage Users" table's server-paginated fetch can
 // map its own directly-fetched page without duplicating this logic — same
-// convention as mapApiLeadToFrontendLead/mapApiCalendarEventToFrontend above.
+// convention as mapApiLeadToFrontendLead above.
 // Every other users consumer (dropdowns, name resolution, this file's own
 // bulk load) still goes through the full-array AppContext load.
 export function mapApiUserDirectoryEntryToFrontendUser(row: ApiUserDirectoryEntry): User {
@@ -968,27 +935,6 @@ export function mapApiNotificationToFrontend(row: ApiNotificationRow): Notificat
   };
 }
 
-// Exported so the CRM/Admin calendar pages' server-range-fetched pages can
-// map their own directly-fetched rows without duplicating this logic — same
-// convention as mapApiLeadToFrontendLead above. Every other calendar
-// consumer (HRMS/Finance pages, this file's own bulk load) still goes
-// through the full-array AppContext load.
-export function mapApiCalendarEventToFrontend(row: ApiCalendarEventRow): CalendarEvent {
-  return {
-    id: row.id,
-    system: row.system,
-    type: row.event_type as CalendarEventType,
-    title: row.title,
-    date: row.event_date.slice(0, 10),
-    time: row.event_time || undefined,
-    description: row.description || undefined,
-    leadId: row.lead_id || undefined,
-    employeeNames: row.attendee_names.length > 0 ? row.attendee_names : undefined,
-    createdBy: row.created_by_name || undefined,
-    amount: row.amount ? Number(row.amount) : undefined
-  };
-}
-
 const TIMESHEET_STATUS_MAP: Record<string, TimesheetLog["status"]> = {
   FULL_DAY: "Full Day", HALF_DAY: "Half Day", REGULARIZATION_PENDING: "Regularization Pending", REGULARIZED: "Regularized"
 };
@@ -1091,7 +1037,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [timesheets, setTimesheets] = useState<TimesheetLog[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   // Kept when its agent signs out, so signing out is no way around the form, but
   // shown only to that agent (never over the sign-in page or to the next person).
   const [openCallAttempt, setPendingCallAttempt] = useState<ApiCallAttemptRow | null>(null);
@@ -1131,7 +1076,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setReimbursements([]);
     setTimesheets([]);
     setInvoices([]);
-    setCalendarEvents([]);
     setTenantSettings(null);
     setMetaConnected(false);
     setIsDataLoading(true);
@@ -1160,21 +1104,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // a 500 or 429 on resale units — used to throw away EVERY list and
       // show the whole CRM as empty. Now only that list stays empty.
       // HRMS/Finance lists are skipped entirely while CRM_ONLY_MODE hides
-      // those modules (5 fewer requests on every load) — invoices and
-      // calendar events included: their only reachable consumers are
-      // dashboard/finance and dashboard/hrms, both Access-Denied while
-      // CRM_ONLY_MODE is on (see layout.tsx's checkUserAccess), and the
-      // real calendar pages (crm/calendar, admin/calendar) already fetch
-      // their own date-range data instead of reading this bulk array.
-      // Flipping CRM_ONLY_MODE back to false restores all five automatically.
+      // those modules (4 fewer requests on every load) — invoices
+      // included: their only reachable consumer is dashboard/finance,
+      // Access-Denied while CRM_ONLY_MODE is on (see layout.tsx's
+      // checkUserAccess). Flipping CRM_ONLY_MODE back to false restores all four.
       const skip = <T,>(empty: T) => Promise.resolve(empty);
-      const [usersR, propertiesR, attendanceR, reimbursementsR, invoicesR, calendarR, timesheetsR, tenantR] = await Promise.allSettled([
+      const [usersR, propertiesR, attendanceR, reimbursementsR, invoicesR, timesheetsR, tenantR] = await Promise.allSettled([
         apiListUsers(),
         apiListProperties(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListAttendance>>) : apiListAttendance(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListReimbursements>>) : apiListReimbursements(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListInvoices>>) : apiListInvoices(),
-        CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListCalendarEvents>>) : apiListCalendarEvents(),
         CRM_ONLY_MODE ? skip([] as Awaited<ReturnType<typeof apiListTimesheets>>) : apiListTimesheets(),
         apiGetTenantSettings()
       ]);
@@ -1189,7 +1129,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       use(attendanceR, "attendance", v => setAttendanceRecords(v.map(mapApiAttendanceToFrontend)));
       use(reimbursementsR, "reimbursements", v => setReimbursements(v.map(mapApiReimbursementToFrontend)));
       use(invoicesR, "invoices", v => setInvoices(v.map(mapApiInvoiceToFrontend)));
-      use(calendarR, "calendar events", v => setCalendarEvents(v.map(mapApiCalendarEventToFrontend)));
       use(timesheetsR, "timesheets", v => setTimesheets(v.map(mapApiTimesheetToFrontend)));
       use(tenantR, "tenant settings", v => setTenantSettings(mapApiTenantSettingsToFrontend(v)));
       // The CRM can't work without the team list — flag it so pages can say so.
@@ -1465,7 +1404,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Bumped only by triggerManualRefresh (pull-to-refresh) — distinct from
   // leadsChangedSignal, which is specifically about live lead-changed SSE
   // events. Any page with its own server-paginated fetch (Call Log,
-  // Properties, HRMS, Finance, Manage Users, either Calendar) should
+  // Properties, HRMS, Finance, Manage Users) should
   // list this in its fetch effect's deps so pull-to-refresh actually
   // refetches what's on screen there too, not just the global context state
   // loadAllRealData covers.
@@ -1715,40 +1654,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(prev => prev.filter(n => system && n.system !== system));
   };
 
-  // Calendar actions
-  const addCalendarEvent = (event: Omit<CalendarEvent, "id">) => {
-    const newEvent: CalendarEvent = {
-      ...event,
-      id: `cal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    };
-    setCalendarEvents(prev => [newEvent, ...prev]);
-
-    if (isApiSessionActive()) {
-      const attendeeUserIds = newEvent.employeeNames
-        ?.map(name => users.find(u => u.name === name)?.id)
-        .filter((id): id is string => Boolean(id));
-
-      apiCreateCalendarEvent({
-        system: newEvent.system,
-        eventType: newEvent.type,
-        title: newEvent.title,
-        date: newEvent.date,
-        time: newEvent.time,
-        description: newEvent.description,
-        leadId: newEvent.leadId && isRealId(newEvent.leadId) ? newEvent.leadId : undefined,
-        amount: newEvent.amount,
-        attendeeUserIds: attendeeUserIds?.length ? attendeeUserIds : undefined
-      })
-        .then((created) => {
-          setCalendarEvents(prev => prev.map(e => (e.id === newEvent.id ? mapApiCalendarEventToFrontend(created) : e)));
-        })
-        .catch((err) => console.warn("Could not persist new calendar event to the database:", err));
-    }
-  };
-
-  // Writes to followup_calls alongside calendar_events (see addCalendarEvent
-  // call sites for SITE_VISIT/FOLLOWUP reminders) — the followup_calls table
-  // used to only ever contain whatever was seeded, since nothing wrote to it.
+  // Writes to followup_calls (SITE_VISIT/FOLLOWUP reminders).
   // Resolves once saved. A Schedule Call ▾ booking (logActivity) rejects on
   // failure so its dropdown can show why; other callers keep the old
   // fire-and-forget behaviour.
@@ -1770,13 +1676,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     if (input.logActivity) return saved;
     return saved.catch((err) => console.warn("Could not persist new follow-up to the database:", err));
-  };
-
-  const deleteCalendarEvent = (id: string) => {
-    setCalendarEvents(prev => prev.filter(e => e.id !== id));
-    if (isApiSessionActive() && isRealId(id)) {
-      apiDeleteCalendarEvent(id).catch((err) => console.warn("Could not delete calendar event from the database:", err));
-    }
   };
 
   // Dynamic Seat Changer
@@ -2094,32 +1993,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const dbCode = frontendStatusToDbCode(targetStatus);
     if (!dbCode) throw new Error(`"${targetStatus}" can't be saved.`);
     const seenCode = seenStatus ? frontendStatusToDbCode(seenStatus) || undefined : undefined;
-    const lead = mapApiLeadToFrontendLead(await apiUpdateLeadStatus(leadId, dbCode, undefined, seenCode));
+    await apiUpdateLeadStatus(leadId, dbCode, undefined, seenCode);
     refreshOwnTasksSoon();
     // The server deletes this lead's activity alerts on a status update; drop live copies too.
     setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
 
-    if (targetStatus === "Booked") {
-      // No invoice is created here any more: Booked only starts the Sales
-      // PNL approval, and invoices/payments live in Sales PNL.
-      addCalendarEvent({
-        system: "CRM",
-        type: "BOOKING",
-        title: `Booking Finalized — ${lead.name}`,
-        date: todayIso(),
-        description: `${lead.property || "Property"} • Sent for booking approval`,
-        leadId: lead.id
-      });
-    } else if (targetStatus === "EOI") {
-      addCalendarEvent({
-        system: "CRM",
-        type: "EOI",
-        title: `EOI Submitted — ${lead.name}`,
-        date: todayIso(),
-        description: `${lead.property || "Property"} • Expression of interest recorded.`,
-        leadId: lead.id
-      });
-    }
     // pendingTasks is only fetched when its page opens + pull-to-refresh (see that
     // effect's own comment — refetching it on every lead change anywhere in
     // the company was too expensive), so without this a task the agent just
@@ -2130,7 +2008,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Data Calling's own, independent field (migration 030) — no transition
-  // rules, no kycDocName/invoice/calendar side effects like
+  // rules, no kycDocName/invoice side effects like
   // updateLeadStatus above; a Connected result on a bulk-uploaded lead
   // graduates it out of Data Calling into the main CRM leads list.
   // Every update carries a required note, saved as the lead's note in the
@@ -2656,7 +2534,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         timesheets,
         invoices,
         notifications,
-        calendarEvents,
         pendingCallAttempt,
         recordCallEnded,
         recordWhatsAppOpened,
@@ -2720,9 +2597,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         markNotificationRead,
         markAllNotificationsRead,
         clearNotifications,
-        addCalendarEvent,
         addFollowupCall,
-        deleteCalendarEvent
       }}
     >
       {children}

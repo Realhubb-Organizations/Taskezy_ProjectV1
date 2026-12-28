@@ -42,7 +42,6 @@ import {
   Phone,
   HelpCircle,
   Video,
-  Calendar,
   PanelLeftClose,
   PanelLeftOpen,
   Radio,
@@ -108,7 +107,6 @@ const CampaignsNavIcon = navImageIcon("/nav-icons/campaigns.png", NAV_ICON_NAVY)
 const DataCallingNavIcon = navImageIcon("/nav-icons/data-calling.png", NAV_ICON_NAVY);
 // Same icon pack (Icons8), for the pages the design has no icon for.
 const CallLogNavIcon = navImageIcon("/nav-icons/call-log.png", NAV_ICON_NAVY);
-const CalendarNavIcon = navImageIcon("/nav-icons/calendar.png", NAV_ICON_NAVY);
 const SettingsNavIcon = navImageIcon("/nav-icons/settings.png", NAV_ICON_NAVY);
 const ReportsNavIcon = navImageIcon("/nav-icons/reports.png", NAV_ICON_NAVY);
 // Colour of a menu icon when its row isn't active.
@@ -123,7 +121,6 @@ const STRIP_LINE_ICONS: Record<string, React.ElementType> = {
   Campaigns: CalendarCheck2,
   "Data Calling": Users,
   "Call Log": Clock,
-  Calendar: Calendar,
   Settings: Settings,
   Reports: BarChart
 };
@@ -227,11 +224,6 @@ function checkUserAccess(user: { role: string; email?: string; department?: stri
   // (filtered out below) or by navigating to the URL directly.
   if (path.startsWith("/dashboard/crm/campaigns")) {
     return user.role === "ADMIN";
-  }
-
-  // Calendar: admins and sales managers, not sales agents.
-  if (path.startsWith("/dashboard/crm/calendar")) {
-    return user.department === "SALES" && user.role_type === "Manager";
   }
 
   // CRM: accessible only to SALES department
@@ -514,7 +506,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     { name: "Campaigns", href: "/dashboard/crm/campaigns", activeCheck: (p: string) => p.startsWith("/dashboard/crm/campaigns"), icon: CampaignsNavIcon },
     { name: "Data Calling", href: "/dashboard/crm/data-calling", activeCheck: (p: string) => p.startsWith("/dashboard/crm/data-calling"), icon: DataCallingNavIcon },
     { name: "Call Log", href: "/dashboard/crm/call-log", activeCheck: (p: string) => p.startsWith("/dashboard/crm/call-log"), icon: CallLogNavIcon },
-    { name: "Calendar", href: "/dashboard/crm/calendar", activeCheck: (p: string, t?: string | null) => p === "/dashboard/crm/calendar", icon: CalendarNavIcon },
     { name: "Settings", href: "/dashboard/settings", activeCheck: (p: string, t?: string | null) => p === "/dashboard/settings", icon: SettingsNavIcon },
     { name: "Reports", href: "/dashboard/reports", activeCheck: (p: string, t?: string | null) => p === "/dashboard/reports", icon: ReportsNavIcon }
   ];
@@ -523,7 +514,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     { name: "Teams", href: "/dashboard/hrms?tab=teams", activeCheck: (p: string, t?: string | null) => p === "/dashboard/hrms" && t === "teams", icon: Users },
     { name: "Attendance", href: "/dashboard/hrms?tab=attendance", activeCheck: (p: string, t?: string | null) => p === "/dashboard/hrms" && t === "attendance", icon: Clock },
     { name: "HR Dashboard", href: "/hrms/dashboard", activeCheck: (p: string, t?: string | null) => p === "/hrms/dashboard", icon: LayoutDashboard },
-    { name: "Calendar", href: "/dashboard/hrms?tab=calendar", activeCheck: (p: string, t?: string | null) => p === "/dashboard/hrms" && t === "calendar", icon: Calendar },
     // HRMS Settings/Reports are a distinct, HRMS-flavored view of the shared
     // pages (geofence/half-day rules; all-employee attendance report) — not
     // the same global destination CRM's Settings/Reports items point to.
@@ -564,7 +554,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   // anything beyond that — plus the other groups/Organization/Help/Logout —
   // lives behind the "More" tab (the same drawer used on desktop-hidden screens).
   // CRM: Leads · Calling · Dashboard · Campaigns · Reports, same as the
-  // mobile app (Properties and Calendar stay in the ☰ menu). Campaigns is for
+  // mobile app (Properties stays in the ☰ menu). Campaigns is for
   // Admin and Marketing, so everyone else gets Call Log in that slot.
   // Marketing has no Data Calling, so Properties takes that one; HR has
   // neither Campaigns nor Call Log, so Properties takes that one.
@@ -573,7 +563,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       left: ["Leads", isMarketing(currentUser) ? "Properties" : "Data Calling"],
       right: currentUser?.role === "ADMIN" || isMarketing(currentUser) ? ["Campaigns", "Reports"] : [isHr(currentUser) ? "Properties" : "Call Log", "Reports"]
     },
-    HRMS: { left: ["Teams", "Attendance"], right: ["Calendar", "Reports"] },
+    HRMS: { left: ["Teams", "Attendance"], right: ["Reports"] },
     FINANCE: { left: ["Sales PNL"], right: [] }
   };
   const mobileSlots = activeGroupForMobile ? mobileNavLayout[activeGroupForMobile.key] : undefined;

@@ -17,7 +17,7 @@ export type NotificationTarget =
   /** Website: /crm/dashboard/alert-leads?detail=… — a missed alert's frozen records, or a list of live leads. */
   | { kind: "alertLeads"; detail: AlertLeadsDetail }
   /**
-   * Website: a plain page link (Leads, Data Calling, Reports, Properties, Calendar, Campaigns, Settings).
+   * Website: a plain page link (Leads, Data Calling, Reports, Properties, Campaigns, Settings).
    * `params`: the link's query the page reads — Reports' ?agentId=…&tab=… (reports/page.tsx).
    */
   | { kind: "section"; section: CrmNavName; params?: SectionParams }
@@ -90,15 +90,14 @@ function legacyMissedRecords(n: ApiNotificationRow): AlertLeadsDetail | null {
   };
 }
 
-// Website page links → app sections. Anything else (HRMS, Finance, Admin
-// calendar) has no page in the app.
+// Website page links → app sections. Anything else (HRMS, Finance)
+// has no page in the app.
 function sectionFor(link: string): CrmNavName | null {
   const path = link.split("?")[0].replace(/\/+$/, "");
   switch (path) {
     case "/crm/dashboard": return "Dashboard";
     case "/dashboard/crm": return "Leads";
     case "/dashboard/crm/data-calling": return "Data Calling";
-    case "/dashboard/crm/calendar": return "Calendar";
     case "/dashboard/crm/campaigns": return "Campaigns";
     case "/dashboard/crm/call-log": return "Call Log";
     case "/dashboard/reports": return "Reports";

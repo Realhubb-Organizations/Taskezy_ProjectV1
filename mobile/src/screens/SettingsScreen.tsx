@@ -22,6 +22,7 @@ import LoadError from "../components/LoadError";
 import ConnectedApps from "../components/ConnectedApps";
 import { loadNotificationSoundMuted, setNotificationSoundMuted } from "../notificationSound";
 import { colors } from "../theme";
+import appConfig from "../../app.json";
 
 type Tab = "Connected Apps" | "Leads" | "Manage Users" | "Preference" | "About";
 const TABS: Tab[] = ["Connected Apps", "Leads", "Manage Users", "Preference", "About"];
@@ -382,7 +383,7 @@ function About({ onLogout }: { onLogout: () => void }) {
     <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>TASKEZY Enterprise Platform</Text>
-        <Text style={styles.meta}>Version 1.0.0 (2026.07)</Text>
+        <Text style={styles.meta}>Version {appConfig.expo.version} (2026.12)</Text>
         <Text style={styles.metaSoft}>Unified CRM, HRMS, and Finance operating system for real estate brokerage teams. Built for Realhubb Ventures.</Text>
         <Pressable onPress={() => Linking.openURL("https://taskezy.in/privacy-policy")} style={styles.linkRow}><Text style={styles.linkRowText}>Privacy Policy</Text><ChevronRight size={16} color={colors.textFaint} /></Pressable>
         <Pressable onPress={() => Linking.openURL("https://taskezy.in/terms")} style={styles.linkRow}><Text style={styles.linkRowText}>Terms of Service</Text><ChevronRight size={16} color={colors.textFaint} /></Pressable>

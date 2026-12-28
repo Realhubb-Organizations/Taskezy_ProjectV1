@@ -150,7 +150,6 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
   const saveStatus = async (next: LeadStatus) => {
     setSavingStatus(true);
     try {
-      // Status + the calendar entry the website adds for Booked / EOI.
       await changeLeadStatus(lead, next);
       setMessage(`Status updated to: ${next}`);
       load();

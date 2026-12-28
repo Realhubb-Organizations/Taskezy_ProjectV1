@@ -3,16 +3,15 @@
 //   Reassign      — "Reassigned To" picker + required handover note
 //   Property      — the lead's Property picker
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, X } from "lucide-react-native";
 import {
-  apiCreateCalendarEvent, apiCreateFollowup, apiGetSiteVisitHistory, apiListFollowupsPage,
+  apiCreateFollowup, apiGetSiteVisitHistory, apiListFollowupsPage,
   apiGetLead, apiReassignLead, apiSetLeadProperty, ApiLeadRow, isLeadChangedError
 } from "../api";
 import { toYMD } from "../helpers";
 import { statusOf } from "../leadStatus";
-import { CALENDAR_ENTRY_FAILED } from "../leadStatusChange";
 import SchedulePicker, { PickedTime } from "./SchedulePicker";
 import { colors } from "../theme";
 import { useKeyboardHeight } from "../useKeyboardHeight";
@@ -114,20 +113,6 @@ export function ScheduleCallSheet({ open, lead, onClose, onSaved }: { open: bool
         assignedToId: lead.assigned_agent_id,
         rescheduleReason: siteVisit && isReschedule ? reason.trim() : undefined,
         logActivity: true
-      });
-      // Same calendar entry the website adds.
-      apiCreateCalendarEvent({
-        system: "CRM",
-        eventType: siteVisit ? "SITE_VISIT" : "FOLLOWUP",
-        title: `${status} — ${lead.name}`,
-        date: toYMD(at),
-        time: timeStr,
-        description: lead.property_name || "Property",
-        leadId: lead.id
-      }).catch(err => {
-        // The call is scheduled; the website only logs this — here the user is told.
-        console.warn("Could not add the calendar entry:", err);
-        Alert.alert("Calendar", CALENDAR_ENTRY_FAILED);
       });
       onSaved(`Call scheduled ${whenText(iso)}.`);
       onClose();
