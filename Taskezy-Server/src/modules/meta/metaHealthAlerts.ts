@@ -1,13 +1,13 @@
 import { query } from "../../db/pool";
 import { logger } from "../../utils/logger";
 import { BUSINESS_TIMEZONE, businessDateOffset } from "../../utils/businessDate";
-import { listActiveAdminIds } from "../users/users.repository";
+import { listActiveAdminAndMarketingIds } from "../users/users.repository";
 import { createNotification } from "../notifications/notifications.service";
 import { getManagedPageList, getCampaignAdPageIds, getCampaignObjective, isTokenValid } from "./meta-client";
 import { listPageConnectionStates, getActiveConnectionByPageId } from "./meta.repository";
 
 /**
- * Alerts admins (Reminder Alerts) when Meta leads can't reach Taskezy, so a
+ * Alerts admins and Marketing (Reminder Alerts) when Meta leads can't reach Taskezy, so a
  * gap like UrbanRise (Meta 12 leads, Taskezy 0) is noticed within a day
  * instead of months later. Runs at most once per business day, after the Meta
  * sync has finished and refreshed the Campaigns page (jobs/metaAdSpendSync.ts).
@@ -86,13 +86,13 @@ export async function runDailyMetaHealthChecks(accounts: Account[]): Promise<voi
 }
 
 /**
- * Sends to every active admin the first time `key` is reported, then again
+ * Sends to every active admin and Marketing user the first time `key` is reported, then again
  * only once REMIND_DAYS days (business timezone) have passed since the last
  * send. The row is claimed before sending, so two overlapping runs can't both
  * send; if nobody actually received it, the claim is released so the next run
  * tries again instead of staying quiet for a week.
  */
-async function notifyAdmins(key: string, title: string, message: string, link: string): Promise<void> {
+async function notifyAdminsAndMarketing(key: string, title: string, message: string, link: string): Promise<void> {
   const { rowCount } = await query(
     `INSERT INTO meta_alerts_sent (alert_key) VALUES ($1)
      ON CONFLICT (alert_key) DO UPDATE SET sent_at = now()
@@ -102,12 +102,12 @@ async function notifyAdmins(key: string, title: string, message: string, link: s
   if (!rowCount) return;
   let delivered = 0;
   try {
-    for (const adminId of await listActiveAdminIds()) {
+    for (const userId of await listActiveAdminAndMarketingIds()) {
       try {
-        await createNotification({ system: "CRM", category: "REMINDER", title, message, recipientUserId: adminId, link });
+        await createNotification({ system: "CRM", category: "REMINDER", title, message, recipientUserId: userId, link });
         delivered++;
       } catch (err) {
-        logger.error({ err, adminId, title }, "Could not send a Meta lead-loss alert to an admin");
+        logger.error({ err, userId, title }, "Could not send a Meta lead-loss alert");
       }
     }
   } finally {
@@ -152,7 +152,7 @@ export async function alertUnconnectedPages(
   for (const page of pages) {
     if (connected.has(page.id) || disconnected.has(page.id)) continue;
     try {
-      await notifyAdmins(
+      await notifyAdminsAndMarketing(
         `page-unconnected:${page.id}`,
         `Facebook Page not connected: ${page.name}`,
         `Leads from the Facebook Page "${page.name}" don't reach Taskezy because it isn't connected. ` +
@@ -186,7 +186,7 @@ export async function alertDeadPageConnections(pageIds: Iterable<string>): Promi
       if (!conn) continue;
       if (await isTokenValid(conn.pageToken)) { working.push(pageId); continue; }
       const name = conn.pageName.trim();
-      await notifyAdmins(
+      await notifyAdminsAndMarketing(
         `page-dead:${pageId}`,
         `Facebook Page connection stopped working: ${name}`,
         `Taskezy can't read leads from the Facebook Page "${name}" any more: Meta no longer accepts its saved connection ` +
@@ -256,7 +256,7 @@ export async function alertLeadCampaignsOnUnconnectedPages(
     if (!lead) { fine.push(c.id); continue; }
     try {
       const pages = missing.map(id => `"${pageNames.get(id) ?? `Page ID ${id}`}"`).join(", ");
-      await notifyAdmins(
+      await notifyAdminsAndMarketing(
         `campaign-unconnected-page:${c.id}`,
         `Campaign on an unconnected Page: ${c.name}`,
         `The campaign "${c.name}" runs ads on ${pages}, which ${missing.length === 1 ? "isn't" : "aren't"} connected to Taskezy, ` +
@@ -318,7 +318,7 @@ export async function alertMissingMetaLeads(tokenByAccount: Map<string, string> 
       const lead = await isLeadCampaign(r.cid, r.ad_account_id ? tokenByAccount.get(r.ad_account_id) : undefined);
       if (lead === null) { complete = false; continue; }
       if (!lead) { fine.push(r.cid); continue; }
-      await notifyAdmins(
+      await notifyAdminsAndMarketing(
         `leads-missing:${r.cid}`,
         `Meta leads missing: ${r.campaign}`,
         `Last ${WINDOW_DAYS} days: Meta reports ${r.meta_leads} leads for "${r.campaign}", but Taskezy received ${r.taskezy_leads}. ` +

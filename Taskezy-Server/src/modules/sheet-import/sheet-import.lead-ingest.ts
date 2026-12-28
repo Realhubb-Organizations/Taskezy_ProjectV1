@@ -7,7 +7,9 @@ import { createNotification } from "../notifications/notifications.service";
 import { findPropertyIdBySheetSource, findPropertyIdByGoogleCampaignName, recordSheetSourceSeen } from "../properties/properties.repository";
 import { pickAgentForProperty } from "../properties/properties.assignment";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
+import { tellMarketingAboutNewLead } from "../notifications/marketingLeadAlert";
 import { alertUnlinkedSource } from "../notifications/unlinkedSourceAlert";
+import { sheetImportNote } from "./sheetImportNote";
 
 export interface SheetLeadRow {
   leadKey: string;
@@ -121,28 +123,9 @@ export async function ingestSheetLead(row: SheetLeadRow): Promise<SheetLeadInges
     }
     const leadId = rows[0].id;
 
-    // Only genuine prior sales activity (Status/Remarks, from before this
-    // lead was in Taskezy at all) is worth an agent reading in Activity
-    // History. The sheet's own ad-attribution fields (medium/keyword/
-    // gclid/landing page URL/browser user-agent/raw sheet timestamp) are
-    // real but purely technical — they used to all get dumped into this
-    // same note, making it unreadably long; left out of the visible note
-    // entirely now rather than kept in a form nobody actually reads.
-    const historicalBits = [
-      row.status ? `Prior status: ${row.status}` : null,
-      row.remarks ? `Remarks: ${row.remarks}` : null
-    ].filter((v): v is string => Boolean(v));
-
-    if (historicalBits.length > 0) {
-      await withTransaction(async (client) => {
-        await insertLeadLog(
-          client,
-          leadId,
-          assignedAgentId,
-          "Google Ads Sheet Import",
-          `Imported from Google Ads lead-form sheet (${row.sourceSheet || "unknown project"}). ${historicalBits.join(" · ")}`
-        );
-      });
+    const note = sheetImportNote(row, Boolean(propertyId));
+    if (note) {
+      await withTransaction(client => insertLeadLog(client, leadId, assignedAgentId, "Google Ads Sheet Import", note));
     }
 
     await createNotification({
@@ -154,6 +137,7 @@ export async function ingestSheetLead(row: SheetLeadRow): Promise<SheetLeadInges
       leadId,
       link: "/dashboard/crm"
     });
+    await tellMarketingAboutNewLead({ title: "New Sheet Lead", message: `${name} — via ${campaign || source}`, leadId });
     broadcastLeadChanged(leadId);
     // Unrouted because its sheet tab isn't linked to any property yet: tell
     // admins (once a day per tab, Reminder Alerts).

@@ -2,6 +2,7 @@ import { PoolClient } from "pg";
 import { query, withTransaction } from "../../db/pool";
 import { ApiError } from "../../utils/ApiError";
 import { logger } from "../../utils/logger";
+import { deleteBookingAlerts } from "../notifications/notifications.service";
 
 // Finance → Sales Tracker (see migrations-archive/057_sales_tracker.sql for
 // the tables and the status rules). Statuses on brokerage_details and
@@ -217,6 +218,7 @@ export async function decideBooking(leadId: string, decision: "APPROVED" | "REJE
     [leadId, decision, user.id, user.name]
   );
   if (!rowCount) throw ApiError.conflict("This booking request is already approved or rejected.");
+  await deleteBookingAlerts(leadId);
 }
 
 // ---------------------------------------------------------------------------

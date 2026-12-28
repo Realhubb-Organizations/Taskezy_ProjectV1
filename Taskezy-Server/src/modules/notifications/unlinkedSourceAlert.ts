@@ -1,14 +1,14 @@
 import { query } from "../../db/pool";
 import { logger } from "../../utils/logger";
 import { BUSINESS_TIMEZONE } from "../../utils/businessDate";
-import { listActiveAdminIds } from "../users/users.repository";
+import { listActiveAdminAndMarketingIds } from "../users/users.repository";
 import { createNotification } from "./notifications.service";
 import { leadIdsLink } from "./notificationLinks";
 
 const IMPORTED_SHEET_NAME_SQL = "^Imported from Google Ads lead-form sheet \\(([^)]+)\\)";
 
 /**
- * Tells admins, in the bell's Reminder Alerts tab, that leads are arriving
+ * Tells admins and Marketing, in the bell's Reminder Alerts tab, that leads are arriving
  * from a Meta campaign or Google sheet tab that isn't linked to any property,
  * so they're sitting Unassigned on an admin instead of reaching a sales team.
  * At most one alert per campaign/tab per business day: the first unrouted
@@ -20,16 +20,17 @@ const IMPORTED_SHEET_NAME_SQL = "^Imported from Google Ads lead-form sheet \\(([
  */
 export async function alertUnlinkedSource(kind: "meta-campaign" | "sheet-tab", name: string): Promise<void> {
   try {
-    const title = kind === "meta-campaign" ? `Meta campaign not linked: ${name}` : `Google sheet not linked: ${name}`;
+    const listTitle = kind === "meta-campaign" ? `Meta campaign not linked: ${name}` : `Google sheet not linked: ${name}`;
+    const title = kind === "meta-campaign" ? "Meta Ads - Property Not Linked" : listTitle;
 
     // ponytail: two leads arriving in the same instant could both pass this
     // check and send the alert twice; rare and harmless. Add an advisory lock
     // if it ever shows up in practice.
     const { rows: sent } = await query<{ n: string }>(
       `SELECT count(*) AS n FROM notifications
-       WHERE category = 'REMINDER' AND title = $1
+       WHERE category = 'REMINDER' AND title = $1 AND position($3 in message) > 0
          AND created_at >= (date_trunc('day', now() AT TIME ZONE $2) AT TIME ZONE $2)`,
-      [title, BUSINESS_TIMEZONE]
+      [title, BUSINESS_TIMEZONE, `"${name}"`] // the message names the campaign or tab
     );
     if (Number(sent[0]?.n ?? 0) > 0) return;
 
@@ -57,10 +58,10 @@ export async function alertUnlinkedSource(kind: "meta-campaign" | "sheet-tab", n
     const message =
       `${count} lead${count === 1 ? "" : "s"} from the ${what} "${name}" ${count === 1 ? "is" : "are"} waiting Unassigned on an admin ` +
       `because it isn't linked to any property. Link it on the property's page and they'll go to that property's team automatically.`;
-    const link = leadIdsLink(title, waiting.map(l => l.id), "/dashboard/properties");
+    const link = leadIdsLink(listTitle, waiting.map(l => l.id), "/dashboard/properties");
 
-    for (const adminId of await listActiveAdminIds()) {
-      await createNotification({ system: "CRM", category: "REMINDER", title, message, recipientUserId: adminId, link });
+    for (const userId of await listActiveAdminAndMarketingIds()) {
+      await createNotification({ system: "CRM", category: "REMINDER", title, message, recipientUserId: userId, link });
     }
   } catch (err) {
     logger.error({ err, kind, name }, "Unlinked campaign/sheet alert failed");

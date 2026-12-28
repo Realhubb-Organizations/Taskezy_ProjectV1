@@ -10,6 +10,7 @@ import * as repo from "./leads.repository";
 import { CreateLeadInput } from "./leads.repository";
 import * as usersRepo from "../users/users.repository";
 import { createNotification, deleteLeadActivityNotifications } from "../notifications/notifications.service";
+import { BOOKING_APPROVAL_TITLE, SALES_PNL_TITLE } from "../notifications/notificationLifetime";
 import { leadIdsLink } from "../notifications/notificationLinks";
 import { findPropertyIdBySheetSource, findPropertyIdByGoogleCampaignName, findById as findPropertyById, getAssignmentPool } from "../properties/properties.repository";
 import { pickAgentForProperty, createPropertyAgentPicker } from "../properties/properties.assignment";
@@ -1140,7 +1141,7 @@ async function updateLeadStatusOnce(
     throw err;
   }
 
-  // The lead has been acted on, so its reminders/SLA/reassignment alerts are
+  // The lead has been acted on, so its new-lead/reminder/SLA/reassignment alerts are
   // stale for everyone who received them.
   await deleteLeadActivityNotifications(leadId);
 
@@ -1158,17 +1159,18 @@ async function updateLeadStatusOnce(
   return repo.findById(leadId, scopedToAgentIds);
 }
 
-/** Tells every Sales Tracker account (config/salesTracker.ts) a lead was marked Booked. */
+/** Tells everyone with Sales Tracker access (config/salesTracker.ts: its accounts and HR) a lead was marked Booked. */
 async function notifyBookingApproval(leadId: string, leadName: string, agentName: string): Promise<void> {
-  const { rows } = await query<{ id: string }>(
-    `SELECT id FROM users WHERE status = 'ACTIVE' AND lower(email) = ANY($1::text[])`,
+  const { rows } = await query<{ id: string; is_hr: boolean }>(
+    `SELECT id, COALESCE(role = 'AGENT' AND department::text = 'HR', false) AS is_hr FROM users
+     WHERE status = 'ACTIVE' AND (lower(email) = ANY($1::text[]) OR (role = 'AGENT' AND department::text = 'HR'))`,
     [SALES_TRACKER_EMAILS]
   );
   // CRM, not FINANCE: the bell hides Finance while the app is CRM-only.
   await Promise.all(rows.map(u => createNotification({
     system: "CRM",
     category: "GENERAL",
-    title: "Booking Approval",
+    title: u.is_hr ? SALES_PNL_TITLE : BOOKING_APPROVAL_TITLE,
     message: `${agentName} marked "${leadName}" as Booked. Review and approve it in the Sales Tracker.`,
     recipientUserId: u.id,
     leadId,

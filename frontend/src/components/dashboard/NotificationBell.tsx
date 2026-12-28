@@ -8,6 +8,7 @@ import { useApp, getAvailableSystems, mapApiNotificationToFrontend, Notification
 import { apiGetNotificationCounts, apiListNotificationsPage, type NotificationCounts, type NotificationListFilters } from "@/lib/apiClient";
 import { CardListSkeleton } from "@/components/ui/Skeletons";
 import { notificationHref } from "@/lib/reportDetail";
+import { isRealId } from "@/lib/leadStatusMapping";
 
 function timeAgo(iso: string): string {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -182,9 +183,14 @@ export default function NotificationBell() {
     setServerTotalCount(0);
   }, [fetchResetKey]);
 
+  // Live items that already existed when page 1 was asked for. The server left
+  // them out if they expired or are finished, so they mustn't be added back.
+  const [knownAtFetch, setKnownAtFetch] = useState<ReadonlySet<string>>(new Set());
+
   useEffect(() => {
     if (!isOpen || !activeGroup) return;
     let cancelled = false;
+    const liveIds = new Set(activeGroup.items.map(n => n.id).filter(isRealId));
     setServerLoading(true);
     setNotificationsLoadError(false);
     // Mirrors each group's own client-side filter above (system + category),
@@ -202,6 +208,7 @@ export default function NotificationBell() {
       .then((result) => {
         if (cancelled) return;
         const rows = result.rows.map(mapApiNotificationToFrontend);
+        if (page === 1) setKnownAtFetch(liveIds);
         setServerRows(prev => {
           if (page === 1) return rows;
           const seen = new Set(prev.map(r => r.id));
@@ -228,8 +235,8 @@ export default function NotificationBell() {
   const liveNewItems = useMemo(() => {
     if (page !== 1 || !activeGroup) return [];
     const existingIds = new Set(serverRows.map(r => r.id));
-    return activeGroup.items.filter(n => !existingIds.has(n.id));
-  }, [activeGroup, serverRows, page]);
+    return activeGroup.items.filter(n => !existingIds.has(n.id) && !knownAtFetch.has(n.id));
+  }, [activeGroup, serverRows, page, knownAtFetch]);
 
   const pagedItems = [...liveNewItems, ...serverRows];
   const hasMore = serverRows.length < serverTotalCount;
