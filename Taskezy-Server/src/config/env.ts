@@ -91,6 +91,10 @@ const envSchema = z.object({
       message: "HRMS_PASS_PRIVATE_KEY must be an ES256 (P-256) private key in PEM, base64-encoded"
     }),
   HRMS_EMAILS: z.string().default(""),
+  // Dastak's server sends its alerts (leave decided, payslip sent, a request
+  // waiting…) to POST /api/v1/hrms/notifications with this key, so they reach
+  // the bell and the phones here too. Unset = that endpoint is off.
+  HRMS_NOTIFY_KEY: z.string().min(32, "HRMS_NOTIFY_KEY must be at least 32 characters").optional(),
 
   // IANA timezone that defines the business calendar day (attendance dates,
   // "today" in reports and alerts). The servers and database run in UTC.
