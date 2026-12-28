@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Bell, UserPlus, AlarmClock, Briefcase, DollarSign, ChevronDown, Repeat, AlertTriangle, X } from "lucide-react";
 import { useApp, getAvailableSystems, mapApiNotificationToFrontend, Notification, NotificationCategory, SystemType } from "@/context/AppContext";
+import { hrmsUrlFor } from "@/lib/hrms";
 import { apiGetNotificationCounts, apiListNotificationsPage, type NotificationCounts, type NotificationListFilters } from "@/lib/apiClient";
 import { CardListSkeleton } from "@/components/ui/Skeletons";
 import { notificationHref } from "@/lib/reportDetail";
@@ -65,10 +66,15 @@ export default function NotificationBell() {
   // picker and the bell just shows their one system. Finance never appears
   // for someone without Finance access, since getAvailableSystems already
   // excludes it for them.
-  const availableScopes = useMemo(
-    () => getAvailableSystems(currentUser).filter((s): s is Exclude<SystemType, "ADMIN"> => s !== "ADMIN"),
-    [currentUser]
-  );
+  //
+  // HRMS (Dastak) alerts — leave decided, payslip sent… — come in even while
+  // CRM-only mode hides the rest of HRMS, so anyone who can open HRMS gets the
+  // HRMS scope too, next to CRM (Dastak ADR 0050).
+  const availableScopes = useMemo(() => {
+    const scopes = getAvailableSystems(currentUser).filter((s): s is Exclude<SystemType, "ADMIN"> => s !== "ADMIN");
+    const opensHrms = !!hrmsUrlFor(currentUser?.email);
+    return opensHrms && !scopes.includes("HRMS") ? [...scopes, "HRMS" as const] : scopes;
+  }, [currentUser]);
   const showScopePicker = availableScopes.length > 1;
   const [systemScope, setSystemScope] = useState<Exclude<SystemType, "ADMIN">>("CRM");
   const [scopeDropdownOpen, setScopeDropdownOpen] = useState(false);
@@ -98,6 +104,18 @@ export default function NotificationBell() {
   useEffect(() => {
     if (isOpen && currentUser) refreshCounts();
   }, [isOpen, currentUser, refreshCounts]);
+
+  // Opening the bell with nothing unread in the chosen scope but something in
+  // another (an HRMS alert while CRM is picked) goes to that one, so the badge
+  // never points at an empty list.
+  useEffect(() => {
+    if (!isOpen || !counts || !showScopePicker) return;
+    const unreadIn = (s: Exclude<SystemType, "ADMIN">) => counts.unreadBySystem[s as keyof NotificationCounts["unreadBySystem"]] ?? 0;
+    if (unreadIn(systemScope) > 0) return;
+    const withUnread = availableScopes.find(s => unreadIn(s) > 0);
+    if (withUnread) setSystemScope(withUnread);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, counts]);
 
   const badgeScopes = (showScopePicker ? availableScopes : [effectiveScope]) as (keyof NotificationCounts["unreadBySystem"])[];
   const unreadCount = counts ? badgeScopes.reduce((sum, s) => sum + counts.unreadBySystem[s], 0) : 0;

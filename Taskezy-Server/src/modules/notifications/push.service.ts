@@ -55,6 +55,15 @@ async function sendPushToTokenRows(rows: { token: string }[], payload: PushPaylo
       const code = res.responses[i].error?.code;
       return code !== undefined && DEAD_TOKEN_CODES.has(code);
     });
+    // A phone Firebase refuses for another reason (e.g. registered for another
+    // Firebase project) used to fail silently. Log only the error codes and a
+    // count, never the tokens.
+    const otherFailures = res.responses
+      .map(r => r.error?.code)
+      .filter((code): code is string => code !== undefined && !DEAD_TOKEN_CODES.has(code));
+    if (otherFailures.length > 0) {
+      logger.warn({ codes: [...new Set(otherFailures)], failed: otherFailures.length, of: tokens.length, system: payload.system }, "Push refused for some phones");
+    }
     if (deadTokens.length > 0) {
       await query(`DELETE FROM user_devices WHERE token = ANY($1)`, [deadTokens]);
     }
