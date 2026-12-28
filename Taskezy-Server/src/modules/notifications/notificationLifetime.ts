@@ -19,7 +19,7 @@ export const META_WARNING = {
   leadsMissing: "Meta leads missing: "
 } as const;
 
-/** A reminder still pending when its alert reaches the limit is sent again (followupScheduler, stuckCallScheduler). */
+/** A reminder still pending when its alert reaches the limit is sent again (followupScheduler). */
 export const REMINDER_HOURS = 48;
 
 const KEPT_48H_TITLES = [BOOKING_APPROVAL_TITLE, SALES_PNL_TITLE, EOD_SUMMARY_TITLE, TEAM_EOD_SUMMARY_TITLE];
