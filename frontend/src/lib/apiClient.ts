@@ -267,6 +267,8 @@ export interface ApiUser {
   must_reset_password: boolean;
   /** May see campaign information in Reports (Super Admin always). */
   can_view_campaigns?: boolean;
+  /** May open HRMS (Dastak): the server's own list (Taskezy-Server modules/hrms). */
+  can_open_hrms?: boolean;
 }
 
 // A correct password either signs in, or — on a device that isn't trusted
