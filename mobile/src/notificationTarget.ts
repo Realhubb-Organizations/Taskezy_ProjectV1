@@ -21,7 +21,9 @@ export type NotificationTarget =
    * `params`: the link's query the page reads — Reports' ?agentId=…&tab=… (reports/page.tsx).
    */
   | { kind: "section"; section: CrmNavName; params?: SectionParams }
-  /** Nothing to open (announcements), or a page the app doesn't have (HRMS / Finance). */
+  /** HRMS (Dastak), opened in the browser signed in (src/hrms.ts). */
+  | { kind: "hrms" }
+  /** Nothing to open (announcements), or a page the app doesn't have (Finance). */
   | { kind: "none" };
 
 /** Query values a section page reads on open (website /dashboard/reports?agentId=…&tab=…). */
@@ -110,6 +112,8 @@ function sectionFor(link: string): CrmNavName | null {
 
 /** Same rules, in the same order, as the website's notificationHref. */
 export function notificationTarget(n: ApiNotificationRow): NotificationTarget {
+  // HRMS (Dastak) has no screen in the app: its alerts open Dastak itself.
+  if (n.system === "HRMS") return { kind: "hrms" };
   const stored = storedDetail(n.link);
   // A missed alert opens its frozen records — the leads as they were then.
   if (stored?.view === "missed-records") return { kind: "alertLeads", detail: stored };

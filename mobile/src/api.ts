@@ -285,6 +285,8 @@ export interface ApiUser {
   must_reset_password: boolean;
   /** May see campaign information (server config/campaignAccess.ts). */
   can_view_campaigns?: boolean;
+  /** May open HRMS (Dastak); only /auth/me answers it (server modules/hrms). */
+  can_open_hrms?: boolean;
 }
 
 export type ApiLoginResult =
@@ -337,6 +339,11 @@ export async function apiLogout(): Promise<void> {
 
 export function apiGetMe(): Promise<ApiUser> {
   return request<ApiUser>("/api/v1/auth/me");
+}
+
+/** A one-time pass that signs the current person in to HRMS (Dastak); 403 without access. */
+export function apiGetHrmsPass(): Promise<{ pass: string }> {
+  return request<{ pass: string }>("/api/v1/hrms/pass", { method: "POST" });
 }
 
 /** Signed out locally (session ended / must sign in again): same "signed out" rules as logout. */
@@ -613,7 +620,7 @@ export interface ApiNotificationRow {
 }
 
 export interface NotificationListFilters {
-  system?: "CRM";
+  system?: "CRM" | "HRMS";
   category?: string[];
   excludeCategory?: string[];
 }
