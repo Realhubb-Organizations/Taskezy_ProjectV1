@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { createNotification } from "../modules/notifications/notifications.service";
+import { REMINDER_HOURS } from "../modules/notifications/notificationLifetime";
 import { listActiveAdminIds } from "../modules/users/users.repository";
 import { isHeldSql } from "../modules/call-attempts/feedbackLock";
 
@@ -39,8 +40,10 @@ interface StuckCall {
  * leads.missed_notified_at / followup_calls.due_notified_at — the claim
  * UPDATE both finds candidates and marks them in one atomic statement, so
  * two overlapping poll cycles (or process instances) can't double-notify.
+ * Still stuck when the alert expires: it's sent again (only within a day of
+ * expiring, so old ones never arrive all at once).
  */
-async function notifyStuckCalls(): Promise<void> {
+export async function notifyStuckCalls(): Promise<void> {
   const { rows } = await pool.query<StuckCall>(
     `UPDATE call_attempts ca
      SET stuck_notified_at = now()
@@ -48,7 +51,9 @@ async function notifyStuckCalls(): Promise<void> {
      WHERE u.id = ca.caller_user_id
        AND ca.status = 'PENDING_FEEDBACK'
        AND NOT ${isHeldSql("ca")} -- held on its lead: the agent isn't stuck any more
-       AND ca.stuck_notified_at IS NULL
+       AND (ca.stuck_notified_at IS NULL
+         OR (ca.stuck_notified_at <= now() - interval '${REMINDER_HOURS} hours'
+             AND ca.stuck_notified_at > now() - interval '${REMINDER_HOURS + 24} hours'))
        AND ca.created_at <= now() - interval '${STUCK_THRESHOLD_MINUTES} minutes'
      -- The lead's name by subquery: in an UPDATE … FROM, a JOIN can't refer
      -- to the table being updated (ca) — that made every poll fail.

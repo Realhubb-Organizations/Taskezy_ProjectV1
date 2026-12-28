@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { createNotification } from "../modules/notifications/notifications.service";
+import { REMINDER_HOURS } from "../modules/notifications/notificationLifetime";
 import { listActiveAdminIds } from "../modules/users/users.repository";
 import { broadcastDataChanged, type DataTopic } from "../utils/dataChanged";
 import { broadcastLeadsChanged } from "../modules/leads/leads.realtime";
@@ -44,17 +45,42 @@ async function notifyDueFollowups(): Promise<void> {
   );
   if (rows.length > 0) announceFollowups(rows, ["followups", "tasks"]);
 
+  await sendReminders(rows, "is due");
+}
+
+async function sendReminders(rows: DueFollowup[], state: string): Promise<void> {
   for (const row of rows) {
     await createNotification({
       system: "CRM",
       category: "REMINDER",
       title: "Reminder Due Now",
-      message: `${row.lead_name} — ${row.call_type.replace("_", " ").toLowerCase()} reminder is due.`,
+      message: `${row.lead_name} — ${row.call_type.replace("_", " ").toLowerCase()} reminder ${state}.`,
       recipientUserId: row.assigned_to_id,
       leadId: row.lead_id ?? undefined,
       link: "/dashboard/crm"
     });
   }
+}
+
+/**
+ * The follow-up is still open (Missed in Pending Tasks) when its reminder
+ * expires: sends it again, every REMINDER_HOURS until someone acts on it.
+ * Moving due_notified_at claims the row, as above; the SLA alert and the
+ * missed count are not repeated (violation_notified_at is already set).
+ * Only reminders that expired within the last day, so old follow-ups never
+ * arrive all at once (after a deploy, or if the server was down longer).
+ */
+export async function remindPendingFollowups(): Promise<void> {
+  const { rows } = await pool.query<DueFollowup>(
+    `UPDATE followup_calls fc
+     SET due_notified_at = now()
+     FROM users u
+     WHERE u.id = fc.assigned_to_id AND u.status = 'ACTIVE' AND fc.status = 'MISSED'
+       AND fc.due_notified_at <= now() - interval '${REMINDER_HOURS} hours'
+       AND fc.due_notified_at > now() - interval '${REMINDER_HOURS + 24} hours'
+     RETURNING fc.id, fc.lead_id, fc.lead_name, fc.call_type, fc.assigned_to_id`
+  );
+  await sendReminders(rows, "is still pending");
 }
 
 interface OverdueFollowup {
@@ -154,6 +180,7 @@ export function startFollowupScheduler(): void {
     try {
       await notifyDueFollowups().catch((err) => logger.error({ err }, "Follow-up due-notification poll failed"));
       await notifySlaViolations().catch((err) => logger.error({ err }, "Follow-up SLA-violation poll failed"));
+      await remindPendingFollowups().catch((err) => logger.error({ err }, "Pending follow-up reminder poll failed"));
     } finally {
       running = false;
     }
