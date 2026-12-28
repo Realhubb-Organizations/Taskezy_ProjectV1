@@ -7,6 +7,7 @@ import { sendOk, sendPaginated } from "../../utils/apiResponse";
 import { ApiError } from "../../utils/ApiError";
 import { pool, query } from "../../db/pool";
 import { createNotification } from "./notifications.service";
+import { visibleNotificationSql } from "./notificationLifetime";
 import { consumeTicket, issueTicket } from "../../utils/sseTickets";
 import { subscribe } from "../../utils/sseHub";
 import { describeDevice } from "../auth/loginOtp";
@@ -22,12 +23,6 @@ const stringToArray = z.union([z.string(), z.array(z.string())])
 export const notificationsRouter = Router();
 
 const HEARTBEAT_MS = 25000;
-
-// A read notification stays visible for 48h after being read (sorted below
-// unread ones — see GET "/"'s ORDER BY), then drops out of every list/count
-// below; notificationCleanupScheduler.ts does the actual row deletion once
-// that window passes. An unread notification (read_at IS NULL) is always visible.
-const VISIBLE_SQL = `(read = false OR read_at > now() - interval '48 hours')`;
 
 // Registered BEFORE requireAuth below: the browser's EventSource API cannot
 // set an Authorization header, so this route is authenticated by a one-time
@@ -126,7 +121,7 @@ notificationsRouter.get(
       page: number; pageSize: number; system?: string; category?: string[]; excludeCategory?: string[];
     };
 
-    const conditions = ["(recipient_user_id IS NULL OR recipient_user_id = $1)", VISIBLE_SQL];
+    const conditions = ["(recipient_user_id IS NULL OR recipient_user_id = $1)", visibleNotificationSql(req.user!)];
     const params: unknown[] = [req.user!.sub];
 
     if (system) {
@@ -179,7 +174,7 @@ notificationsRouter.get(
          count(*) FILTER (WHERE system = 'HRMS') AS hrms,
          count(*) FILTER (WHERE system = 'FINANCE') AS finance
        FROM notifications
-       WHERE (recipient_user_id IS NULL OR recipient_user_id = $1) AND ${VISIBLE_SQL}`,
+       WHERE (recipient_user_id IS NULL OR recipient_user_id = $1) AND ${visibleNotificationSql(req.user!)}`,
       [req.user!.sub]
     );
     const r = rows[0] ?? {};
@@ -222,8 +217,8 @@ notificationsRouter.get(
 
 // A notification can only be marked read by its recipient, or by anyone for a
 // broadcast row (recipient_user_id IS NULL) — same visibility rule as GET.
-// Stays visible (sorted below unread) for 48h after this, per VISIBLE_SQL
-// above, instead of disappearing immediately.
+// Stays visible after this, as long as notificationLifetime.ts allows,
+// instead of disappearing immediately.
 notificationsRouter.patch(
   "/:id/read",
   validate({ params: idParamSchema }),

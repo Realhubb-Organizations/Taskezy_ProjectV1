@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { createNotification } from "../modules/notifications/notifications.service";
+import { EOD_SUMMARY_TITLE, TEAM_EOD_SUMMARY_TITLE } from "../modules/notifications/notificationLifetime";
 import { BUSINESS_TIMEZONE, toBusinessDate } from "../utils/businessDate";
 import { missedRecordsLink } from "../modules/notifications/notificationLinks";
 import { sendWaitingLeadsReminder } from "../modules/notifications/waitingLeadsReminder";
@@ -135,7 +136,7 @@ async function notifyAgentCallCount(agentId: string): Promise<void> {
   await createNotification({
     system: "CRM",
     category: "GENERAL",
-    title: "End of Day Summary",
+    title: EOD_SUMMARY_TITLE,
     message: `You made ${count} call${count === 1 ? "" : "s"} today.`,
     recipientUserId: agentId,
     link: "/dashboard/crm/data-calling"
@@ -166,7 +167,7 @@ async function notifyManagerTeamDigest(managerId: string): Promise<void> {
   await createNotification({
     system: "CRM",
     category: "GENERAL",
-    title: "Team End of Day Summary",
+    title: TEAM_EOD_SUMMARY_TITLE,
     message: `Your team made ${total} call${total === 1 ? "" : "s"} today — ${breakdown}`,
     recipientUserId: managerId,
     link: "/dashboard/reports"

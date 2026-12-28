@@ -1995,8 +1995,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const seenCode = seenStatus ? frontendStatusToDbCode(seenStatus) || undefined : undefined;
     await apiUpdateLeadStatus(leadId, dbCode, undefined, seenCode);
     refreshOwnTasksSoon();
-    // The server deletes this lead's activity alerts on a status update; drop live copies too.
-    setNotifications(prev => prev.filter(n => !(n.leadId === leadId && isLeadActivity(n))));
+    // The server deletes this lead's new-lead and activity alerts on a status update; drop live copies too.
+    setNotifications(prev => prev.filter(n => !(n.leadId === leadId && (n.category === "NEW_LEAD" || isLeadActivity(n)))));
 
     // pendingTasks is only fetched when its page opens + pull-to-refresh (see that
     // effect's own comment — refetching it on every lead change anywhere in

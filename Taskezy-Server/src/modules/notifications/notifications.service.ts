@@ -2,6 +2,7 @@ import { pool } from "../../db/pool";
 import { logger } from "../../utils/logger";
 import { publishToUser, publishToAll } from "../../utils/sseHub";
 import { sendPushToUser, sendPushToAllUsers } from "./push.service";
+import { BOOKING_APPROVAL_TITLE, SALES_PNL_TITLE } from "./notificationLifetime";
 
 export interface CreateNotificationInput {
   system: "CRM" | "HRMS" | "FINANCE" | "ADMIN";
@@ -12,6 +13,8 @@ export interface CreateNotificationInput {
   recipientUserId: string | null;
   leadId?: string;
   link?: string;
+  /** Only listed in the bell: no phone alert, pop-up or sound. */
+  bellOnly?: boolean;
 }
 
 /** Inserts a notification row and pushes it live — to one recipient, or to everyone if recipientUserId is null. */
@@ -22,6 +25,7 @@ export async function createNotification(input: CreateNotificationInput): Promis
      RETURNING id, system, category, title, message, read, lead_id, link, created_at`,
     [input.system, input.category, input.title, input.message, input.recipientUserId, input.leadId ?? null, input.link ?? null]
   );
+  if (input.bellOnly) return;
   const pushPayload = {
     title: input.title,
     body: input.message,
@@ -40,12 +44,10 @@ export async function createNotification(input: CreateNotificationInput): Promis
   }
 }
 
-// Lead-linked alerts that stay until someone acts on the lead (a status
-// update), not until they're read — deleteLeadActivityNotifications below
-// clears these. Every other notification just gets marked read (read_at
-// set) and stays visible for 48h — see notifications.routes.ts's GET "/"
-// filter and notificationCleanupScheduler.ts for the actual cleanup.
-export const LEAD_ACTIVITY_CATEGORIES = ["REMINDER", "MISSED_SLA", "GENERAL", "REASSIGNMENT", "KYC"] as const;
+// Lead-linked alerts that are finished once someone acts on the lead (a status
+// update) — deleteLeadActivityNotifications below clears these. Until then,
+// notificationLifetime.ts decides how long each kind stays visible.
+export const LEAD_ACTIVITY_CATEGORIES = ["NEW_LEAD", "REMINDER", "MISSED_SLA", "GENERAL", "REASSIGNMENT", "KYC"] as const;
 
 /**
  * Deletes a lead's activity alerts for every recipient (the agent and any
@@ -61,5 +63,14 @@ export async function deleteLeadActivityNotifications(
     await pool.query(`DELETE FROM notifications WHERE lead_id = $1 AND category::text = ANY($2::text[])`, [leadId, categories]);
   } catch (err) {
     logger.warn({ errCode: (err as { code?: string }).code, leadId }, "Could not delete a lead's activity notifications");
+  }
+}
+
+/** A booking was approved or rejected: its Booking Approval alert is done for everyone. Never throws, like the above. */
+export async function deleteBookingAlerts(leadId: string): Promise<void> {
+  try {
+    await pool.query(`DELETE FROM notifications WHERE lead_id = $1 AND title = ANY($2::text[])`, [leadId, [BOOKING_APPROVAL_TITLE, SALES_PNL_TITLE]]);
+  } catch (err) {
+    logger.warn({ errCode: (err as { code?: string }).code, leadId }, "Could not delete a booking's approval notifications");
   }
 }

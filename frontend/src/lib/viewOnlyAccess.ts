@@ -23,7 +23,8 @@ export function isHr(user: AccessUser): boolean {
 // Pages both open, then each department's own. Anything not listed shows
 // Access Denied. (HR's Sales PNL is in lib/salesTracker.ts.)
 const SHARED_PAGES = ["/home", "/crm/dashboard", "/dashboard/properties", "/dashboard/crm", "/dashboard/reports"];
-const MARKETING_PAGES = [...SHARED_PAGES, "/dashboard/crm/campaigns", "/dashboard/settings", "/dashboard/settings/integrations"];
+// alert-leads is what the "Property Not Linked" alert opens.
+const MARKETING_PAGES = [...SHARED_PAGES, "/crm/dashboard/alert-leads", "/dashboard/crm/campaigns", "/dashboard/settings", "/dashboard/settings/integrations"];
 const HR_PAGES = [...SHARED_PAGES, "/dashboard/crm/data-calling"];
 
 export function canViewOnlyOpen(user: AccessUser, path: string): boolean {

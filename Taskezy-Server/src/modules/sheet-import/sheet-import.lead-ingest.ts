@@ -7,6 +7,7 @@ import { createNotification } from "../notifications/notifications.service";
 import { findPropertyIdBySheetSource, findPropertyIdByGoogleCampaignName, recordSheetSourceSeen } from "../properties/properties.repository";
 import { pickAgentForProperty } from "../properties/properties.assignment";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
+import { tellMarketingAboutNewLead } from "../notifications/marketingLeadAlert";
 import { alertUnlinkedSource } from "../notifications/unlinkedSourceAlert";
 
 export interface SheetLeadRow {
@@ -154,6 +155,7 @@ export async function ingestSheetLead(row: SheetLeadRow): Promise<SheetLeadInges
       leadId,
       link: "/dashboard/crm"
     });
+    await tellMarketingAboutNewLead({ title: "New Sheet Lead", message: `${name} — via ${campaign || source}`, leadId });
     broadcastLeadChanged(leadId);
     // Unrouted because its sheet tab isn't linked to any property yet: tell
     // admins (once a day per tab, Reminder Alerts).

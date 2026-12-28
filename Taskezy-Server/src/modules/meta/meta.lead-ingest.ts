@@ -7,6 +7,7 @@ import { createNotification } from "../notifications/notifications.service";
 import { findPropertyIdByCampaignName } from "../properties/properties.repository";
 import { pickAgentForProperty } from "../properties/properties.assignment";
 import { broadcastLeadChanged } from "../leads/leads.realtime";
+import { tellMarketingAboutNewLead } from "../notifications/marketingLeadAlert";
 import { alertUnlinkedSource } from "../notifications/unlinkedSourceAlert";
 import { MetaLeadData } from "./meta-client";
 
@@ -98,6 +99,7 @@ export async function ingestMetaLead(leadData: MetaLeadData, connectingAdminId: 
         leadId: rows[0].id,
         link: "/dashboard/crm"
       });
+      await tellMarketingAboutNewLead({ title: "New Meta Lead", message: `${name} — via ${campaign}`, leadId: rows[0].id });
       broadcastLeadChanged(rows[0].id);
       // Unrouted because its campaign isn't linked to any property yet: tell
       // admins (once a day per campaign, Reminder Alerts).

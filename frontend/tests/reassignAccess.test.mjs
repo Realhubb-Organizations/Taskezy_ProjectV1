@@ -35,6 +35,8 @@ const users = [admin, marketing, hr, managerA, managerB, agentA, agentB, left];
 const lead = { assignedAgent: "agentB", assignedAgentId: "agentB" };
 const canReassign = u => canReassignThisLead(lead, u, users);
 
+const { canViewOnlyOpen } = await import("../src/lib/viewOnlyAccess.ts");
+
 test("Marketing can reassign any lead, like an Admin; HR and agents can't", () => {
   assert.deepEqual(users.filter(canReassign).map(u => u.id), ["admin", "marketing", "managerB"]);
 });
@@ -51,4 +53,10 @@ test("Marketing can pick every active sales person, never Marketing or HR", () =
 test("nothing else opens up for Marketing", () => {
   assert.equal(canUploadLeads(marketing), false);
   assert.equal(canChangeLeadStatus(lead, marketing, users), false);
+});
+
+test("Marketing can open the leads list behind a Property Not Linked alert; HR can't", () => {
+  const link = "/crm/dashboard/alert-leads?detail=x";
+  assert.equal(canViewOnlyOpen({ role: "AGENT", department: "MARKETING" }, link), true);
+  assert.equal(canViewOnlyOpen({ role: "AGENT", department: "HR" }, link), false);
 });

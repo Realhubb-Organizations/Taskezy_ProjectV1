@@ -173,6 +173,19 @@ export async function listActiveAdminIds(): Promise<string[]> {
   return rows.map(r => r.id);
 }
 
+/** Active Marketing users (config/viewOnlyAccess.ts). ::text so an older database enum never fails. */
+export async function listActiveMarketingIds(): Promise<string[]> {
+  const { rows } = await query<{ id: string }>(
+    `SELECT id FROM users WHERE role = 'AGENT' AND department::text = 'MARKETING' AND status = 'ACTIVE'`
+  );
+  return rows.map(r => r.id);
+}
+
+/** Admin + Marketing — the audience for page and campaign connection alerts. */
+export async function listActiveAdminAndMarketingIds(): Promise<string[]> {
+  return [...(await listActiveAdminIds()), ...(await listActiveMarketingIds())];
+}
+
 /** Admin + Finance — the audience for billing/claim events (invoice generated, claim submitted). */
 export async function listActiveAdminAndFinanceIds(): Promise<string[]> {
   const { rows } = await query<{ id: string }>(
