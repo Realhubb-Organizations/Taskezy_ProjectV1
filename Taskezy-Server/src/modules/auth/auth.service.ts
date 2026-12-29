@@ -33,7 +33,7 @@ interface UserRow {
 /** The signed-in person as every sign-in answer and /auth/me send it. */
 export type PublicUser = Omit<UserRow, "password_hash"> & {
   /**
-   * May open HRMS (Dastak): the server's own list (HRMS_EMAILS), so the
+   * May open HRMS (Dastak): Dastak's own answer (modules/hrms), so the
    * website and the apps never carry a list of emails themselves.
    */
   can_open_hrms: boolean;
@@ -45,9 +45,9 @@ export interface AuthResult {
   user: PublicUser;
 }
 
-function stripPasswordHash(user: UserRow): PublicUser {
+async function toPublicUser(user: UserRow): Promise<PublicUser> {
   const { password_hash: _password_hash, ...rest } = user;
-  return { ...rest, can_open_hrms: hasHrmsAccess(rest.email) };
+  return { ...rest, can_open_hrms: await hasHrmsAccess(rest.email) };
 }
 
 // familyId links every refresh token descended from one login together —
@@ -136,7 +136,7 @@ export async function login(
 
   const { accessToken, refreshToken } = await issueTokenPair(user);
   await recordLogin(user.id, "PASSWORD", userAgent);
-  return { otpRequired: false, auth: { accessToken, refreshToken, user: stripPasswordHash(user) } };
+  return { otpRequired: false, auth: { accessToken, refreshToken, user: await toPublicUser(user) } };
 }
 
 /**
@@ -158,7 +158,7 @@ export async function completeOtpLogin(
   const { accessToken, refreshToken } = await issueTokenPair(user);
   const trustedDeviceToken = trustThisDevice ? await loginOtp.trustDevice(user.id, userAgent) : null;
   await recordLogin(user.id, "PASSWORD", userAgent);
-  return { auth: { accessToken, refreshToken, user: stripPasswordHash(user) }, trustedDeviceToken };
+  return { auth: { accessToken, refreshToken, user: await toPublicUser(user) }, trustedDeviceToken };
 }
 
 // "Sign in with Google". The browser (Google Identity Services) hands us a
@@ -240,7 +240,7 @@ export async function loginWithGoogle(credential: string, userAgent: string | un
   const signedIn = { ...user, must_reset_password: false };
   const { accessToken, refreshToken } = await issueTokenPair(signedIn);
   await recordLogin(signedIn.id, "GOOGLE", userAgent);
-  return { accessToken, refreshToken, user: stripPasswordHash(signedIn) };
+  return { accessToken, refreshToken, user: await toPublicUser(signedIn) };
 }
 
 // How long after a token's rotation a reuse of that same (now-revoked)
@@ -315,7 +315,7 @@ export async function refresh(refreshToken: string): Promise<AuthResult> {
     if (prior && Date.now() - new Date(prior.revoked_at).getTime() <= REUSE_GRACE_MS) {
       const user = await userForRefresh(prior.user_id);
       const { accessToken, refreshToken: newRefreshToken } = await issueTokenPair(user, prior.family_id);
-      return { accessToken, refreshToken: newRefreshToken, user: stripPasswordHash(user) };
+      return { accessToken, refreshToken: newRefreshToken, user: await toPublicUser(user) };
     }
     // Lost-save case: the app got a new token, but Android killed it (it
     // does this during phone calls) before the WebView wrote the new cookie
@@ -348,7 +348,7 @@ export async function refresh(refreshToken: string): Promise<AuthResult> {
         );
         const { accessToken, refreshToken: newRefreshToken } = await issueTokenPair(user, prior.family_id);
         logger.info({ familyId: prior.family_id }, "Refresh with previous token after an unsaved rotation — session kept");
-        return { accessToken, refreshToken: newRefreshToken, user: stripPasswordHash(user) };
+        return { accessToken, refreshToken: newRefreshToken, user: await toPublicUser(user) };
       }
     }
     if (prior) {
@@ -366,7 +366,7 @@ export async function refresh(refreshToken: string): Promise<AuthResult> {
 
   const user = await userForRefresh(claim.user_id);
   const { accessToken, refreshToken: newRefreshToken } = await issueTokenPair(user, claim.family_id);
-  return { accessToken, refreshToken: newRefreshToken, user: stripPasswordHash(user) };
+  return { accessToken, refreshToken: newRefreshToken, user: await toPublicUser(user) };
 }
 
 export async function logout(refreshToken: string): Promise<void> {
@@ -411,5 +411,5 @@ export async function getProfile(userId: string): Promise<PublicUser> {
   );
   const user = rows[0];
   if (!user) throw ApiError.notFound("User not found");
-  return stripPasswordHash(user);
+  return await toPublicUser(user);
 }

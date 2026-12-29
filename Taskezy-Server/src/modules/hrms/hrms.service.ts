@@ -3,12 +3,14 @@ import jwt from "jsonwebtoken";
 import { env } from "../../config/env";
 import { query } from "../../db/pool";
 import { createNotification } from "../notifications/notifications.service";
+import { askDastakAt, rememberingHrmsAccess } from "./hrmsAccess";
 
-// HRMS is Dastak, a separate app (hrms.taskezy.in). People in HRMS_EMAILS open
-// it from the sidebar with a one-time pass instead of a second sign-in: signed
-// here with the private key, checked by Dastak with the public key, valid 60
-// seconds and accepted once (Dastak ADR 0039). Dastak still decides what each
-// person may see there.
+// HRMS is Dastak, a separate app (hrms.taskezy.in). People Dastak says may
+// open it (or, without HRMS_API_URL, the people in HRMS_EMAILS) open it from
+// the sidebar with a one-time pass instead of a second sign-in: signed here
+// with the private key, checked by Dastak with the public key, valid 60
+// seconds and accepted once (Dastak ADR 0039, ADR 0052). Dastak still decides
+// what each person may see there.
 const PASS_LIFETIME_SECONDS = 60;
 
 const HRMS_EMAILS = env.HRMS_EMAILS.split(",")
@@ -19,8 +21,15 @@ const PRIVATE_KEY = env.HRMS_PASS_PRIVATE_KEY
   ? Buffer.from(env.HRMS_PASS_PRIVATE_KEY, "base64").toString("utf8")
   : null;
 
-export function hasHrmsAccess(email: string | null | undefined): email is string {
-  return !!PRIVATE_KEY && !!email && HRMS_EMAILS.includes(email.trim().toLowerCase());
+const askDastak =
+  env.HRMS_API_URL && env.HRMS_NOTIFY_KEY
+    ? rememberingHrmsAccess(askDastakAt(env.HRMS_API_URL, env.HRMS_NOTIFY_KEY))
+    : null;
+
+export async function hasHrmsAccess(email: string | null | undefined): Promise<boolean> {
+  if (!PRIVATE_KEY || !email) return false;
+  if (askDastak) return askDastak(email);
+  return HRMS_EMAILS.includes(email.trim().toLowerCase());
 }
 
 export function makeHrmsPass(email: string): string {

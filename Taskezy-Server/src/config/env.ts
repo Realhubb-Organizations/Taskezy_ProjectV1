@@ -80,9 +80,10 @@ const envSchema = z.object({
   // HRMS is Dastak (hrms.taskezy.in), opened from the sidebar without a second
   // sign-in: this server signs a one-time pass for it (modules/hrms).
   // HRMS_PASS_PRIVATE_KEY is an ES256 (P-256) private key, the PEM file in
-  // base64 on one line; Dastak holds the matching public key. HRMS_EMAILS lists
-  // who may open HRMS, the same list as the frontend's NEXT_PUBLIC_HRMS_EMAILS.
-  // Either unset = no passes, and Dastak asks for its own email code.
+  // base64 on one line; Dastak holds the matching public key. Unset = no
+  // passes, and Dastak asks for its own email code. Who may open HRMS is
+  // Dastak's answer when HRMS_API_URL and HRMS_NOTIFY_KEY are set (Dastak ADR
+  // 0052); otherwise the HRMS_EMAILS list.
   HRMS_PASS_PRIVATE_KEY: z
     .string()
     .min(1)
@@ -91,6 +92,9 @@ const envSchema = z.object({
       message: "HRMS_PASS_PRIVATE_KEY must be an ES256 (P-256) private key in PEM, base64-encoded"
     }),
   HRMS_EMAILS: z.string().default(""),
+  // Dastak's address (https://hrms.taskezy.in), asked who may open HRMS with
+  // HRMS_NOTIFY_KEY. Unset = the HRMS_EMAILS list decides instead.
+  HRMS_API_URL: z.string().url().optional(),
   // Dastak's server sends its alerts (leave decided, payslip sent, a request
   // waiting…) to POST /api/v1/hrms/notifications with this key, so they reach
   // the bell and the phones here too. Unset = that endpoint is off.
