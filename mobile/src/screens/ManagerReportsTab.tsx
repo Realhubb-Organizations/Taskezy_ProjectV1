@@ -9,7 +9,8 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, House } from "lucide-react-native";
 import { apiGetManagerReportStats, ManagerReportAgentStats, ReportSourcePropertyFilters } from "../apiReportsAdmin";
 import type { MarketingSource } from "../apiReports";
-import { isAdmin, SessionUser } from "../helpers";
+import { SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { fullName, useDirectory } from "../directory";
 import type { ReportDetail } from "../reportDetail";
 import RangePicker, { YmdRange } from "../components/RangePicker";
@@ -98,10 +99,10 @@ export default function ManagerReportsTab({ user, range, onRangeChange, allTimeR
   const byId = useMemo(() => new Map(stats.map(s => [s.assignedAgentId, s])), [stats]);
   const statsFor = (id: string) => byId.get(id) ?? ZERO;
 
-  // Admin sees every manager; a Manager only their own row (the tab is Admin-only anyway).
+  // Admin and HR see every manager; a Manager only their own row (the tab is for Admin and HR anyway).
   const managers = useMemo(() => {
     const all = users.filter(u => u.role_type === "MANAGER");
-    if (isAdmin(user)) return all;
+    if (seesAllLeads(user)) return all;
     if (user.roleType === "Manager") return all.filter(m => m.id === user.id);
     return [];
   }, [users, user]);

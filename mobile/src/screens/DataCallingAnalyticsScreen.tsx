@@ -19,7 +19,8 @@ import {
   type DataCallingAnalytics, type DataCallingAnalyticsPick, type DataCallingAnalyticsScope, type DataCallingSummary
 } from "../apiDataCalling";
 import { PerformanceRow, useDcSharedRange } from "../dataCalling";
-import { CustomRange, DateRangeKey, isAdmin, serverDateBounds, SessionUser, toYMD } from "../helpers";
+import { CustomRange, DateRangeKey, serverDateBounds, SessionUser, toYMD } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import TilesCard, { Tile } from "../components/TilesCard";
 import MultiSelect from "../components/MultiSelect";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "../components/Pager";
@@ -82,8 +83,8 @@ export default function DataCallingAnalyticsScreen({ user, onOpenLead, onBackToD
   /** The "Data Calling" half of the switch at the top. */
   onBackToDataCalling: () => void;
 }) {
-  const admin = isAdmin(user);
-  // Settings (columns): CPL / QCPL are Admin-only, like the website.
+  const admin = seesAllLeads(user); // nothing on this page changes data
+  // Settings (columns): CPL / QCPL are for Admin and HR only, like the website.
   const pickable = admin ? ANALYTICS_COLUMNS : ANALYTICS_COLUMNS.filter(c => c.key !== "cpl" && c.key !== "qcpl");
   const [visible, setVisible] = useState<Record<AnalyticsColKey, boolean>>(
     admin ? ANALYTICS_DEFAULT_VISIBLE : { ...ANALYTICS_DEFAULT_VISIBLE, cpl: false, qcpl: false }

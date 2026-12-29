@@ -12,7 +12,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import {
   apiGetReportCampaigns, apiGetTeamReport, apiListReportLeadsPage, apiListTeamMissedTasks, ReportLeadFilters, TeamMissedTaskRow, TeamSiteVisitLead
 } from "../apiReports";
-import { canViewCampaigns, displayPhone, isAdminOrManager, SessionUser } from "../helpers";
+import { canViewCampaigns, displayPhone, seesTeam, SessionUser } from "../helpers";
 import { statusOf } from "../leadStatus";
 import {
   CALL_TYPE_LABEL, formatDate, formatDateTime, ReportDetail, SITE_VISIT_CARD_COUNT, SITE_VISIT_CARD_MATCH, siteVisitsCount, siteVisitsMatch
@@ -62,7 +62,7 @@ export default function ReportDetailScreen({ detail, user, onOpenLead, onBack, o
   return <SiteVisits detail={detail} user={user} onOpenLead={onOpenLead} back={back} />;
 }
 
-const missedOf = (user: SessionUser, n?: number | null) => (isAdminOrManager(user) && n ? n : undefined);
+const missedOf = (user: SessionUser, n?: number | null) => (seesTeam(user) && n ? n : undefined);
 
 /** One paged table card under the Back button (website PagedReportCard). */
 function PagedTable<T>({ title, columns, fetchPage, resetKey, rowKey, emptyText, rowLabel, onRowPress, back }: {

@@ -29,7 +29,8 @@ import {
 } from "../dataCalling";
 import { DATA_CALLING_CARDS, dataCallingCardFilters, dataCallingTableFilters, DataCallingCard } from "../dataCallingFilters";
 import { useCallFeedback } from "../components/CallFeedbackSheet";
-import { CustomRange, dateRangeLabel, DateRangeKey, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, SessionUser } from "../helpers";
+import { CustomRange, dateRangeLabel, DateRangeKey, displayEmail, displayPhone, isAdmin, serverDateBounds, seesTeam, SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { fullName, useDirectory } from "../directory";
 import TilesCard, { Tile } from "../components/TilesCard";
 import DateRangeBar from "../components/DateRangeBar";
@@ -111,7 +112,8 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
 }) {
   const { users } = useDirectory();
   const admin = isAdmin(user);
-  const canViewAnalytics = isAdminOrManager(user);
+  const seesAll = seesAllLeads(user); // Admin and HR: what to show, never what to change
+  const canViewAnalytics = seesTeam(user);
   const isTeamManager = user.roleType === "Manager" && user.role !== "ADMIN";
   const isMember = user.roleType === "Member";
 
@@ -264,7 +266,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
 
   // ---------- columns (website Filter panel → Settings) ----------
   // Columns a role never gets (website hiddenColumnsForRole).
-  const hiddenForRole: ColKey[] = admin ? [] : [
+  const hiddenForRole: ColKey[] = seesAll ? [] : [
     "cpl", "usageCount", "qualifiedLeads", "unqualifiedLeads", "uploadedBy", "qualifiedPercent",
     ...(isMember ? (["dataCallSource"] as ColKey[]) : [])
   ];
@@ -365,8 +367,8 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       case "qualificationStatus": return <SearchMultiSelect variant="header" label="Sub-status" options={subStatusOptions} selected={subStatusFilters} onChange={setSubStatusFilters} />;
       case "assignedTo": return <SearchMultiSelect variant="header" label="Assigned To" options={assignedOptions} selected={assignedFilters} onChange={setAssignedFilters} />;
       case "property": return <SearchMultiSelect variant="header" label="Property" options={propertyOptions} selected={propertyFilters} onChange={setPropertyFilters} />;
-      // Data Call Source can be filtered by admins only.
-      case "dataCallSource": return admin
+      // Data Call Source can be filtered by Admin and HR only.
+      case "dataCallSource": return seesAll
         ? <SearchMultiSelect variant="header" label="Data Call Source" options={sourceOptions} selected={sourceFilters} onChange={setSourceFilters} />
         : "Data Call Source";
       case "date": return <SortHeader dir={sortDir} onChange={setSortDir} />;
@@ -382,7 +384,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
         return l.email ? (
           <View style={styles.inline}>
             <CellText>{displayEmail(l.email, user)}</CellText>
-            {admin && <CopyIcon value={l.email} label="Copy email" />}
+            {seesAll && <CopyIcon value={l.email} label="Copy email" />}
           </View>
         ) : <CellText faint>—</CellText>;
       case "qualificationStatus": {
@@ -400,7 +402,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       case "nextCallDate": return <NextCallCell next={nextCallFor(l.taskDueAt)} />;
       case "property": return <CellText>{l.property || "—"}</CellText>;
       // Managers see only that it's an uploaded-data lead, not the batch name.
-      case "dataCallSource": return admin ? <CellText>{l.subSource || l.source || "—"}</CellText> : <PlatformLabel text="Data" iconOnly size={16} />; // website <ExcelIcon />
+      case "dataCallSource": return seesAll ? <CellText>{l.subSource || l.source || "—"}</CellText> : <PlatformLabel text="Data" iconOnly size={16} />; // website <ExcelIcon />
       case "uploadedBy": return <CellText>{l.uploadedByName || "—"}</CellText>;
       case "usageCount": return <CellText>{l.row?.log_count ?? l.row?.logs?.length ?? 0}</CellText>;
       case "qualifiedLeads": case "unqualifiedLeads": case "cpl": case "qualifiedPercent": return <CellText faint>—</CellText>;
@@ -423,11 +425,11 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
           {!!l.phone && (
             <View style={styles.inline}>
               <Text style={styles.phone} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{displayPhone(l.phone, user)}</Text>
-              {/* Copy only (Admin sees the full number) — calling is the Call action. */}
-              {admin && <CopyIcon value={l.phone} label="Copy phone number" />}
+              {/* Copy only (Admin and HR see the full number) — calling is the Call action. */}
+              {seesAll && <CopyIcon value={l.phone} label="Copy phone number" />}
             </View>
           )}
-          {/* MissedCountBadge: Admins and Managers only */}
+          {/* MissedCountBadge: Admins, Managers and HR */}
           {canViewAnalytics && !!l.missedTaskCount && <Text style={styles.missed}>Missed ×{l.missedTaskCount}</Text>}
         </View>
       )
@@ -487,7 +489,7 @@ export default function DataCallingScreen({ user, onOpenLead, onOpenAnalytics, r
       {/* Website toolbar: the list's own date filter + Settings (columns), right-aligned. */}
       <View style={styles.toolbar}>
         {bulk.selectButton}
-        {admin && <UnassignedButton on={unassignedOnly} onPress={() => setUnassignedOnly(v => !v)} />}
+        {seesAll && <UnassignedButton on={unassignedOnly} onPress={() => setUnassignedOnly(v => !v)} />}
         <DateRangeBar
           variant="button"
           range={listRange}

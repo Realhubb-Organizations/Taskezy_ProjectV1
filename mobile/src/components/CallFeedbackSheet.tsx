@@ -30,6 +30,7 @@ import {
   apiSubmitCallFeedback, apiUpdateCallStatus, apiUpdateLeadStatusFromFeedback, ApiCallAttemptRow, CallStatus, HeldCallFeedback
 } from "../apiCalls";
 import { displayPhone, isAdmin, SessionUser, toYMD } from "../helpers";
+import { isHr, seesAllLeads } from "../viewOnlyAccess";
 import { LeadStatus, NO_GOING_BACK, STATUS_TO_CODE, statusChoices, statusOf } from "../leadStatus";
 import SchedulePicker, { PickedTime } from "./SchedulePicker";
 import StatusChip from "./StatusChip";
@@ -194,10 +195,13 @@ function armReturnWatcher(onReturn: () => void): () => void {
 }
 
 /** Website AppContext session restore: an open form first, else a call the app was closed during. */
-async function restoreForUser(userId: string) {
+async function restoreForUser(user: SessionUser) {
+  const userId = user.id;
   if (restoredForUser === userId) return;
   restoredForUser = userId;
   setState({ attempt: null, held: [] });
+  // Moved from Sales to HR with a form still open: the server refuses HR's answer, so the form could never be closed.
+  if (isHr(user)) return;
   try {
     const existing = await apiGetPendingCallAttempt();
     if (existing) {
@@ -217,16 +221,15 @@ async function restoreForUser(userId: string) {
 }
 
 function triggerLeadCall(lead: CallLead, user: SessionUser, say: (m: string) => void) {
-  const admin = isAdmin(user);
+  const noForm = seesAllLeads(user); // Admin and HR: no feedback form, same as the website.
   const startedAt = new Date().toISOString();
   say(`Dialing ${lead.name}...`);
   (async () => {
-    if (!admin) {
+    if (!noForm) {
       rememberCallLead(lead);
       await savePendingDial(user.id, lead.id, startedAt);
     }
-    // Admin: no feedback form, same as the website.
-    const disarm = admin ? null : armReturnWatcher(() => {
+    const disarm = noForm ? null : armReturnWatcher(() => {
       consumePendingDial(user.id).then(pending => {
         if (!pending || pending.leadId !== lead.id) return; // already handled after a restart
         recordCallEnded(lead.id, pending.startedAt, secondsSince(pending.startedAt))
@@ -236,18 +239,18 @@ function triggerLeadCall(lead: CallLead, user: SessionUser, say: (m: string) => 
     // The real number is dialled; masking is display-only.
     Linking.openURL(`tel:${lead.phone}`).catch(() => {
       disarm?.();
-      if (!admin) consumePendingDial(user.id);
+      if (!noForm) consumePendingDial(user.id);
       say("Could not open the phone dialer.");
     });
   })();
 }
 
 function triggerLeadWhatsApp(lead: CallLead, user: SessionUser, say: (m: string) => void) {
-  const admin = isAdmin(user);
-  if (!admin) rememberCallLead(lead);
+  const noForm = seesAllLeads(user); // Admin and HR: no feedback form, same as the website.
+  if (!noForm) rememberCallLead(lead);
   const property = lead.property_name || lead.data_calling_property_name || null;
   const msg = encodeURIComponent(leadWhatsAppMessage(lead.name, user.name, property));
-  const disarm = admin ? null : armReturnWatcher(() => {
+  const disarm = noForm ? null : armReturnWatcher(() => {
     recordWhatsAppOpened(lead.id).catch(err => console.warn("Could not record WhatsApp feedback gate:", err));
   });
   Linking.openURL(`https://wa.me/${whatsAppNumber(lead.phone)}?text=${msg}`).catch(() => {
@@ -281,7 +284,7 @@ export function useCallFeedback(user: SessionUser, opts?: { onMessage?: (message
     };
   }, [hostId]);
 
-  useEffect(() => { restoreForUser(user.id); }, [user.id]);
+  useEffect(() => { restoreForUser(user); }, [user]);
 
   const say = useCallback((m: string) => optsRef.current?.onMessage?.(m), []);
   const startCall = useCallback((lead: CallLead) => triggerLeadCall(lead, user, say), [user, say]);
@@ -299,7 +302,7 @@ export function useCallFeedback(user: SessionUser, opts?: { onMessage?: (message
 
 /** The one app-wide copy of the form (App renders it once, always mounted). */
 export function CallFeedbackHost({ user }: { user: SessionUser }) {
-  useEffect(() => { restoreForUser(user.id); }, [user.id]);
+  useEffect(() => { restoreForUser(user); }, [user]);
   return <CallFeedbackSheet user={user} />;
 }
 

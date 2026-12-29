@@ -3,6 +3,7 @@
 import type { ApiPendingTaskRow, ApiUser } from "./api";
 // Only used inside functions (never at load time), so the two-way import with dataCalling.ts is safe.
 import { normalizeCallResult } from "./dataCalling";
+import { isHr, seesAllLeads } from "./viewOnlyAccess";
 
 // ---------- Roles (frontend/src/context/AppContext.tsx, crm/dashboard/page.tsx) ----------
 
@@ -25,7 +26,8 @@ export function toSessionUser(u: ApiUser): SessionUser {
     name: [u.first_name, u.last_name].filter(Boolean).join(" "),
     email: u.email,
     role: u.role,
-    roleType: u.role_type === "MANAGER" ? "Manager" : u.role_type === "MEMBER" ? "Member" : undefined,
+    // HR has no sales role, whatever the account says (same as the website).
+    roleType: isHr(u) ? undefined : u.role_type === "MANAGER" ? "Manager" : u.role_type === "MEMBER" ? "Member" : undefined,
     department: u.department,
     canViewCampaigns: u.can_view_campaigns ?? false,
     canOpenHrms: u.can_open_hrms ?? false
@@ -37,6 +39,8 @@ export const isSalesMember = (u: SessionUser) => u.roleType === "Member" && u.ro
 /** Campaigns filters / columns / Active Campaigns on Leads and Reports (website, Bhavuk Dec 2026). */
 export const canViewCampaigns = (u: SessionUser) => !!u.canViewCampaigns;
 export const isAdminOrManager = (u: SessionUser) => u.role === "ADMIN" || u.roleType === "Manager";
+/** Team pages and badges: Admin, Managers and HR (view only). Buttons that change something keep using isAdminOrManager. */
+export const seesTeam = (u: SessionUser) => isAdminOrManager(u) || isHr(u);
 
 // Round profile badge letters (app/(app)/layout.tsx initialsFor).
 export function initialsFor(name?: string): string {
@@ -47,12 +51,12 @@ export function initialsFor(name?: string): string {
 }
 
 // ---------- Masking (frontend/src/lib/maskPII.ts) ----------
-// Display-only. Admin sees real values; everyone else sees masked ones.
+// Display-only. Admin and HR see real values; everyone else sees masked ones.
 
 const PHONE_UNMASKED_EMAILS = ["santosh@realhubb.in"];
 
 export function displayPhone(phone: string, user: SessionUser): string {
-  if (isAdmin(user)) return phone;
+  if (seesAllLeads(user)) return phone;
   if (PHONE_UNMASKED_EMAILS.includes(user.email.trim().toLowerCase())) return phone;
   const digits = phone.replace(/\D/g, "");
   const plus = phone.trim().startsWith("+") ? "+" : "";
@@ -61,7 +65,7 @@ export function displayPhone(phone: string, user: SessionUser): string {
 }
 
 export function displayEmail(email: string, user: SessionUser): string {
-  if (isAdmin(user)) return email;
+  if (seesAllLeads(user)) return email;
   const at = email.indexOf("@");
   if (at <= 0) return "••••";
   const name = email.slice(0, at);

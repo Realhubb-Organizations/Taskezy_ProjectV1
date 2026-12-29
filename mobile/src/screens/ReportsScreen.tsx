@@ -20,7 +20,8 @@ import {
   apiUpdateTenantEodTime, EMPTY_REPORT, MarketingSource, QUALIFIED_STATUS_FILTER, ReportLeadFilters, TeamDataCallingLeadRow,
   TeamReport, TeamReportFilters, TeamReportMode, TeamReportSalespersonRow, TeamSiteVisitLead
 } from "../apiReports";
-import { canViewCampaigns, displayPhone, isAdmin, isAdminOrManager, SessionUser, toYMD } from "../helpers";
+import { canViewCampaigns, displayPhone, isAdmin, seesTeam, SessionUser, toYMD } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { fullName, useDirectory } from "../directory";
 import { reportTeamOptions } from "../reportTeam";
 import { formatDate, formatDateTime, formatPercent, normalizeCallResult, ReportDetail, SiteVisitCardKey } from "../reportDetail";
@@ -127,6 +128,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   onLeadsChanged?: () => void;
 }) {
   const admin = isAdmin(user);
+  const seesAll = seesAllLeads(user); // Admin and HR: every report; EOD Time and Download History stay Admin only
   // Campaigns filter: only with campaign access — the server refuses a campaign filter from anyone else (website canSeeCampaigns).
   const canSeeCampaigns = canViewCampaigns(user);
   const manager = !admin && user.roleType === "Manager";
@@ -177,13 +179,13 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
   const propertyOptions = useMemo(() => [...properties.map(p => p.name).sort((a, b) => a.localeCompare(b)), NOT_SET], [properties]);
 
   // Team filter: people grouped under "X's team" / "No team" (website reportTeamOptions); values are user ids.
-  const teamOptions = useMemo(() => reportTeamOptions(users, { isAdmin: admin, userId: user.id }), [users, admin, user.id]);
+  const teamOptions = useMemo(() => reportTeamOptions(users, { isAdmin: seesAll, userId: user.id }), [users, seesAll, user.id]);
   const teamAgentIds = useMemo(() => (teamFilter.length > 0 ? Array.from(new Set(teamFilter)) : undefined), [teamFilter]);
 
   const salespersonPool = useMemo(() => {
-    const pool = admin ? users.filter(isLeadAssignable) : manager ? users.filter(u => u.id === user.id || u.manager_id === user.id) : [];
+    const pool = seesAll ? users.filter(isLeadAssignable) : manager ? users.filter(u => u.id === user.id || u.manager_id === user.id) : [];
     return pool.map(u => ({ id: u.id, name: fullName(u) })).sort((a, b) => a.name.localeCompare(b.name));
-  }, [users, admin, manager, user.id]);
+  }, [users, seesAll, manager, user.id]);
 
   const agentIds = useMemo(() => {
     const p = salespersonFilter.length > 0 ? salespersonFilter : undefined;
@@ -362,7 +364,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
 
   // ---- Report tables (website DATA_CALLING_COLUMNS / svColumns) ----
   const leadName = (name: string, phone: string | null, missed: number | undefined, leadId: string) => (
-    <LeadNameCell name={name} phone={phone ? displayPhone(phone, user) : null} onOpen={() => onOpenLead(leadId)} missed={isAdminOrManager(user) && missed ? missed : undefined} />
+    <LeadNameCell name={name} phone={phone ? displayPhone(phone, user) : null} onOpen={() => onOpenLead(leadId)} missed={seesTeam(user) && missed ? missed : undefined} />
   );
   const dcColumns: WebColumn<TeamDataCallingLeadRow>[] = [
     { key: "name", header: "Lead Name", width: 150, render: r => leadName(r.lead_name, r.phone, r.missed_task_count, r.lead_id) },
@@ -406,10 +408,10 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
 
   const switchMode = (next: TeamReportMode) => { if (next !== mode) setMode(next); };
 
-  // ---- Main tabs (website reports/page.tsx): Manager and Marketing are Admin only ----
-  const [tab, setTab] = useState<ReportsTab>(() => (initialTab && (admin || initialTab === "agent") ? initialTab : "agent"));
+  // ---- Main tabs (website reports/page.tsx): Manager and Marketing are for Admin and HR ----
+  const [tab, setTab] = useState<ReportsTab>(() => (initialTab && (seesAll || initialTab === "agent") ? initialTab : "agent"));
   const visibleTabs = ([["agent", "Team Reports"], ["manager", "Manager Reports"], ["marketing", "Marketing Reports"]] as const)
-    .filter(([key]) => admin || key === "agent");
+    .filter(([key]) => seesAll || key === "agent");
 
   // ---- Downloads (recorded first, for Download History) ----
   const exportFilters = teamExportFilters({
@@ -486,7 +488,7 @@ export default function ReportsScreen({ user, onOpenLead, onOpenDetail, refreshK
         {!dataCalling && canSeeCampaigns && <MultiSelect variant="toolbar-icon" label="Campaigns" options={campaignOptions} selected={campaignFilter} onChange={setCampaignFilter} />}
         <RangePicker variant="toolbar" value={range} onChange={v => { if (v) setRange(v); }} allTimeRange={allTimeRange} />
         <MultiSelect variant="toolbar-icon" icon={filterIcon(House)} label="Property" options={propertyOptions} selected={propertyFilter} onChange={setPropertyFilter} />
-        {(admin || manager) && <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions} selected={teamFilter} onChange={setTeamFilter} />}
+        {(seesAll || manager) && <MultiSelect variant="toolbar-icon" icon={filterIcon(Users)} label="Team" options={teamOptions} selected={teamFilter} onChange={setTeamFilter} />}
         {dataCalling
           ? <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={subSourceOptions} selected={subSourceFilter} onChange={setSubSourceFilter} />
           : <MultiSelect variant="toolbar-icon" icon={filterIcon(FileText)} label="Source" options={SOURCE_OPTIONS.map(o => o.label)} selected={sourceFilter} onChange={setSourceFilter} logos />}

@@ -3,6 +3,7 @@
 // wouldn't. The server enforces the same rules again on its side.
 import type { ApiLeadRow, ApiUserDirectoryEntry } from "./api";
 import type { SessionUser } from "./helpers";
+import { isHr } from "./viewOnlyAccess";
 
 export type LeadStatus =
   | "New Lead" | "Revived Lead" | "RNR" | "Call Back" | "Dead Lead" | "Followup" | "EOI"
@@ -88,6 +89,7 @@ export function statusChoices(lead: ApiLeadRow, isAdmin: boolean): StatusChoice[
 /** Website rule: the lead's owner, the owner's manager, or an admin. */
 export function canChangeLeadStatus(lead: ApiLeadRow, user: SessionUser, users: ApiUserDirectoryEntry[]): boolean {
   if (user.role === "ADMIN") return true;
+  if (isHr(user)) return false; // view only, even on a lead still in their name
   const ownerId = lead.assigned_agent_id;
   if (!ownerId) return false;
   if (ownerId === user.id) return true;

@@ -15,7 +15,8 @@ import {
   apiGetLeadAnalyticsStats, LeadListFilters, PropertyAnalyticsStats,
   QUALIFIED_STATUS_FILTER, UNQUALIFIED_STATUS_FILTER
 } from "../api";
-import { canViewCampaigns, CustomRange, dateRangeLabel, DateRangeKey, isAdmin, serverDateBounds, SessionUser } from "../helpers";
+import { canViewCampaigns, CustomRange, dateRangeLabel, DateRangeKey, serverDateBounds, SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { fullName, useDirectory } from "../directory";
 import DateRangeBar from "../components/DateRangeBar";
 import { SearchMultiSelect } from "../components/SearchSelect";
@@ -81,7 +82,7 @@ export default function LeadsAnalyticsScreen({ user, onOpenLeads, onBackToLeads 
   onBackToLeads: () => void;
 }) {
   const { users, properties } = useDirectory();
-  const admin = isAdmin(user);
+  const admin = seesAllLeads(user); // nothing on this page changes data
   // Campaigns: only Tech Admin, Ajith, Bhawesh, Bhavuk (website canSeeCampaigns).
   const canSeeCampaigns = canViewCampaigns(user);
   const [range, setRange] = useState<DateRangeKey>("month");
