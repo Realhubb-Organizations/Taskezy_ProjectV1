@@ -8,6 +8,7 @@ import * as Clipboard from "expo-clipboard";
 import { Check, Copy, Download, Pencil } from "lucide-react-native";
 import { apiCreateLead, ApiRequestError } from "../api";
 import { isAdmin, SessionUser } from "../helpers";
+import { isHr } from "../viewOnlyAccess";
 import { useDirectory } from "../directory";
 import { apiGetProperty, possessionLabel, priceLabel, PropertyRow, propertyShareText, teamLabelForProperty, teamMembersToList } from "../apiProperties";
 import { normalizeLeadPhone, sanitizePhoneInput, validateEmail, validateLeadPhone, validatePersonName } from "../validation";
@@ -125,8 +126,8 @@ export default function PropertyDetailScreen({ propertyId, user, onEdit, onLeadA
         {/* Admin only: connected campaigns / sheets and waiting leads (website popup). */}
         {admin && !isDataCalling && <PropertyLinksSection propertyId={p.id} propertyName={p.name} />}
 
-        {/* Data Calling properties never create leads here. */}
-        {!isDataCalling && <InterestForm property={p} user={user} onLeadAdded={onLeadAdded} />}
+        {/* Data Calling properties never create leads here; HR is view only. */}
+        {!isDataCalling && !isHr(user) && <InterestForm property={p} user={user} onLeadAdded={onLeadAdded} />}
       </ScrollView>
     </KeyboardPage>
   );

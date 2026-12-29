@@ -12,7 +12,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { ChevronDown, ClipboardList, Trash2, X } from "lucide-react-native";
 import { apiGetDistinctCampaigns, apiGetLeadStats, apiListLeadsPage, apiSearchLeadsByPhones, ApiLeadRow, LeadListFilters, LeadSummaryStats } from "../api";
-import { CustomRange, dateRangeLabel, DateRangeKey, canViewCampaigns, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, SessionUser } from "../helpers";
+import { CustomRange, dateRangeLabel, DateRangeKey, canViewCampaigns, displayEmail, displayPhone, isAdmin, isAdminOrManager, serverDateBounds, seesTeam, SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { fullName, refreshDirectory, useDirectory } from "../directory";
 import { canChangeLeadStatus, LeadStatus, STATUS_OPTIONS, STATUS_TO_CODE, statusOf } from "../leadStatus";
 import { changeLeadStatus } from "../leadStatusChange";
@@ -100,7 +101,9 @@ export default function LeadsScreen({
   // Admin / Manager select mode + bulk actions (Assign, Reshuffle, Delete, Change Property).
   const bulk = useLeadsBulk({ user, users, properties });
   const admin = isAdmin(user);
-  const adminOrManager = isAdminOrManager(user);
+  // What to show: HR sees the Admin page, without the buttons that change something.
+  const seesAll = seesAllLeads(user);
+  const teamView = seesTeam(user);
   const isManager = user.roleType === "Manager" && !admin;
   // Campaigns dropdown + Campaign column: only with campaign access (website canSeeCampaigns).
   const canSeeCampaigns = canViewCampaigns(user);
@@ -205,11 +208,11 @@ export default function LeadsScreen({
   const canAssignProperty = superAdmin || isManager;
 
   // ---- columns (website Filter panel → Settings) ----
-  const canSeeSource = adminOrManager;
+  const canSeeSource = teamView;
   const [visible, setVisible] = useState<Record<ColKey, boolean>>(PHONE_DEFAULT_COLUMNS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Ad Set Name: Admin only. Campaign: campaign access only. Source: Admin and Manager.
-  const allowed = (k: ColKey) => (admin || k !== "adSetName") && (canSeeCampaigns || k !== "campaign") && (k !== "source" || canSeeSource);
+  // Ad Set Name: Admin and HR. Campaign: campaign access only. Source: Admin, Manager and HR.
+  const allowed = (k: ColKey) => (seesAll || k !== "adSetName") && (canSeeCampaigns || k !== "campaign") && (k !== "source" || canSeeSource);
   const pickable = COLUMNS.filter(c => allowed(c.key));
   const allOn = COLUMNS.every(c => visible[c.key]);
   const toggleAll = () => setVisible(Object.fromEntries(COLUMNS.map(c => [c.key, !allOn])) as Record<ColKey, boolean>);
@@ -227,13 +230,13 @@ export default function LeadsScreen({
     { label: "Other Requirement", value: s?.otherRequirement ?? 0, color: "#334155" }
   ];
 
-  // Website tile tap. Admin: the tile's leads open in their own list (the
+  // Website tile tap. Admin and HR: the tile's leads open in their own list (the
   // website's drill-down panel) and the page's filters stay as they are.
   // Others: the tile's status is added to the picked statuses (tap again or
   // Total to drop it).
   const openTile = (label: string) => {
     const code = TILE_STATUS[label];
-    if (admin && onOpenLeads) {
+    if (seesAll && onOpenLeads) {
       const base: LeadListFilters = { ...filters, sortDir: undefined };
       // The page's own Status filter leaves this status out — the tile reads 0, so the list is empty too.
       const drill = !code ? base
@@ -245,14 +248,14 @@ export default function LeadsScreen({
     setTileStatus(prev => (code && prev !== code ? code : null));
   };
 
-  // Assigned To options: Admin — the sales team; Manager — themselves and their reports.
+  // Assigned To options: Admin and HR — the sales team; Manager — themselves and their reports.
   const agentOptions = useMemo(() => {
     const sales = users.filter(u => u.department === "SALES" && u.status !== "INACTIVE");
-    const pool = admin ? sales : sales.filter(u => u.id === user.id || u.manager_id === user.id);
+    const pool = seesAll ? sales : sales.filter(u => u.id === user.id || u.manager_id === user.id);
     const people = pool.map(u => ({ value: u.id, label: fullName(u) })).sort((a, b) => a.label.localeCompare(b.label));
-    // Unassigned leads are outside a manager's scope, so only Admin gets that option.
-    return admin ? [{ value: UNASSIGNED, label: "Unassigned" }, ...people] : people;
-  }, [users, admin, user.id]);
+    // Unassigned leads are outside a manager's scope, so only Admin and HR get that option.
+    return seesAll ? [{ value: UNASSIGNED, label: "Unassigned" }, ...people] : people;
+  }, [users, seesAll, user.id]);
   // "Unassigned" can't be combined with agents (an unassigned lead has no
   // agent), so the latest pick wins — same as the website.
   const onAgentsChange = (next: string[]) => {
@@ -277,7 +280,7 @@ export default function LeadsScreen({
       case "status":
         return <SearchMultiSelect variant="header" label="Status" options={statusOptions} selected={statuses} onChange={setStatuses} />;
       case "assignedTo":
-        return adminOrManager
+        return teamView
           ? <SearchMultiSelect variant="header" label="Assigned To" options={agentOptions} selected={agents} onChange={onAgentsChange} />
           : "Assigned To";
       case "property":
@@ -373,8 +376,8 @@ export default function LeadsScreen({
             <Text style={styles.name} numberOfLines={2}>{l.name}</Text>
           </Pressable>
           <Text style={styles.phone} numberOfLines={1}>{displayPhone(l.phone, user)}</Text>
-          {/* MissedCountBadge: Admins and Managers only */}
-          {adminOrManager && !!l.missed_task_count && <Text style={styles.missed}>Missed ×{l.missed_task_count}</Text>}
+          {/* MissedCountBadge: Admins, Managers and HR */}
+          {teamView && !!l.missed_task_count && <Text style={styles.missed}>Missed ×{l.missed_task_count}</Text>}
         </View>
       )
     },
@@ -388,13 +391,13 @@ export default function LeadsScreen({
 
   const top = (
     <View style={styles.header}>
-      {adminOrManager && (
+      {teamView && (
         <View style={styles.topRow}>
           <View style={styles.segment}>
             <View style={[styles.segBtn, styles.segOn]}><Text style={[styles.segText, styles.segTextOn]}>Leads</Text></View>
             <Pressable onPress={onOpenAnalytics} style={styles.segBtn}><Text style={styles.segText}>Leads Analytics</Text></Pressable>
           </View>
-          <Pressable onPress={onAddLead} style={styles.addBtn}><Text style={styles.addText}>+ Add Lead</Text></Pressable>
+          {isAdminOrManager(user) && <Pressable onPress={onAddLead} style={styles.addBtn}><Text style={styles.addText}>+ Add Lead</Text></Pressable>}
         </View>
       )}
       {/* Website: the Campaigns quick filter next to Upload Leads — campaign access only. */}
@@ -415,7 +418,7 @@ export default function LeadsScreen({
         onPresetChange={v => { setRange(v); setCustomRange(null); }}
         onCustomApply={r => { setCustomRange(r); setRange("custom"); }}
         onOpenTile={openTile}
-        onOpenAnalytics={adminOrManager ? onOpenAnalytics : undefined}
+        onOpenAnalytics={teamView ? onOpenAnalytics : undefined}
       />
 
       {superAdmin && phoneFilter && (
@@ -443,8 +446,8 @@ export default function LeadsScreen({
       {/* Website toolbar: date range + Settings (columns), right-aligned. */}
       <View style={styles.toolbar}>
         {bulk.selectButton}
-        {/* Admin quick filter — same as picking "Unassigned" under Assigned To. */}
-        {admin && <UnassignedButton on={agents.includes(UNASSIGNED)} onPress={() => setAgents(a => (a.includes(UNASSIGNED) ? [] : [UNASSIGNED]))} />}
+        {/* Admin and HR quick filter — same as picking "Unassigned" under Assigned To. */}
+        {seesAll && <UnassignedButton on={agents.includes(UNASSIGNED)} onPress={() => setAgents(a => (a.includes(UNASSIGNED) ? [] : [UNASSIGNED]))} />}
         {isManager && !phoneFilter && (
           <DownloadButton onDownload={async () => setExportOpen(true)} disabled={leadTotal === 0} />
         )}

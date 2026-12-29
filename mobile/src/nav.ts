@@ -4,6 +4,7 @@ import type { ImageSourcePropType } from "react-native";
 import { Building, Radio, type LucideIcon } from "lucide-react-native";
 import { isAdmin, SessionUser } from "./helpers";
 import { hasSalesTrackerAccess } from "./salesTracker";
+import { HR_PAGES, isHr } from "./viewOnlyAccess";
 
 export type CrmNavName =
   | "Dashboard" | "Properties" | "Leads" | "Campaigns" | "Data Calling"
@@ -34,13 +35,14 @@ export const STATIC_NAV_ICONS: Record<StaticNavName, LucideIcon> = {
 const CRM_ITEMS: CrmNavName[] = ["Dashboard", "Properties", "Leads", "Campaigns", "Data Calling", "Call Log", "Settings", "Reports"];
 
 // Website checkUserAccess on the CRM group's base link: the whole CRM group
-// (Properties and Reports too) is for Admin or the SALES department only.
-export const hasCrmAccess = (user: SessionUser) => isAdmin(user) || user.department === "SALES";
+// (Properties and Reports too) is for Admin, the SALES department, and HR (view only).
+export const hasCrmAccess = (user: SessionUser) => isAdmin(user) || user.department === "SALES" || isHr(user);
 
 // Campaigns and Settings are Admin-only within CRM.
 function canOpen(user: SessionUser, name: CrmNavName): boolean {
   if (isAdmin(user)) return true;
   if (!hasCrmAccess(user)) return false;
+  if (isHr(user)) return HR_PAGES.some(p => p === name);
   return name !== "Campaigns" && name !== "Settings";
 }
 
@@ -48,9 +50,9 @@ export function crmMenuItems(user: SessionUser): CrmNavName[] {
   return CRM_ITEMS.filter(n => canOpen(user, n));
 }
 
-// Website layout.tsx financeItems: Sales PNL, open to the Sales Tracker accounts alone.
+// Website layout.tsx financeItems: Sales PNL, open to the Sales Tracker accounts and HR.
 export function financeMenuItems(user: SessionUser): FinanceNavName[] {
-  return hasSalesTrackerAccess(user.email) ? ["Sales PNL"] : [];
+  return hasSalesTrackerAccess(user.email) || isHr(user) ? ["Sales PNL"] : [];
 }
 
 // Website: SHOW_SIDEBAR_EXTRA_LINKS in app/(app)/layout.tsx — Organization
@@ -65,13 +67,13 @@ export function staticMenuItems(user: SessionUser): StaticNavName[] {
   return items.filter(n => n !== "Team Activity" || isAdmin(user));
 }
 
-// Bottom bar: 2 left, Dashboard in the middle, 2 right. Properties
-// stays in the ☰ menu only. Campaigns is Admin-only, so everyone
-// else gets Call Log in that slot.
+// Bottom bar: 2 left, Dashboard in the middle, 2 right. Campaigns is
+// Admin-only, so sales people get Call Log in that slot and HR gets
+// Properties (for the others, Properties stays in the ☰ menu only).
 export function bottomBarItems(user: SessionUser): { left: CrmNavName[]; right: CrmNavName[] } {
   const allowed = new Set(crmMenuItems(user));
   const left: CrmNavName[] = ["Leads", "Data Calling"];
-  const right: CrmNavName[] = isAdmin(user) ? ["Campaigns", "Reports"] : ["Call Log", "Reports"];
+  const right: CrmNavName[] = isAdmin(user) ? ["Campaigns", "Reports"] : [isHr(user) ? "Properties" : "Call Log", "Reports"];
   return { left: left.filter(n => allowed.has(n)), right: right.filter(n => allowed.has(n)) };
 }
 

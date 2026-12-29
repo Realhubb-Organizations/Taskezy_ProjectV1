@@ -8,7 +8,7 @@ import { AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Tex
 import { apiGetLeadStats, apiGetPendingTasks, ApiPendingTaskRow, LeadListFilters, LeadSummaryStats } from "../api";
 import {
   applyTaskBuckets, CustomRange, dateRangeLabel, DateRangeKey, isAdminOrManager, isSalesMember,
-  PendingTask, serverDateBounds, SessionUser, tasksInRange, TeamTaskTab, toYMD
+  PendingTask, serverDateBounds, seesTeam, SessionUser, tasksInRange, TeamTaskTab, toYMD
 } from "../helpers";
 import PendingTasksList from "../components/PendingTasksList";
 import TilesCard, { Tile } from "../components/TilesCard";
@@ -183,8 +183,8 @@ export default function DashboardScreen({
         onPresetChange={v => { setDateRange(v); setCustomRange(null); }}
         onCustomApply={r => { setCustomRange(r); setDateRange("custom"); }}
         onOpenTile={label => onOpenCategory(label, categoryFilters[label], rangeLabel)}
-        // Website: "View Detailed Analytics" is for Admin and Managers only.
-        onOpenAnalytics={isAdminOrManager(user) ? onOpenAnalytics : undefined}
+        // Website: "View Detailed Analytics" is for Admin, Managers and HR.
+        onOpenAnalytics={seesTeam(user) ? onOpenAnalytics : undefined}
       />
 
       {salesMember ? (

@@ -13,7 +13,8 @@ import { apiGetLead, ApiLeadRow } from "../api";
 import {
   apiListReportLeadsPage, apiListTeamMissedTasks, ReportLeadFilters, ReportLeadRow, TeamMissedTaskRow, TeamReportFilters
 } from "../apiReports";
-import { displayEmail, displayPhone, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
+import { displayEmail, displayPhone, seesTeam, SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { canChangeLeadStatus, STATUS_OPTIONS, STATUS_TO_CODE, statusOf, LeadStatus } from "../leadStatus";
 import { changeLeadStatus } from "../leadStatusChange";
 import { useDirectory } from "../directory";
@@ -161,9 +162,9 @@ export default function MissedTaskReport({ filters, baseDrill, refreshKey, user,
           name={r.name}
           phone={r.phone ? displayPhone(r.phone, user) : null}
           onOpen={() => onOpenLead(r.leadId)}
-          missed={isAdminOrManager(user) ? r.missed : undefined}
-          // Copy gives the real number, so only where the number is shown in full (Admin).
-          copyValue={isAdmin(user) && r.phone ? r.phone : undefined}
+          missed={seesTeam(user) ? r.missed : undefined}
+          // Copy gives the real number, so only where the number is shown in full (Admin and HR).
+          copyValue={seesAllLeads(user) && r.phone ? r.phone : undefined}
         />
       )
     },
@@ -172,7 +173,7 @@ export default function MissedTaskReport({ filters, baseDrill, refreshKey, user,
       render: r => r.email ? (
         <View style={styles.emailRow}>
           <View style={styles.emailText}><CellText lines={1}>{displayEmail(r.email, user)}</CellText></View>
-          {isAdmin(user) && <CopyIcon value={r.email} label="Copy email" />}
+          {seesAllLeads(user) && <CopyIcon value={r.email} label="Copy email" />}
         </View>
       ) : <CellText faint>-</CellText>
     },

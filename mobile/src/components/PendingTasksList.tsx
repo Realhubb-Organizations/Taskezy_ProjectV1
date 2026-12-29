@@ -14,9 +14,10 @@ import { DcLead, normalizeCallResult } from "../dataCalling";
 import { StatusSheet } from "../screens/LeadDetailScreen";
 import UpdateCallStatusSheet from "./UpdateCallStatusSheet";
 import {
-  applyTaskBuckets, isAdminOrManager, displayEmail, displayPhone, formatTaskClock, formatTaskDate,
-  NOT_CALLED_YET, PendingTask, SessionUser, TaskBucket
+  applyTaskBuckets, displayEmail, displayPhone, formatTaskClock, formatTaskDate,
+  NOT_CALLED_YET, PendingTask, seesTeam, SessionUser, TaskBucket
 } from "../helpers";
+import { isHr } from "../viewOnlyAccess";
 import { bucketStyle, colors } from "../theme";
 import Pager, { DEFAULT_PAGE_SIZE, usePagination } from "./Pager";
 import { SearchMultiSelect } from "./SearchSelect";
@@ -135,7 +136,7 @@ export default function PendingTasksList({
     { missed: 0, pending: 0, upcoming: 0 }
   );
 
-  const canSeeMissed = isAdminOrManager(user);
+  const canSeeMissed = seesTeam(user);
 
   const emptyText = tasks.length === 0
     ? "No pending tasks — you're all caught up."
@@ -163,7 +164,7 @@ export default function PendingTasksList({
           name={t.name}
           phone={t.phone ? displayPhone(t.phone, user) : null}
           onOpen={t.leadId && onOpenLead ? () => onOpenLead(t.leadId!) : undefined}
-          // MissedCountBadge.tsx: Admins and Managers only
+          // MissedCountBadge.tsx: Admins, Managers and HR
           missed={canSeeMissed ? t.missedCount : undefined}
           // Copy gives the real number — Admin only, as on the website.
           copyValue={admin && t.phone ? t.phone : undefined}
@@ -184,7 +185,7 @@ export default function PendingTasksList({
       header: <SearchMultiSelect variant="header" label="Status" options={statusOptions} selected={statusFilter} onChange={setStatusFilter} />,
       render: t => onStatusChanged && t.leadId ? (
         <View style={styles.statusCell}>
-          <StatusPill text={statusOf(t)} editable onPress={() => openStatus(t)} />
+          <StatusPill text={statusOf(t)} editable={!isHr(user)} onPress={() => openStatus(t)} />
           {opening === t.id && <ActivityIndicator size="small" color={colors.navy} />}
         </View>
       ) : <CellText strong>{statusOf(t)}</CellText>

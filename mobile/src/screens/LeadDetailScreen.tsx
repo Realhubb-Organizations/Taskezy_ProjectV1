@@ -10,7 +10,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowRight, Check, ChevronDown, Copy, Mail, Phone, X } from "lucide-react-native";
 import { apiGetLead, apiListAllProperties, apiUpdateLeadNote, ApiLeadRow, ApiPropertyRow, isLeadChangedError } from "../api";
 import { PropertySheet, ReassignSheet, ScheduleCallSheet } from "../components/LeadActionSheets";
-import { displayEmail, displayPhone, formatTaskClock, isAdmin, isAdminOrManager, SessionUser } from "../helpers";
+import { displayEmail, displayPhone, formatTaskClock, isAdmin, canViewCampaigns, seesTeam, SessionUser } from "../helpers";
+import { seesAllLeads } from "../viewOnlyAccess";
 import { canEditCallStatus, DcLead, nextCallFor, normalizeCallResult, toDcLead } from "../dataCalling";
 import type { DcLeadRow } from "../apiDataCalling";
 import UpdateCallStatusSheet from "../components/UpdateCallStatusSheet";
@@ -107,6 +108,7 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
   }
 
   const admin = isAdmin(user);
+  const seesAll = seesAllLeads(user); // Admin and HR: what to show, never what to change
   const status = statusOf(lead.status_code);
   const canEdit = canChangeLeadStatus(lead, user, users);
   // Website lib/followups.ts nextCallFor: "Due now" for its first 10 minutes, then overdue.
@@ -211,8 +213,8 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
     }
   };
 
-  // Campaign ▾ — website adFields: Admin only, only the fields the lead has.
-  const adFields = admin ? [
+  // Campaign ▾ — website adFields: Admin, and HR with campaign access; only the fields the lead has.
+  const adFields = admin || (seesAll && canViewCampaigns(user)) ? [
     ...(lead.meta_page_name ? [{ label: "Meta Page", value: lead.meta_page_name }] : []),
     ...(lead.meta_form_id ? [{ label: "Lead Form ID", value: lead.meta_form_id }] : []),
     ...(lead.campaign ? [{ label: "Campaign", value: lead.campaign }] : [])
@@ -245,13 +247,13 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
         <View style={styles.head} onLayout={e => { headY.current = e.nativeEvent.layout.y; }}>
           <View style={styles.nameRow}>
             <Text style={styles.name}>{lead.name}</Text>
-            {/* MissedCountBadge: Admins and Managers only */}
-            {isAdminOrManager(user) && !!lead.missed_task_count && <Text style={styles.missed}>Missed ×{lead.missed_task_count}</Text>}
+            {/* MissedCountBadge: Admins, Managers and HR */}
+            {seesTeam(user) && !!lead.missed_task_count && <Text style={styles.missed}>Missed ×{lead.missed_task_count}</Text>}
           </View>
           <View style={styles.contactRow}>
             <WebIcon name="calllog" size={15} />
             <Text style={styles.phone}>{displayPhone(lead.phone, user)}</Text>
-            {admin && (
+            {seesAll && (
               <Pressable onPress={() => copy("phone", lead.phone)} hitSlop={10} accessibilityLabel="Copy phone">
                 {copied === "phone" ? <Check size={15} color="#059669" /> : <Copy size={15} color={colors.textFaint} />}
               </Pressable>
@@ -279,7 +281,7 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
             {lead.email ? (
               <>
                 <Text style={styles.email}>{displayEmail(lead.email, user)}</Text>
-                {admin && (
+                {seesAll && (
                   <Pressable onPress={() => copy("email", lead.email!)} hitSlop={10} accessibilityLabel="Copy email">
                     {copied === "email" ? <Check size={15} color="#059669" /> : <Copy size={15} color={colors.textFaint} />}
                   </Pressable>
@@ -342,8 +344,8 @@ export default function LeadDetailScreen({ leadId, user, onChanged }: { leadId: 
 
           <View style={styles.updatedRow}>
             <Text style={styles.updated}>Last Updated : <Text style={styles.updatedValue}>{lastActivity(lead)}</Text></Text>
-            {/* Ad-source attribution — Admin-only on the website. */}
-            {admin && (
+            {/* Ad-source attribution — Admin and HR, as on the website. */}
+            {seesAll && (
               <View style={styles.sourceRow}>
                 <Text style={styles.updated}>Source : </Text>
                 {/* Website drawer: <PlatformLabel ... iconOnly /> — just the logo, text when no platform. */}

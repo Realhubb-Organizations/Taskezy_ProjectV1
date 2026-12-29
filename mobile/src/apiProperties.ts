@@ -4,7 +4,8 @@
 // lib/propertyBrochurePdf.ts (priceLabel, possessionLabel, propertyShareText).
 import { ApiUserDirectoryEntry, request, requestEnvelope } from "./api";
 import { fullName } from "./directory";
-import { isAdmin, SessionUser } from "./helpers";
+import { SessionUser } from "./helpers";
+import { seesAllLeads } from "./viewOnlyAccess";
 
 export type PropertyKind = "LEADS" | "DATA_CALLING";
 
@@ -220,12 +221,12 @@ function myTeamMembersOnProperty(p: PropertyRow, user: SessionUser, users: ApiUs
 
 /** The names behind a tappable "N Members" / "All Members" label. */
 export function teamMembersToList(p: PropertyRow, user: SessionUser, users: ApiUserDirectoryEntry[]): Member[] {
-  if (isAdmin(user)) return assignedOrAll(p, users);
+  if (seesAllLeads(user)) return assignedOrAll(p, users);
   return myTeamMembersOnProperty(p, user, users);
 }
 
 export function teamLabelForProperty(p: PropertyRow, user: SessionUser, users: ApiUserDirectoryEntry[]): string {
-  if (isAdmin(user)) {
+  if (seesAllLeads(user)) {
     if (p.team_assignment_mode === "CUSTOM_MEMBERS" && p.team_members.length > 0) {
       return p.team_members.length === 1 ? p.team_members[0].name : `${p.team_members.length} Members`;
     }

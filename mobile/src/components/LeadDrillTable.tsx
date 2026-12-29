@@ -8,7 +8,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { ApiLeadRow } from "../api";
-import { displayEmail, displayPhone, isAdmin, isAdminOrManager, isSalesMember, SessionUser } from "../helpers";
+import { displayEmail, displayPhone, isAdmin, isSalesMember, canViewCampaigns, seesTeam, SessionUser } from "../helpers";
+import { isHr } from "../viewOnlyAccess";
 import { fullName, useDirectory } from "../directory";
 import { isLeadAssignableUser, nextCallFor } from "../dataCalling";
 import { canChangeLeadStatus, LeadStatus, STATUS_OPTIONS, STATUS_TO_CODE, statusOf } from "../leadStatus";
@@ -65,7 +66,7 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
 }) {
   const { users } = useDirectory();
   const admin = isAdmin(user);
-  const campaignCol = showCampaign ?? admin;
+  const campaignCol = showCampaign ?? (admin || (isHr(user) && canViewCampaigns(user)));
   // Website: a Manager sees the status but can't change it from this table.
   const isManager = user.roleType === "Manager" && !admin;
   const [searchText, setSearchText] = useState("");
@@ -143,7 +144,7 @@ export default function LeadDrillTable<F extends DrillFilters>({ title, desc, fi
           phone={displayPhone(l.phone, user)}
           onOpen={() => onOpenLead(l.id)}
           // MissedCountBadge: Admins and Managers only
-          missed={isAdminOrManager(user) ? l.missed_task_count : undefined}
+          missed={seesTeam(user) ? l.missed_task_count : undefined}
         />
       )
     },

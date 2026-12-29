@@ -11,6 +11,7 @@ import * as Sharing from "expo-sharing";
 import { request } from "./api";
 import { exportFile } from "./exportFiles";
 import type { SessionUser } from "./helpers";
+import { isHr } from "./viewOnlyAccess";
 
 export type CsvCell = string | number | null | undefined;
 
@@ -50,12 +51,13 @@ export async function downloadReportCsv(report: string, filters: ReportExportFil
 }
 
 // ---------- Masking inside exported files (website lib/maskPII.ts) ----------
-// The website's maskPhone() masks for everyone except the one exempt account;
+// The website's maskPhone() masks for everyone except HR and the one exempt account;
 // the screens decide when to call it (e.g. only for non-Admins).
 
 const PHONE_UNMASKED_EMAILS = ["santosh@realhubb.in"];
 
 export function maskPhone(phone: string, user: SessionUser): string {
+  if (isHr(user)) return phone;
   if (PHONE_UNMASKED_EMAILS.includes(user.email.trim().toLowerCase())) return phone;
   const digits = phone.replace(/\D/g, "");
   const plus = phone.trim().startsWith("+") ? "+" : "";

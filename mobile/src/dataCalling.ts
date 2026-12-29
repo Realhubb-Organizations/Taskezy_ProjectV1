@@ -8,6 +8,7 @@ import type { ApiUserDirectoryEntry } from "./api";
 import type { DcLeadRow } from "./apiDataCalling";
 import { fullName } from "./directory";
 import { CustomRange, SessionUser } from "./helpers";
+import { isHr } from "./viewOnlyAccess";
 import { statusOf, type LeadStatus } from "./leadStatus";
 
 // ---------- Call results (lib/callSubStatus.ts) ----------
@@ -170,6 +171,7 @@ export const formatFollowupTime = (d: Date) => d.toLocaleTimeString("en-IN", { h
 /** Owner, the owner's manager, or an admin — same rule as the server. */
 export function canEditCallStatus(lead: DcLead, user: SessionUser, users: ApiUserDirectoryEntry[]): boolean {
   if (user.role === "ADMIN") return true;
+  if (isHr(user)) return false; // view only
   const ownerId = lead.assignedAgentId ?? users.find(u => fullName(u) === lead.assignedAgent)?.id;
   if (!ownerId) return false;
   if (ownerId === user.id) return true;

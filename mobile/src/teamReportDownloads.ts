@@ -4,7 +4,8 @@
 // first (Download History) via downloadReportCsv.
 import { apiListReportLeadsPage, apiListTeamMissedTasks, ReportLeadFilters, TeamReport, TeamReportFilters, TeamReportSalespersonRow, TeamSiteVisitLead } from "./apiReports";
 import { downloadReportCsv, maskEmail, maskPhone, ReportExportFilters } from "./download";
-import { isAdmin, SessionUser } from "./helpers";
+import { SessionUser } from "./helpers";
+import { seesAllLeads } from "./viewOnlyAccess";
 import { statusOf } from "./leadStatus";
 import { formatDate, formatDateTime } from "./reportDetail";
 
@@ -98,7 +99,7 @@ export async function downloadMissedTasks(p: {
   exportFilters: ReportExportFilters;
   user: SessionUser;
 }): Promise<void> {
-  const admin = isAdmin(p.user);
+  const unmasked = seesAllLeads(p.user);
   type Out = { time: string; name: string; phone: string; email: string; status: string; agent: string; feedback: string };
   const all: Out[] = [];
   for (let page = 1; page <= 40; page++) {
@@ -132,8 +133,8 @@ export async function downloadMissedTasks(p: {
     all.map(r => [
       r.time,
       r.name,
-      admin ? r.phone : maskPhone(r.phone, p.user),
-      r.email ? (admin ? r.email : maskEmail(r.email)) : "",
+      unmasked ? r.phone : maskPhone(r.phone, p.user),
+      r.email ? (unmasked ? r.email : maskEmail(r.email)) : "",
       r.status,
       r.agent,
       r.feedback
