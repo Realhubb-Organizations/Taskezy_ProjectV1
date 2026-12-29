@@ -53,7 +53,7 @@ hrmsRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const { rows } = await query<{ email: string }>(`SELECT email FROM users WHERE id = $1 AND status = 'ACTIVE'`, [req.user!.sub]);
     const email = rows[0]?.email;
-    if (!hasHrmsAccess(email)) throw ApiError.forbidden("You don't have access to HRMS.");
+    if (!email || !(await hasHrmsAccess(email))) throw ApiError.forbidden("You don't have access to HRMS.");
     sendOk(res, { pass: makeHrmsPass(email) });
   })
 );
