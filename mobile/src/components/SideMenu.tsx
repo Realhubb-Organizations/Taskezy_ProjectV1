@@ -10,7 +10,6 @@ import { useNetworkState } from "expo-network";
 import { SessionUser } from "../helpers";
 import { crmMenuItems, financeMenuItems, NAV_ICONS, NavName, STATIC_NAV_ICONS, staticMenuItems } from "../nav";
 import { colors } from "../theme";
-import { openHrms } from "../hrms";
 
 export default function SideMenu({
   open,
@@ -18,6 +17,7 @@ export default function SideMenu({
   active,
   onClose,
   onSelect,
+  onOpenHrms,
   onLogout
 }: {
   open: boolean;
@@ -25,6 +25,7 @@ export default function SideMenu({
   active: NavName;
   onClose: () => void;
   onSelect: (name: NavName) => void;
+  onOpenHrms: () => void;
   onLogout: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -60,9 +61,9 @@ export default function SideMenu({
           </View>
 
           <ScrollView style={styles.nav}>
-            {/* Website's HRMS row above the groups: Dastak, opened signed in, for whom the server allows. */}
+            {/* Website's HRMS row above the groups: Dastak, opened signed in inside the app, for whom the server allows. */}
             {user.canOpenHrms && (
-              <Pressable onPress={() => { onClose(); openHrms(); }} style={[styles.item, styles.hrmsItem]} accessibilityLabel="Open HRMS">
+              <Pressable onPress={onOpenHrms} style={[styles.item, styles.hrmsItem]} accessibilityLabel="Open HRMS">
                 <Target size={17} color={colors.navIcon} />
                 <Text style={styles.itemText}>HRMS</Text>
               </Pressable>
