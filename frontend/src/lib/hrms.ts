@@ -1,8 +1,9 @@
 import { apiGetHrmsPass } from "@/lib/apiClient";
+import { hrmsFrameAddress, hrmsTabAddress } from "@/lib/hrmsAddress";
 
-// HRMS is Dastak, a separate app at its own address (hrms.taskezy.in), shown
-// inside Taskezy's own page at /hrms so people find it next to everything else
-// (Dastak ADR 0046). Who sees the link is the server's answer on sign-in
+// HRMS is Dastak, a separate app at its own address (hrms.taskezy.in). In a
+// browser it opens in its own tab; inside the Taskezy phone app it is shown in
+// Taskezy's own page at /hrms (see components/HrmsLink.tsx). Who sees the link is the server's answer on sign-in
 // (can_open_hrms, from its own HRMS_EMAILS), so no list of emails is built
 // into the website where anyone could read it. With NEXT_PUBLIC_HRMS_URL empty
 // nobody sees it. Dastak checks its own accounts too, so this only decides who
@@ -17,18 +18,36 @@ export function hrmsUrlFor(user?: { canOpenHrms?: boolean } | null): string | nu
 // Taskezy's page that shows HRMS inside its own layout.
 export const HRMS_PAGE = "/hrms";
 
-// The address to show inside the /hrms page, already signed in with a
-// one-time pass from the server (Taskezy-Server modules/hrms). The pass goes
-// after the #, which the browser never sends to a server; "?in=taskezy" tells
-// Dastak it sits inside Taskezy. If no pass can be made, HRMS shows its own
-// sign-in page instead.
-export async function hrmsFrameSrc(url: string): Promise<string> {
+// The one-time pass from the server (Taskezy-Server modules/hrms), or null
+// when none can be made, in which case HRMS shows its own sign-in page.
+async function hrmsPass(): Promise<string | null> {
   try {
-    const { pass } = await apiGetHrmsPass();
-    return `${url}/?in=taskezy#taskezy-pass=${encodeURIComponent(pass)}`;
+    return (await apiGetHrmsPass()).pass;
   } catch {
-    return `${url}/?in=taskezy`;
+    return null;
   }
+}
+
+/** The address to show inside the /hrms page, already signed in. */
+export async function hrmsFrameSrc(url: string): Promise<string> {
+  return hrmsFrameAddress(url, await hrmsPass());
+}
+
+/**
+ * Opens HRMS in its own browser tab, signed in (owner, 2026-12-30: no second
+ * menu next to Taskezy's). The tab is opened at once, while the click still
+ * counts, so pop-up blockers allow it; the signed-in address follows.
+ */
+export function openHrmsTab(url: string): void {
+  const tab = window.open("", "_blank");
+  if (!tab) {
+    window.open(hrmsTabAddress(url, null), "_blank", "noopener");
+    return;
+  }
+  tab.opener = null;
+  void hrmsPass().then(pass => {
+    tab.location.href = hrmsTabAddress(url, pass);
+  });
 }
 
 // Signing out of Taskezy passes through HRMS, which ends its own session in

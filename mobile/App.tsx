@@ -3,7 +3,6 @@
 // website already uses.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, StyleSheet, Text, View } from "react-native";
-import { openHrms } from "./src/hrms";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { apiGetLeadStats, apiGetMe, apiGetPendingTasks, apiLogout, ApiFullUser, ApiRequestError, ApiUser, clearSession, LeadListFilters, loadAccessToken, refreshAccessToken, setSessionExpiredHandler } from "./src/api";
@@ -52,6 +51,7 @@ import SideMenu from "./src/components/SideMenu";
 import BottomBar from "./src/components/BottomBar";
 import { crmMenuItems, hasCrmAccess, NavName } from "./src/nav";
 import NoCrmAccessScreen from "./src/screens/NoCrmAccessScreen";
+import HrmsScreen from "./src/screens/HrmsScreen";
 import SalesTrackerScreen from "./src/screens/SalesTrackerScreen";
 import SalesTrackerBookingDetail from "./src/screens/SalesTrackerBookingDetail";
 import SalesTrackerPaymentDetail from "./src/screens/SalesTrackerPaymentDetail";
@@ -82,7 +82,9 @@ type Inner =
   | { name: "stPayment"; paymentId: string; bookingId: string }
   | { name: "stAddBooking" }
   | { name: "stEditBooking"; booking: StBookingDetail }
-  | { name: "stAddPayment"; preset?: StBrokerageRow };
+  | { name: "stAddPayment"; preset?: StBrokerageRow }
+  // HRMS (Dastak) inside the app
+  | { name: "hrms" };
 
 // Sections built so far; the rest show "coming soon".
 const BUILT: NavName[] = ["Dashboard", "Leads", "Settings", "Data Calling", "Campaigns", "Properties", "Call Log", "Reports", "Organization", "Team Activity", "Sales PNL"];
@@ -303,17 +305,23 @@ export default function App() {
     : top.name === "stAddBooking" ? "Add Booking"
     : top.name === "stEditBooking" ? "Edit Booking Details"
     : top.name === "stAddPayment" ? "Create Payment"
+    : top.name === "hrms" ? "HRMS"
     : "Lead";
   const bumpLeads = bumpLeadsVersion;
   // Only the page on screen reloads at once on a live change; hidden ones on return.
   const dashboardKey = useShownKey(liveKeyOf(live, DASHBOARD_TOPICS), section === "Dashboard" && !top);
   const sectionKey = useShownKey(liveKeyOf(live, SECTION_TOPICS[section] ?? []), !top);
   const openLead = (id: string) => push({ name: "leadDetail", id });
+  // One HRMS screen at a time, on top of whatever page is open.
+  const openHrmsScreen = () => {
+    setMenuOpen(false);
+    setInner(prev => (prev[prev.length - 1]?.name === "hrms" ? prev : [...prev, { name: "hrms" }]));
+  };
   // Website: a notification's lead / alert list opens over the CRM Dashboard,
   // so Back returns to the Dashboard (its ?from=notifications rule).
   const openNotification = (t: NotificationTarget) => {
     setMenuOpen(false);
-    if (t.kind === "hrms") { openHrms(); return; }
+    if (t.kind === "hrms") { openHrmsScreen(); return; }
     if (user && !hasCrmAccess(user)) return;
     if (t.kind === "lead") { setSection("Dashboard"); setInner([{ name: "leadDetail", id: t.leadId }]); }
     else if (t.kind === "alertLeads") { setSection("Dashboard"); setInner([{ name: "alertLeads", detail: t.detail }]); }
@@ -388,7 +396,7 @@ export default function App() {
         ) : (
           <View style={styles.root}>
             <TopBar title={title} user={user} onMenu={() => setMenuOpen(true)} onBack={top ? goBack : undefined} onLogout={logout} onOpenLead={id => push({ name: "leadDetail", id })} onNotificationNavigate={openNotification} />
-            <SideMenu open={menuOpen} user={user} active={section} onClose={() => setMenuOpen(false)} onSelect={selectSection} onLogout={logout} />
+            <SideMenu open={menuOpen} user={user} active={section} onClose={() => setMenuOpen(false)} onSelect={selectSection} onOpenHrms={openHrmsScreen} onLogout={logout} />
 
             {/* Main pages stay mounted underneath so going back keeps their filters and scroll. */}
             <View style={[styles.root, (section !== "Dashboard" || top) && styles.hidden]}>
@@ -581,8 +589,11 @@ export default function App() {
               />
             )}
 
+            {top?.name === "hrms" && <HrmsScreen />}
+
             <GlobalCallFeedback key={user.id} user={user} />
-            <BottomBar user={user} active={section} onSelect={selectSection} />
+            {/* HRMS has its own tabs at the bottom. */}
+            {top?.name !== "hrms" && <BottomBar user={user} active={section} onSelect={selectSection} />}
             <NotificationBanner onNavigate={openNotification} />
           </View>
         )}
